@@ -9,6 +9,61 @@ from a web page on your phone or desktop.
 It never writes the pedal's flash. Songs are loaded into the pedal's RAM presets as you go, and
 switching the pedal off and on brings its own presets back.
 
+![The prototype: a pedalboard with six labelled footswitches and two more, the Waveshare touchscreen in the middle, and the ToneX One on the right](docs/images/hardware-prototype.jpg)
+
+*The first prototype: the Waveshare touchscreen and eight footswitches next to the ToneX One. The screen
+shows an early build that listed the pedal's presets; the stage screen it has now is shown below.*
+
+## Screenshots
+
+The songs and sounds shown are examples.
+
+**The controller's touchscreen**
+
+<table>
+  <tr>
+    <td><img src="docs/images/screen-stage.png" alt="Stage screen: the song, its tempo, tap tempo and effect switches on top, the song's parts below" width="400"></td>
+    <td><img src="docs/images/screen-adjust-part.png" alt="Holding a part's button lists the blocks of its sound" width="400"></td>
+  </tr>
+  <tr>
+    <td align="center">On stage: the song's parts and effect switches, the next song</td>
+    <td align="center">Hold a part to adjust its sound</td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/screen-adjust-effect.png" alt="Sliders for a delay whose time follows the song's tempo" width="400"></td>
+    <td><img src="docs/images/screen-volume-eq.png" alt="Master volume and EQ sliders" width="400"></td>
+  </tr>
+  <tr>
+    <td align="center">Adjust an effect with sliders, heard live</td>
+    <td align="center">Master volume and EQ</td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/screen-tuner.png" alt="Tuner showing E3, 12 cents flat" width="400"></td>
+    <td><img src="docs/images/screen-wifi.png" alt="QR codes to join the controller's WiFi and open the web page" width="400"></td>
+  </tr>
+  <tr>
+    <td align="center">Tuner (hold NEXT)</td>
+    <td align="center">Scan to join its WiFi and open the web page</td>
+  </tr>
+</table>
+
+**The web page**
+
+![Sound editor in the desktop layout: the signal chain as tiles with level meters, two amp paths, and the delay's settings](docs/images/web-sound-editor.png)
+
+<table>
+  <tr>
+    <td><img src="docs/images/web-phone-songs.png" alt="Song list on a phone" width="260"></td>
+    <td><img src="docs/images/web-phone-song.png" alt="Editing a song on a phone: tempo, parts and their sounds, footswitches" width="260"></td>
+    <td><img src="docs/images/web-phone-setlist.png" alt="A setlist on a phone, with a break" width="260"></td>
+  </tr>
+  <tr>
+    <td align="center">Songs</td>
+    <td align="center">A song: tempo, parts, sounds, footswitches</td>
+    <td align="center">A setlist, with a break</td>
+  </tr>
+</table>
+
 ## Features
 
 **On stage**
