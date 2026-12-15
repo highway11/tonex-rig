@@ -218,6 +218,8 @@ def test_update(page, tmp_path, bad):
             page.get_by_role("button", name="Choose an update").click()
         c.value.set_files(f)
     page.get_by_role("button", name="More").click()
+    expect(page.get_by_text("Last unexpected restart: A crash (LoadProhibited) in stage after 2 h 14 min, version 3.8, "
+                            "build 1a2b3c4d. 1 so far. Code: 0x4201a2b3 0x4201c0de")).to_be_visible()
     choose(other)
     expect(page.get_by_text("isn't an update for this controller")).to_be_visible()
     choose(good)
@@ -292,6 +294,104 @@ def test_sound_settings(page):
     expect(page.get_by_role("button", name="Save", exact=True)).to_be_disabled()
 
 
+def tap_unit(st, u=0):                             # block, flags, 4 x [time, feedback, pan, level]
+    a = st[208 + u * 22:230 + u * 22]
+    return a[0], a[1], [[a[2 + i * 5] << 7 | a[3 + i * 5], *a[4 + i * 5:7 + i * 5]] for i in range(4)]
+
+
+def drag_tap(page, frm, to):                       # (share of the timeline, level) to (share, level)
+    page.locator(".taps svg").scroll_into_view_if_needed()
+    box = page.locator(".taps svg").bounding_box()
+    at = lambda x, lvl: (box["x"] + 1 + 14 + x * (box["width"] - 2 - 28), box["y"] + 1 + 118 - lvl / 127 * 90)
+    page.mouse.move(*at(*frm))
+    page.mouse.down()
+    for i in range(1, 9):
+        page.mouse.move(*at(frm[0] + (to[0] - frm[0]) * i / 8, frm[1] + (to[1] - frm[1]) * i / 8))
+    page.mouse.up()
+
+
+def test_four_tap_delay(page):                     # the song playing is at 113 BPM
+    open_sound(page, "Lead Boost")
+    expect(page.get_by_label("Tempo (BPM)")).to_have_value("113")
+    block(page, 7).locator(".name").click()
+    page.get_by_label("Type").select_option(str(9 << 3 | 6))
+    page.get_by_label("Delay time").select_option("1")                # 1/4: Time is a quarter note
+    expect(page.get_by_text("Original · drag a tap to make it yours")).to_be_visible()
+    st = heard(page)
+    assert st[18 + 42 + 1] == 9 << 3 | 6 and st[208] == 127 == st[230]
+    page.get_by_label("Tap 1 time as a note").select_option(label="Dotted 1/8")
+    original = [[2048, 127, 35, 123], [4096, 127, 92, 127], [6144, 127, 30, 123], [8192, 127, 97, 127]]
+    picked = heard(page)
+    assert tap_unit(picked) == (7, 0, [[6144, 127, 35, 123]] + original[1:])
+    expect(page.locator("button", has_text="Original taps")).to_be_visible()
+    page.get_by_role("button", name="Edit tap 2").click()
+    drag_tap(page, (0.25, 127), (0.75, 64))                         # a dotted 1/4, at about half the level
+    block_, flags, taps = tap_unit(heard(page))
+    assert taps[1][:3] == [12288, 127, 92] and abs(taps[1][3] - 64) <= 1 and taps[0] == [6144, 127, 35, 123]
+    expect(page.get_by_text("Dotted 1/4 · 796 ms")).to_be_visible()
+    page.screenshot(path=OUT / "editor_taps.png", full_page=True)
+    page.get_by_role("button", name="Undo").click()                 # the whole drag is one step
+    assert heard(page) == picked
+    page.get_by_role("button", name="Edit tap 1").click()
+    page.get_by_role("slider", name="Tap 1 feedback").fill("0")
+    assert tap_unit(heard(page))[2][0] == [6144, 0, 35, 123]
+    page.get_by_role("button", name="Free", exact=True).click()     # the taps stay where they are, in ms
+    _, flags, taps = tap_unit(heard(page))
+    assert flags == 1 and taps[0][0] == round(0.75 * 60000 / 113 / 2000 * 16383) and taps[3][0] == round(60000 / 113 / 2000 * 16383)
+    page.locator("button", has_text="Original taps").click()
+    assert tap_unit(heard(page)) == (127, 0, [[0, 0, 64, 0]] * 4)
+    page.locator("button", has_text="Dual delay (2 taps)").click()
+    assert tap_unit(heard(page)) == (7, 0, [[6144, 127, 12, 120], [8192, 127, 115, 120], [0, 0, 64, 0], [0, 0, 64, 0]])
+    page.get_by_label("Snap to").select_option("off")
+    expect(page.get_by_label("Tap 1 time as a note")).to_have_count(0)
+    page.get_by_label("Snap to").select_option("all")
+    page.get_by_label("Type").select_option(str(9 << 3 | 0))       # not a 4-tap any more: its taps go
+    assert heard(page)[208] == 127
+
+
+def test_sound_extras(page):
+    open_sound(page, "Lead Boost")
+    block(page, 7).locator(".name").click()                        # the delay
+    page.get_by_role("slider", name="Wet low cut").fill("40")
+    page.get_by_role("slider", name="Ducking").fill("30")
+    page.get_by_label("Kill Dry (100% wet)").check()
+    st = heard(page)
+    assert (st[202], st[266], st[206] & 1) == (40, 30, 1)
+    block(page, 0).locator(".name").click()                        # the gate
+    page.get_by_role("button", name="Guitar in").click()
+    assert heard(page)[206] & 2
+    block(page, 5).locator(".name").click()                        # the EQ, a tone stack
+    page.get_by_role("slider", name="Low cut", exact=True).fill("50")
+    page.get_by_label("Low cut slope").select_option(label="24 dB/oct")
+    st = heard(page)
+    assert st[195] == 50 and st[206] >> 2 & 3 == 3
+    page.get_by_label("Type").select_option(str(4 << 3 | 4))       # the 3-band parametric: its own bands
+    st = heard(page)
+    assert list(st[151:160]) == [33, 64, 24, 68, 64, 38, 97, 64, 24] and st[182] == 0x43
+    page.get_by_role("slider", name="Band 2 gain").fill("80")
+    page.get_by_label("Band 3 shape").select_option(label="Bell")
+    st = heard(page)
+    assert st[155] == 80 and st[182] == 0x41
+    page.get_by_label("Type").select_option(str(4 << 3 | 6))       # touched: the bands stay
+    assert heard(page)[151:183] == st[151:183]
+    page.get_by_role("button", name="5", exact=True).click()
+    assert heard(page)[182] == 0x45
+    page.get_by_role("button", name="Undo").click()
+    page.get_by_role("button", name="Undo").click()
+    page.get_by_role("button", name="Undo").click()
+    page.get_by_role("button", name="Undo").click()                 # back to the bands as they started
+    page.get_by_label("Type").select_option(str(4 << 3 | 5))       # untouched: the graphic's bands
+    st = heard(page)
+    assert list(st[151:154]) == [8, 64, 50] and st[182] == 0x40
+    page.get_by_role("slider", name="1 kHz gain").fill("20")
+    assert heard(page)[151 + 5 * 3 + 1] == 20
+    block(page, 11).locator(".name").click()
+    page.get_by_label("Kind of effect").select_option("12")         # Audio Freeze
+    expect(page.get_by_role("slider", name="Motion")).to_have_value("33")
+    page.get_by_role("slider", name="Motion").fill("127")
+    assert heard(page)[267] == 127
+
+
 def test_sound_tempo(page):                                        # the song playing: Can't Stop This Feeling, 113 BPM
     open_sound(page, "Lead Boost")
     field = page.get_by_label("Tempo (BPM)")
@@ -311,14 +411,12 @@ def test_sound_tempo(page):                                        # the song pl
     expect(page.get_by_text("between 20 and 400")).to_be_visible()
     expect(field).to_have_value("113")
     assert dev.S["tempo"] is None
-    for _ in range(5):                                             # 0.5 s apart: about 120
+    for _ in range(5):                                             # 0.3 s apart: about 190, well away from the song's 113
         page.get_by_role("button", name="Tap the tempo").click()
-        page.wait_for_timeout(500)
-    assert 100 <= dev.S["tempo"][1] <= 125
-    page.get_by_role("button", name="Make it the tempo of Can't Stop This Feeling").click()
-    expect(page.get_by_role("button", name="Back to the song's tempo")).to_have_count(0)
-    saved(page)
-    assert 100 <= song("Can't Stop This Feeling")["bpm"] <= 125 and dev.S["tempo"] is None
+        page.wait_for_timeout(300)
+    assert 150 <= dev.S["tempo"][1] <= 210
+    assert song("Can't Stop This Feeling")["bpm"] == 113               # only the song page changes it
+    expect(page.get_by_role("button", name="Make it the tempo", exact=False)).to_have_count(0)
 
 
 def test_sound_order_and_paths(page):
@@ -552,7 +650,7 @@ def test_openrig_files(page):
     add(page, "Add files", ("my.txbackup", bundle(files, kind="full_backup", setlists=lists, active_setlist=1)))
     expect(page.get_by_text("Replaces your sound with this name")).to_be_visible()
     expect(page.get_by_text("Its amp 1 recording is missing from the file.")).to_be_visible()
-    expect(page.get_by_text("Copied without Dynamic EQ, NAM calibration, the cuts of a second EQ, delay ducking: newer")).to_be_visible()
+    expect(page.get_by_text("Copied without Dynamic EQ, NAM calibration, the cuts of a second EQ: newer")).to_be_visible()
     expect(page.get_by_text("Copied without")).to_have_count(1)
     page.screenshot(path=OUT / "import_openrig.png", full_page=True)
     was, n = tone("Lead Boost")["id"], len(dev.S["tones"])
@@ -560,7 +658,8 @@ def test_openrig_files(page):
     expect(page.get_by_text("Added: 1 capture and 4 sounds.")).to_be_visible()
     t, plain = tone("Lead Boost"), tone("Plain")
     st = bytes.fromhex(t["st"])
-    assert bytes.fromhex(tone("From 1.5")["st"])[18 + 9 * 6:20 + 9 * 6] == bytes([1, 120])
+    newest = bytes.fromhex(tone("From 1.5")["st"])
+    assert newest[18 + 9 * 6:20 + 9 * 6] == bytes([1, 120]) and (newest[207], newest[266], newest[267]) == (2, 40, 0)   # ducking kept
     assert t["id"] == was and len(dev.S["tones"]) == n + 3 and dev.S["captures"][t["a"][0]][1] == "Plexi"
     assert st[268:275] == bytes([70, 60, 61, 62, 63, 2, 64]) and st[38] == 70 and st[50:53] == bytes([60, 61, 62])
     assert st[116:125] == bytes([1, 1, 5, 6, 7, 8, 9, 1, 10]) and st[18 + 12 * 6:24 + 12 * 6] == bytes([1, 1, 12, 2, 3, 4])
@@ -782,6 +881,21 @@ def test_wide_for_one_part(wide):
     assert heard(page)[18 + 66 + 3] == 99
     page.get_by_role("button", name="Back").click()
     expect(page.get_by_label("Name of the song")).to_have_value("Jolene")
+
+
+def test_wide_four_tap_delay(wide):
+    page = wide
+    pick(page, "Lead Boost")
+    tile(page, 7).locator(".face").click()
+    expect(page.get_by_label("Tempo (BPM)")).to_have_value("113")
+    page.get_by_label("Type").select_option(str(9 << 3 | 6))      # its Time knob: 396 ms
+    expect(page.get_by_text("Time is set by hand, so the notes are at 113 BPM", exact=False)).to_be_visible()
+    drag_tap(page, (0.375, 123), (0.49, 100))                      # tap 3 to the nearest note: a dotted 1/8 at 113 BPM
+    _, _, taps = tap_unit(heard(page))
+    want = page.evaluate("timeFor({free: false}, noteMs(NOTES[7], delayTime(7)), delayTime(7))")
+    assert taps[2][0] == want and abs(taps[2][3] - 100) <= 1 and taps[0] == [2048, 127, 35, 123]
+    expect(page.get_by_text("Dotted 1/8 · 398 ms")).to_be_visible()
+    page.screenshot(path=OUT / "wide_taps.png")
 
 
 def test_wide_tempo(wide):

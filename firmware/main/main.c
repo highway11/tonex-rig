@@ -1,5 +1,6 @@
 // ToneX rig controller: start-up, and the footswitches' way to the stage.
 #include "board.h"
+#include "crash.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
@@ -58,6 +59,7 @@ static void prove(void)
             return;
         }
     }
+    crash_restarting();
     esp_ota_mark_app_invalid_rollback_and_reboot();
 }
 
@@ -70,6 +72,7 @@ void app_main(void)
         err = nvs_flash_init();
     }
     ESP_ERROR_CHECK(err);
+    crash_start();
     foot_load();
 
     ESP_ERROR_CHECK(orl_session_init());

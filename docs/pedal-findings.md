@@ -135,7 +135,14 @@ and IR formats and their conversion (the web page still makes the same bytes); `
 | `#58`: no pop leaving a preset with two NAMs in a Y-split | May fix the Clean (two amps) to one-amp pops | Listen |
 
 Not kept yet (presets using them are copied without, and say so): Dynamic EQ bands, NAM Input
-Cal and Output mode, cuts of a second EQ, delay ducking, freeze motion.
+Cal and Output mode, cuts of a second EQ.
+
+**3.7:** the library keeps delay ducking and freeze motion in bytes 266 and 267 (the 1.3.60 layout's
+pedal-wide BPM, which the controller never used), marked by byte 207 = 2 (`orl_lib_layout`; a sound from
+before gets 0 for both). `0x3F` is sent with both. Editing a sound changes these settings on the preset
+playing without reloading it: `0x3B`, `0x3F` and `0x4B` with slot `0x7F` (35, 8 and 24 bytes) change
+only the pedal's RAM (`dsp_set_eq_ext/-1`, `dsp_set_fx_tone/-1`, `dsp_set_mtap(-1)`), and are the only
+`0x7F` forms `orl_allowed` lets through, at the live level.
 
 **Vetting on the pedal** (plan, "Keeping up with OpenRig"): with 3.5 on the controller and the
 pedal on the PC, OpenRig v1.5.11 Step 1 (RAM only), then `probe.py info`, `probe.py roundtrip`

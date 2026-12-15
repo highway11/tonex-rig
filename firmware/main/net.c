@@ -5,6 +5,7 @@
 
 #include "bootloader_random.h"
 #include "cJSON.h"
+#include "crash.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -73,6 +74,7 @@ void net_get(net_info_t *out)
 
 void net_on(bool on)
 {
+    if (on) crash_wifi_back();
     lock();
     if (s_saved.on != on) {
         s_saved.on = on;
@@ -339,10 +341,9 @@ void net_start(void)
         if (nvs_get_blob(h, "v1", &s_saved, &n) != ESP_OK || n != sizeof(s_saved)) memset(&s_saved, 0, sizeof(s_saved));
         nvs_close(h);
     }
-    const esp_reset_reason_t why = esp_reset_reason();
-    if (why == ESP_RST_PANIC || why == ESP_RST_INT_WDT || why == ESP_RST_TASK_WDT || why == ESP_RST_WDT || why == ESP_RST_BROWNOUT) {
+    if (crash_wifi_off()) {
         s_saved.on = false;              // in case WiFi was the reason: don't crash for ever. Not saved.
-        ESP_LOGW(TAG, "Restarted after a crash, WiFi stays off");
+        ESP_LOGW(TAG, "Crashed twice in a row, WiFi stays off");
     }
     s_redo = s_saved.on;
     bootloader_random_enable();          // without it or the radio, esp_random isn't truly random

@@ -178,10 +178,25 @@ static const tone_t *resolve(const song_t *s, int part, bool current, orl_state_
 
 // ---- playing (locked)
 
+static bool take(const orl_state_t *want, int at, int n)     // false = the same already
+{
+    if (memcmp(s_programmed.b + at, want->b + at, n) == 0) return false;
+    memcpy(s_programmed.b + at, want->b + at, n);
+    memcpy(s_live.b + at, want->b + at, n);
+    return true;
+}
+
 // Changes what is playing to `want`, which must have the same base. Leaves alone what the player
 // switched with a button, unless that is what changed.
 static void sync_live(const orl_state_t *want)
 {
+    // Settings of the whole preset, one message each (orl_state_msg)
+    if (take(want, ORL_ST_EQ_EXT, 32) | take(want, ORL_ST_EQ_CUT, 2)) orl_live_settings(want, 1);
+    if (take(want, ORL_ST_FX_TONE, 5) | take(want, ORL_ST_LIB_MARK, 1) | take(want, ORL_ST_DUCK, 2)) orl_live_settings(want, 3);
+    if (take(want, ORL_ST_MTAP, 44)) {
+        orl_live_settings(want, 6);
+        orl_live_settings(want, 7);
+    }
     for (int b = 0; b < ORL_BLOCKS; b++) {
         const uint8_t *w = orl_fx_c(want, b);
         uint8_t *was = orl_fx(&s_programmed, b), *live = orl_fx(&s_live, b);
@@ -798,6 +813,7 @@ static bool sound_from(const cJSON *j, tone_t *t)        // locked
     // The pedal can't empty Amp 1, and a long IR in Cab 1 takes Cab 2's place
     if (!t->asset[0].a.present || (t->asset[2].a.len == ORL_IR_LONG && t->asset[3].a.present)) return false;
     tone_knobs_out(&t->st);
+    orl_lib_layout(&t->st);                      // a page from before 3.7
     return tone_ok(&t->st);
 }
 

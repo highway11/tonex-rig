@@ -23,7 +23,17 @@ enum {
     ORL_ST_TEMPO_DIV  = 252,     // 14
     ORL_ST_SCALARS    = 268,     // 7
 };
+// The library's own use of three bytes the pedal sends but the library has no use for: the "taps
+// stored" flag (207) and the pedal-wide BPM (266, 267). Where 207 holds ORL_LIB_MARK, 266 and 267
+// are 1.3.68's delay ducking and freeze motion. A state from before has neither: orl_lib_layout.
+enum {
+    ORL_ST_LIB_MARK   = 207,
+    ORL_ST_DUCK       = 266,     // 0 off, 1-127 more
+    ORL_ST_MOTION     = 267,     // 0 = the pedal's default (25%)
+};
+#define ORL_LIB_MARK 2
 typedef struct { uint8_t b[ORL_STATE_LEN]; } orl_state_t;
+void orl_lib_layout(orl_state_t *s);
 
 static inline uint8_t *orl_fx(orl_state_t *s, int block) { return s->b + ORL_ST_FX + block * 6; }
 static inline const uint8_t *orl_fx_c(const orl_state_t *s, int block) { return s->b + ORL_ST_FX + block * 6; }
@@ -39,20 +49,22 @@ enum {
     ORL_ST68_SCALARS     = 323,
 };
 // Settings from 1.3.61 on that the library does not keep yet: a preset using them is copied without.
+// (Delay ducking and freeze motion are kept since 3.7.)
 enum {
     ORL_EXTRA_DYNEQ   = 1,       // a Dynamic EQ block (its bands go back to the pedal's defaults)
     ORL_EXTRA_NAM_CAL = 2,       // NAM Input Cal or an Output other than Raw
     ORL_EXTRA_EQ_CUTS = 4,       // Low/High Cut on an EQ block other than the first
-    ORL_EXTRA_DUCKING = 8,       // delay ducking
-    ORL_EXTRA_MOTION  = 16,      // Audio Freeze Motion other than the default
 };
 
 typedef enum { ORL_SLOT_EMPTY, ORL_SLOT_FILLED, ORL_SLOT_UNKNOWN_LAYOUT } orl_slot_kind_t;
 // extras (may be NULL): ORL_EXTRA_* that the preset uses.
 orl_slot_kind_t orl_parse_state(const uint8_t *m, size_t len, orl_state_t *out, unsigned *extras);
 
-// The pedal settings of a preset as ORL_STATE_MSGS messages, to send in order.
+// The pedal settings of a preset as ORL_STATE_MSGS messages, to send in order. With slot 0x7F,
+// messages 1 (EQ bands and cuts), 3 (delay and reverb cuts, kill dry, ducking...) and 6, 7 (the
+// 4-tap delays' own taps) change the preset playing instead, until the next preset change.
 #define ORL_STATE_MSGS 9
+#define ORL_PLAYING 0x7F
 size_t orl_state_msg(const orl_state_t *s, uint8_t slot, int i, uint8_t *cmd, uint8_t *payload, uint8_t *ack);
 
 // 1.3.68 only: after the settings, put what the library doesn't keep back to an empty slot's values,

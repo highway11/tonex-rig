@@ -72,5 +72,6 @@ uint64_t tone_hash(uint64_t h, const void *d, size_t n);  // FNV-1a; start with 
 #define TONE_HASH_START 0xCBF29CE484222325ull
 uint64_t tone_key(const tone_t *t, const orl_state_t *resolved);   // same key = same sound; never 0
 // Same base = the same but for what can be changed while it plays: on/off and the four settings of
-// each block, and the levels, pans, blend and crossover of the two paths.
+// each block, the levels, pans, blend and crossover of the two paths, the EQ bands and cuts, the
+// delay and reverb settings of the whole preset (cuts, kill dry, ducking...) and the 4-tap taps.
 uint64_t tone_base(const tone_t *t, const orl_state_t *resolved);

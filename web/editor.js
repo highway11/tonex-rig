@@ -78,7 +78,7 @@ function change(f, gesture) {
 }
 function undo() {
   const s = ed.undo.pop();
-  ed.st = unhex(s.st);
+  ed.st = libLayout(unhex(s.st));
   ed.a = s.a;
   ed.gesture = null;
   ed.compare = false;
@@ -98,6 +98,7 @@ function setType(b, model) {                 // an effect block; `model` with it
   change(() => {
     fx(b).set([1, model, ...EFFECTS[cat][1][model & 7][2].map(p => p[1])]);
     if (cat !== was) ed.st[AT.div + b] = 0;
+    retyped(b, model);
   });
 }
 
@@ -133,9 +134,9 @@ const empty = b => kindOf(b) >= 0 && fx(b)[1] === 0 && !ed.a[kindOf(b)];
 
 // ---- the page
 
-function range(title, value, show, oninput, onchange) {
+function range(title, value, show, oninput, onchange, max = 127) {
   const out = h('span', {className: 'small'}, show(value));
-  const s = h('input', {type: 'range', min: 0, max: 127, value, 'aria-label': title,
+  const s = h('input', {type: 'range', min: 0, max, value, 'aria-label': title,
     oninput: () => { out.textContent = show(+s.value); oninput(+s.value); }, onchange});
   return h('div', {className: 'slide'}, h('span', {}, title), s, out);
 }
@@ -158,7 +159,7 @@ function typePicker(b) {
   }
   const cat = catOf(b, model), now = cat << 3 | model & 7;
   const kinds = select(CATS.map(c => opt(c, EFFECTS[c][0])), cat, v => setType(b, v << 3), 'Kind of effect');
-  const models = select(EFFECTS[cat][1].map((m, i) => (cat !== 4 || i < 4 || (cat << 3 | i) === now) && opt(cat << 3 | i, m[0])).filter(Boolean),
+  const models = select(EFFECTS[cat][1].map((m, i) => opt(cat << 3 | i, m[0])),
     now, v => setType(b, +v), 'Type');
   return h('div', {className: 'row'}, h('div', {className: 'grow'}, kinds), h('div', {className: 'grow'}, models));
 }
@@ -177,7 +178,7 @@ function settings(b) {
   modelOf(b)[2].forEach(([name], i) => {
     if (name && !(i === 0 && timed && (sync || bySong))) out.push(slider(name, fx(b)[2 + i], v => meaning(b, i, v), v => { fx(b)[2 + i] = v; }));
   });
-  if (cat === 4 && (fx(b)[1] & 7) > 3) out.push(h('p', {}, 'The bands of this EQ are edited in OpenRig for now.'));
+  out.push(...extras(b));
   if (isCab(b) && fx(b)[1]) out.push(h('p', {}, 'Its microphones are edited in OpenRig for now.'));
   return out;
 }
@@ -248,12 +249,14 @@ const heardText = () => `${ed.hear ? 'You hear this sound' : 'The pedal plays th
 function editorNow() {                       // after each look at the controller
   deskNow();
   tempoNow();
+  tapsNow();
   if (!ed || sending) return;
   const hears = now.edit === ed.id;
   if (hears !== ed.hear && !again) { ed.hear = hears; bar(); } else if ($('#heard')) $('#heard').textContent = heardText();
 }
 
-// ---- the tempo it is heard at: the playing song's, or one set here until another song starts
+// ---- the tempo it is heard at: the playing song's, or one set here until another song starts.
+// Only the song page changes a song's tempo: a sound here may be used by many songs.
 
 let tempoBox;
 function tempoRow() {
@@ -274,8 +277,7 @@ function tempoNow() {                        // only what changed, so a button i
   tempoBox.dataset.k = k;
   field.disabled = tap.disabled = !s;
   note.textContent = !s ? 'No song is playing' : own ? (now.tempo === 'tapped' ? 'tapped' : 'for now') : 'the song\'s';
-  keeps.replaceChildren(...own ? [btn('Keep for ' + s.name, () => keepTempo(s), '', `Make it the tempo of ${s.name}`),
-    btn(`Back to ${s.bpm}`, () => setTempo(0), '', 'Back to the song\'s tempo')] : []);
+  keeps.replaceChildren(...own ? [btn(`Back to ${s.bpm}`, () => setTempo(0), '', 'Back to the song\'s tempo')] : []);
 }
 async function setTempo(bpm) {               // 0 = the song's own again
   const s = song(now.song);
@@ -286,12 +288,6 @@ async function setTempo(bpm) {               // 0 = the song's own again
   if (await attempt(() => api('POST', 'tempo?x10=' + Math.round(bpm * 10)))) Object.assign(now, {bpm: bpm || s.bpm, tempo: bpm ? 'set' : 'song'});
   tempoBox.dataset.k = '';
   tempoNow();
-}
-async function keepTempo(s) {
-  s.bpm = now.bpm;
-  edited(false);
-  await save();                              // the controller then follows the song's new tempo
-  setTempo(0);
 }
 
 function viewEditor() {
@@ -320,7 +316,7 @@ async function openEditor(id, from) {        // from: {song, part, back} = opene
   wanted = 0;
   if (!d) return markSide();
   stash();                                   // the one we leave
-  const saved = {st: d.st, a: d.a}, mine = draftOf(id, saved), start = mine?.s || d.draft || saved, was = editing();
+  const saved = fixLayout({st: d.st, a: d.a}), mine = draftOf(id, saved), start = fixLayout(mine?.s || d.draft) || saved, was = editing();
   const again = mine?.from && from && mine.from.song === from.song && mine.from.part === from.part;
   from ||= mine?.from;
   ed = {id, from, saved, st: unhex(start.st), a: [...start.a], undo: mine ? mine.undo : d.draft && !same(d.draft, saved) ? [saved] : [], hear: true, open: -1, own: mine?.own};

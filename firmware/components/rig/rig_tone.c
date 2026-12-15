@@ -166,7 +166,10 @@ uint64_t tone_key(const tone_t *t, const orl_state_t *s)
     uint64_t h = tone_hash(TONE_HASH_START, s->b + ORL_ST_ORDER, 125 - ORL_ST_ORDER);
     h = tone_hash(h, s->b + ORL_ST_MICS, 197 - ORL_ST_MICS);
     h = tone_hash(h, s->b + ORL_ST_KNOB_MAIN, 9);
-    h = tone_hash(h, s->b + ORL_ST_MTAP, 266 - ORL_ST_MTAP);
+    h = tone_hash(h, s->b + ORL_ST_MTAP, ORL_ST_DUCK - ORL_ST_MTAP);
+    const bool marked = s->b[ORL_ST_LIB_MARK] == ORL_LIB_MARK;
+    const uint8_t later[2] = { marked ? s->b[ORL_ST_DUCK] : 0, marked ? s->b[ORL_ST_MOTION] : 0 };
+    h = tone_hash(h, later, 2);
     h = tone_hash(h, s->b + ORL_ST_SCALARS, 7);
     for (int k = 0; k < ORL_KINDS; k++) {
         uint64_t a = t->asset[k].a.present ? t->asset[k].hash : 0;
@@ -186,5 +189,10 @@ uint64_t tone_base(const tone_t *t, const orl_state_t *s)
     memset(x.b + ORL_ST_SCALARS, 0, 4);                  // copies of block settings
     memset(x.b + ORL_ST_SPLIT + 2, 0, 5);                // crossover, levels, pans; not 7, the phase
     x.b[ORL_ST_SPLIT + 8] = 0;                           // blend
+    memset(x.b + ORL_ST_EQ_EXT, 0, 32);                  // the preset's own messages (orl_live_settings)
+    memset(x.b + ORL_ST_EQ_CUT, 0, 2);
+    memset(x.b + ORL_ST_FX_TONE, 0, 5);
+    memset(x.b + ORL_ST_MTAP, 0, 44);
+    x.b[ORL_ST_DUCK] = x.b[ORL_ST_MOTION] = 0;
     return tone_key(t, &x);
 }

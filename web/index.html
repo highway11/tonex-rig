@@ -88,6 +88,14 @@ header{display:flex;align-items:center}nav{margin:0}nav button{padding:13px 22px
 .panel h2{margin:0;font-size:18px;color:var(--text)}.panel input,.panel select{background-color:var(--bg)}
 .knobs{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:4px 32px;align-items:end}
 .knobs>.row,.knobs>p{grid-column:1/-1}.knobs>.row{max-width:640px}
+.knobs>.wide,.taprows>.wide{grid-column:1/-1}
+.seg{gap:6px}.seg button{min-height:36px;padding:6px 14px}.seg button[aria-pressed=true]{background:#20344a;border-color:var(--fx)}
+.check{display:flex;align-items:center;gap:10px;color:var(--text);font-size:16px;margin:10px 0}.check input{width:22px;height:22px;min-height:0;flex:none;accent-color:var(--play)}
+.taps{margin:8px 0}.taps svg{display:block;width:100%;height:140px;background:var(--bg);border:1px solid var(--line);border-radius:8px;touch-action:none;user-select:none;cursor:grab}
+.taps svg text{font:11px system-ui,sans-serif;fill:var(--soft)}.taps label.row{margin:4px 0;justify-content:flex-start}.taps label.row select{margin:0;width:auto;min-width:220px}.taps .hint{font-size:14px;margin:4px 0}
+.picker button{min-width:44px;font-weight:700}
+.taprows{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:4px 32px;align-items:end}
+.band{border-top:1px solid var(--line);margin-top:6px}.band .row{margin:4px 0 0}.band select{min-height:36px;padding:4px 8px}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -98,6 +106,7 @@ header{display:flex;align-items:center}nav{margin:0}nav button{padding:13px 22px
 <script src="/effects.js"></script>
 <script src="/import.js"></script>
 <script src="/editor.js"></script>
+<script src="/extras.js"></script>
 <script src="/desk.js"></script>
 <script>
 'use strict';
@@ -629,6 +638,9 @@ function moreContent(i) {
     h('div', {className: 'row wrap'}, btn('Save a backup', backup, 'go'), btn('Restore one', () => ask('.backup,.json', restore))),
     h('h2', {}, 'Update the controller'),
     h('p', {}, `Version ${i.version}, build ${i.build}. Storage: ${Math.round(i.used / i.total * 100)}% used.`),
+    i.lastRestart && h('p', {style: 'color:var(--soft);font-size:14px'}, `Last unexpected restart: ${i.lastRestart.text}`
+      + `${i.lastRestart.build ? `, build ${i.lastRestart.build}` : ''}. ${i.lastRestart.count} so far.`
+      + `${i.lastRestart.code ? ` Code: ${i.lastRestart.code}` : ''}`),
     btn('Choose an update (tonex_rig.bin)', () => ask('.bin', f => update(f, i))),
     h('h2', {}, 'Home WiFi'),
     h('p', {}, i.hotspot ? 'This is the controller\'s own WiFi. Give it your home WiFi to reach it from there.' : `On "${i.network}", address ${i.ip}.`),

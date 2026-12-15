@@ -193,7 +193,7 @@ function captureHash(d) {                    // the controller's name for it: FN
 // ---- OpenRig's presets
 
 const num7 = (x, or = 0) => Number.isInteger(x) && x >= 0 ? x & 127 : or;
-function presetState(p, globalKnobs) {       // the 275 bytes of orl_preset.h
+function presetState(p, globalKnobs) {       // the 275 bytes of orl_preset.h, in the library's layout
   const st = new Uint8Array(275);
   if (p.fx?.length !== 14 || (p.chain_order && p.chain_order.length !== 14)) throw new Unfit('It was made with an old version of OpenRig. Open and save it there first.');
   const put = (at, list) => list.forEach((x, i) => { st[at + i] = num7(x); });
@@ -215,13 +215,13 @@ function presetState(p, globalKnobs) {       // the 275 bytes of orl_preset.h
   put(198, [...job(0, 3), ...job(1, 3)]);
   const t = p.fx_tone || {dly_lo_cc: 0, dly_hi_cc: 127, rev_lo_cc: 0, rev_hi_cc: 127, flags: 0};
   put(202, [t.dly_lo_cc, t.dly_hi_cc, t.rev_lo_cc, t.rev_hi_cc, t.flags]);
-  st[207] = 1;
+  st[207] = LIB_MARK;
   for (const i of [0, 1]) {
     const u = p.mtap?.units?.[i] || {block: 127, flags: 0, taps: Array(4).fill({time: 0, fb: 0, pan: 64, lvl: 0})};
     put(208 + i * 22, [u.block, u.flags, ...u.taps.flatMap(x => [x.time >> 7, x.time & 127, x.fb, x.pan, x.lvl])]);
   }
   put(252, p.tempo || []);
-  put(266, [9, 48]);                         // 120 BPM; the controller has its own tempo
+  put(266, [t.dly_duck_cc, t.frz_motion_cc]);                // the library keeps these here
   // The output mode: a flag bit the pedal expects, and two older ways of writing it
   const r = p.route_mode || 0, route = r & 128 ? r & 63 : r & 64 ? r & 63 : r === 1 ? 0x35 : 0;
   put(268, [p.gain, p.bass, p.mid, p.treble, p.volume, p.color_idx & 7, route | 64]);
@@ -236,8 +236,6 @@ function newerSettings(p) {
   if (p.fx.some((f, b) => ![3, 4, 12, 13].includes(b) && (num7(f.model) >> 3 & 15) === 15)) out.push('Dynamic EQ');
   if (p.nam_cal?.units?.some(u => u && (u.in_cal_on || !plain(u.out_mode)))) out.push('NAM calibration');
   if (p.eq_cut_ext?.entries?.some(e => e && e.blk !== 127 && e.blk !== undefined)) out.push('the cuts of a second EQ');
-  if (p.fx_tone?.dly_duck_cc) out.push('delay ducking');
-  if (p.fx_tone?.frz_motion_cc) out.push('freeze motion');
   return out;
 }
 

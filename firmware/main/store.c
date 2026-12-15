@@ -179,6 +179,7 @@ static bool read_tone(const char *path, tone_t *t)
 {
     if (!read_checked(path, TONE_MAGIC, t, sizeof(*t))) return false;
     tone_knobs_in(&t->st);
+    orl_lib_layout(&t->st);                      // saved before 3.7
     return true;
 }
 
@@ -380,6 +381,7 @@ static esp_err_t write_starter_tones(void)      // made by tools/make_starter.py
         memcpy(t.name, p, TONE_NAME_MAX);
         memcpy(t.st.b, p + TONE_NAME_MAX, ORL_STATE_LEN);
         tone_knobs_in(&t.st);
+        orl_lib_layout(&t.st);
         p += TONE_NAME_MAX + ORL_STATE_LEN;
         for (int k = 0; k < ORL_KINDS; k++) {
             orl_asset_t *a = &t.asset[k].a;

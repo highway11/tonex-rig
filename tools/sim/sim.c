@@ -98,6 +98,7 @@ void board_download_mode(void) { CHECK(0, "update mode by accident"); }
 
 static net_info_t s_wifi = { .pass = "kd7mwp3xqa", .code = "482913" };
 void net_get(net_info_t *o) { *o = s_wifi; }
+bool crash_wifi_off(void) { return false; }
 void net_use_hotspot(bool h) { (void)h; }
 void net_on(bool on)
 {
@@ -112,7 +113,7 @@ void net_on(bool on)
 typedef struct { bool filled; orl_state_t st; orl_asset_t a[4]; uint8_t data[4][ORL_ASSET_MAX]; char name[24]; uint8_t x[55]; } pslot_t;
 static pslot_t s_flash[16], s_ram[16];
 static orl_state_t s_live;
-static int s_active, s_old = -1, s_writes, s_selects, s_fail_next;
+static int s_active, s_old = -1, s_writes, s_selects, s_fail_next, s_live_msgs;
 static bool s_fw68;                      // the pedal runs 1.3.68 ("fw68" on the command line)
 
 // 1.3.68's extra records: as an empty slot has them, and as a preset made in OpenRig 1.5.11 might.
@@ -135,7 +136,8 @@ static void x_used(uint8_t *x)
     memcpy(x + X_CUTS, (uint8_t[]){ 2, 30, 100, 5, 0x7F, 0, 127, 0, 10, 0, 90, 0 }, 12);   // Drive and Filter cut
     x[X_DUCK] = 40, x[X_MOTION] = 90;
 }
-static bool x_is_neutral(const uint8_t *x) { uint8_t n[55]; x_neutral(n); return !memcmp(x, n, 55); }
+// Ducking and motion are the preset's own, kept by the library since 3.7
+static bool x_is_neutral(const uint8_t *x) { uint8_t n[55]; x_neutral(n); return !memcmp(x, n, X_DUCK); }
 static int64_t s_old_until;
 static orl_status_t s_status;
 static HANDLE s_pm;
@@ -157,13 +159,21 @@ void orl_get_status(orl_status_t *o)
     ReleaseSemaphore(s_pm, 1, 0);
 }
 
+static void live_from(const pslot_t *s)  // the slot now playing, as orl_parse_state reads it
+{
+    s_live = s->st;
+    s_live.b[ORL_ST_LIB_MARK] = ORL_LIB_MARK;
+    s_live.b[ORL_ST_DUCK] = s_fw68 ? s->x[X_DUCK] : 0;
+    s_live.b[ORL_ST_MOTION] = s_fw68 ? s->x[X_MOTION] : 0;
+}
+
 static void plug(void)                   // power on: RAM is what flash holds
 {
     WaitForSingleObject(s_pm, INFINITE);
     memcpy(s_ram, s_flash, sizeof(s_ram));
     s_active = 0;
     s_old = -1;
-    s_live = s_ram[0].st;
+    live_from(&s_ram[0]);
     memset(&s_status, 0, sizeof(s_status));
     static uint32_t epoch;
     s_status.epoch = ++epoch;
@@ -266,9 +276,17 @@ static size_t pedal(uint8_t cmd, const uint8_t *p, size_t n, uint8_t *r)
         memcpy(s->st.b + ORL_ST_SCALARS, p + 1, 7); memcpy(s->st.b + ORL_ST_ORDER, p + 8, 14 + 84 + 14 + 9);
         memcpy(s->st.b + ORL_ST_MICS, p + 129, 24);
         break;
-    case 0x3B: r[4] = 0x7B; memcpy(s->st.b + ORL_ST_EQ_EXT, p + 1, 32); memcpy(s->st.b + ORL_ST_EQ_CUT, p + 33, 2); break;
+    case 0x3B:
+        if (p[0] == 0x7F) { memcpy(s_live.b + ORL_ST_EQ_EXT, p + 1, 32); memcpy(s_live.b + ORL_ST_EQ_CUT, p + 33, 2); s_live_msgs++; return 0; }
+        r[4] = 0x7B; memcpy(s->st.b + ORL_ST_EQ_EXT, p + 1, 32); memcpy(s->st.b + ORL_ST_EQ_CUT, p + 33, 2); break;
     case 0x3C: r[4] = 0x7C; memcpy(s->st.b + ORL_ST_KNOB_MAP, p + 1, 12); memcpy(s->st.b + ORL_ST_KNOB_MAIN, p + 13, 4); break;
     case 0x3F:
+        if (p[0] == 0x7F) {
+            memcpy(s_live.b + ORL_ST_FX_TONE, p + 1, 5);
+            s_live.b[ORL_ST_DUCK] = s_fw68 ? p[6] : 0, s_live.b[ORL_ST_MOTION] = s_fw68 ? p[7] : 0;
+            s_live_msgs++;
+            return 0;
+        }
         r[4] = 0x7F; memcpy(s->st.b + ORL_ST_FX_TONE, p + 1, 5);
         if (s_fw68) s->x[X_DUCK] = n > 6 ? p[6] : 0, s->x[X_MOTION] = n > 7 ? p[7] : 0;
         break;
@@ -290,12 +308,14 @@ static size_t pedal(uint8_t cmd, const uint8_t *p, size_t n, uint8_t *r)
         }
         r[4] = 0x4E; memcpy(r + k, s->x + X_CUTS, 12); k += 12;
         break;
-    case 0x4B: r[4] = 0x64; memcpy(s->st.b + ORL_ST_MTAP + p[1] * 22, p + 2, 22); break;
+    case 0x4B:
+        if (p[0] == 0x7F) { memcpy(s_live.b + ORL_ST_MTAP + p[1] * 22, p + 2, 22); s_live_msgs++; return 0; }
+        r[4] = 0x64; memcpy(s->st.b + ORL_ST_MTAP + p[1] * 22, p + 2, 22); break;
     case 0x4F: r[4] = 0x73; memcpy(s_ram[p[1]].st.b + ORL_ST_TEMPO_DIV, p + 2, 14); s_writes++; break;
     case 0x27:
         if (!s->filled) return 0;
         s_old = s_active; s_old_until = esp_timer_get_time() + 500000;
-        s_active = p[0]; s_live = s->st; tone_knobs_in(&s_live); s_selects++;         // as the pedal does
+        s_active = p[0]; live_from(s); tone_knobs_in(&s_live); s_selects++;         // as the pedal does
         return 0;
     case 0x26:
         if (p[0] == 18) s_status.params.volume = p[1];
@@ -342,6 +362,13 @@ esp_err_t orl_block_on(uint8_t b, bool on) { return talk(ORL_LIVE, 0x31, (uint8_
 esp_err_t orl_block_param(uint8_t b, uint8_t i, uint8_t v) { return talk(ORL_LIVE, 0x30, (uint8_t[]){ b, i, v }, 3, NULL, NULL); }
 
 esp_err_t orl_split(const uint8_t *p) { return talk(ORL_LIVE, 0x38, p, 9, NULL, NULL); }
+esp_err_t orl_live_settings(const orl_state_t *s, int i)     // as orl_session.c
+{
+    uint8_t cmd, ack, p[ORL_MAX_TO_PEDAL];
+    if (i != 1 && i != 3 && i != 6 && i != 7) return ESP_ERR_INVALID_ARG;
+    size_t n = orl_state_msg(s, ORL_PLAYING, i, &cmd, p, &ack);
+    return talk(ORL_LIVE, cmd, p, n, NULL, NULL);
+}
 esp_err_t orl_volume(uint8_t v) { return talk(ORL_LIVE, 0x26, (uint8_t[]){ 18, v }, 2, NULL, NULL); }
 esp_err_t orl_tuner(bool on) { return talk(ORL_LIVE, 0x26, (uint8_t[]){ 30, on ? 127 : 0 }, 2, NULL, NULL); }
 
@@ -434,6 +461,7 @@ static void check_sound(const char *where)
         if (t) {
             const pslot_t *p = &s_ram[s_active];
             if (s_fw68) CHECK(x_is_neutral(p->x), "%s: %s plays with 1.3.68 settings left in slot %d", where, t->name, s_active + 1);
+            if (s_fw68) CHECK(p->x[X_DUCK] == t->st.b[ORL_ST_DUCK] && p->x[X_MOTION] == t->st.b[ORL_ST_MOTION], "%s: %s ducking", where, t->name);
             for (int k = 0; k < 4; k++) {
                 CHECK(p->a[k].present == t->asset[k].a.present, "%s: %s capture %d", where, t->name, k);
                 if (p->a[k].present) CHECK(store_asset_hash(&p->a[k], p->data[k]) == t->asset[k].hash, "%s: %s data %d", where, t->name, k);
@@ -540,6 +568,15 @@ static void edit_sounds(void)
     t.st.b[ORL_ST_SPLIT + 3] = 80; t.st.b[ORL_ST_SPLIT + 5] = 20;
     CHECK(edit_send(id, &t, true) == ESP_OK && s_selects == sel, "settings change while it plays");
     check_edit("settings", &t);
+    const int msgs = s_live_msgs;
+    t.st.b[ORL_ST_FX_TONE] = 40; t.st.b[ORL_ST_FX_TONE + 3] = 90; t.st.b[ORL_ST_FX_TONE + 4] ^= 1;   // cuts, kill dry
+    if (s_fw68) t.st.b[ORL_ST_DUCK] = 50, t.st.b[ORL_ST_MOTION] = 30;
+    t.st.b[ORL_ST_MTAP] = 7; t.st.b[ORL_ST_MTAP + 2] = 20; t.st.b[ORL_ST_MTAP + 6] = 0;             // taps of block 7
+    t.st.b[ORL_ST_EQ_EXT + 1] = 80; t.st.b[ORL_ST_EQ_EXT + 31] |= 4;                               // EQ bands
+    CHECK(edit_send(id, &t, true) == ESP_OK && s_selects == sel, "the whole preset's settings change while it plays");
+    CHECK(s_live_msgs == msgs + 4, "one message each, two for the taps (%d)", s_live_msgs - msgs);
+    check_edit("the whole preset's settings", &t);
+    CHECK(edit_send(id, &t, true) == ESP_OK && s_live_msgs == msgs + 4, "nothing again when nothing changed");
     run(2500);
     CHECK(s_selects == sel, "still the same");
     tone_knobs_out(&t.st);
@@ -811,9 +848,9 @@ int main(int argc, char **argv)
     tap_on("Copy the pedal"); run(2500);
     CHECK(lib.tones == 9, "%d tones", lib.tones);
     stage_view(&v);
-    CHECK(strstr(v.note, "0 new, 0 updated, 5 unchanged"), "%s", v.note);
-    if (s_fw68) {                        // every preset there uses 1.3.68 settings (x_used)
-        CHECK(strstr(v.note, "5 unchanged, 5 partly copied"), "%s", v.note);
+    if (!s_fw68) CHECK(strstr(v.note, "0 new, 0 updated, 5 unchanged"), "%s", v.note);
+    if (s_fw68) {                        // every preset there uses 1.3.68 settings (x_used), ducking too
+        CHECK(strstr(v.note, "0 new, 5 updated, 0 unchanged, 5 partly copied"), "%s", v.note);
         shot("04c_copied");
     }
     stage_goto(0, 7);

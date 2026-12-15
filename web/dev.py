@@ -36,6 +36,8 @@ def reset():                                              # captures: hash, name
     while at < len(raw):
         st = bytearray(raw[at + 25:at + 300])
         st[18 + 3 * 6 + 2], st[18 + 5 * 6 + 2:18 + 5 * 6 + 5] = st[268], st[269:272]      # tone_knobs_in
+        if st[207] != 2:                                                                  # orl_lib_layout
+            st[207], st[266], st[267] = 2, 0, 0
         t = {"id": raw[at], "name": raw[at + 1:at + 25].rstrip(b"\0").decode(), "st": st.hex(), "a": []}
         tones.append(t)
         at += 25 + 275
@@ -89,7 +91,7 @@ class Handler(BaseHTTPRequestHandler):
         path = u.path.removeprefix("/api/")
         if u.path == "/":
             return self.reply((ROOT / "web/index.html").read_bytes(), kind="text/html; charset=utf-8")
-        if u.path in ("/editor.js", "/effects.js", "/import.js", "/desk.js"):
+        if u.path in ("/editor.js", "/extras.js", "/effects.js", "/import.js", "/desk.js"):
             return self.reply((ROOT / "web" / u.path[1:]).read_bytes(), kind="text/javascript; charset=utf-8")
         if path == "pair":
             return self.reply(KEY, kind="text/plain") if body == b"123456" else self.fail(403, "no")
@@ -291,7 +293,9 @@ class Handler(BaseHTTPRequestHandler):
         S["trial"] = max(0, S["trial"] - 1)
         self.reply({"version": "3.0", "build": S["build"], "trial": S["trial"] > 0, "network": S["home"] or "ToneX-Rig-5460",
                     "hotspot": not S["home"], "ip": "192.168.4.1", "home": S["home"], "homeFailed": False,
-                    "used": 500000, "total": 10000000})
+                    "used": 500000, "total": 10000000,
+                    "lastRestart": {"text": "A crash (LoadProhibited) in stage after 2 h 14 min, version 3.8", "count": 1,
+                                    "code": "0x4201a2b3 0x4201c0de", "build": "1a2b3c4d"}})
 
     def get_scan(self, q, body):
         self.reply(["Home", "Neighbours", "It's a \"test\" <b>"])

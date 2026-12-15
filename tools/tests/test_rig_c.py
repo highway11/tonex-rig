@@ -90,6 +90,20 @@ def body(st):
     return b"".join(st.parts[n] for n, _ in c._LAYOUT)
 
 
+def lib_body(st, duck=0, motion=0):
+    """The library's layout (orl_preset.h): 207 marks it, 266 and 267 are ducking and motion."""
+    b = bytearray(body(st))
+    b[207], b[266], b[267] = 2, duck, motion
+    return bytes(b)
+
+
+def lib_messages(st, slot, duck=0, motion=0):
+    """write_messages, with ducking and motion always in 0x3F as the controller sends it."""
+    out = st.write_messages(slot)[:9]
+    out[3] = (c.msg(0x3F, bytes([slot]) + st["fx_tone"] + bytes([duck, motion])), 0x7F)
+    return out
+
+
 def rnd_state(r, base):
     parts = {k: bytes(r.randrange(128) for _ in v) for k, v in base.parts.items()}
     parts["num_blocks"] = bytes([14])
@@ -108,8 +122,8 @@ def test_state_parse_and_write_messages(lib, presets):
         reply = bytes(c.HEADER) + b"\x63" + body(st) + b"\xF7"
         s = State()
         assert lib.orl_parse_state(reply, len(reply), ct.byref(s), None) == 1
-        assert bytes(s.b) == body(st)
-        want = st.write_messages(slot)
+        assert bytes(s.b) == lib_body(st)
+        want = lib_messages(st, slot)
         assert len(want) == 9
         for i, (m, ack) in enumerate(want):
             cmd, p, a = out3()
@@ -445,10 +459,11 @@ def test_tone_ok(lib, presets):
 
 def test_base_is_what_cannot_change_live(lib, presets):
     st, _ = presets[0]
-    t, a = Tone(), State.from_buffer_copy(body(st))
+    t, a = Tone(), State.from_buffer_copy(lib_body(st))
     base = lib.tone_base(ct.byref(t), ct.byref(a))
-    live = [18 + 20, 268, 269, 270, 271, 118, 119, 120, 121, 122, 124]
-    fixed = [4, 19, 102, 116, 117, 123, 127, 151, 195, 202, 252, 272]
+    live = [18 + 20, 268, 269, 270, 271, 118, 119, 120, 121, 122, 124,
+            151, 182, 195, 196, 202, 206, 208, 251, 266, 267]          # orl_live_settings
+    fixed = [4, 19, 102, 116, 117, 123, 127, 183, 198, 252, 265, 272]
     for i in live + fixed:
         b = State.from_buffer_copy(a)
         b.b[i] ^= 1
@@ -493,8 +508,7 @@ def extras_used(st):
             x |= 1
     x |= 2 * bool(st["nam_cal"][0] & 0x3F)
     x |= 4 * any(st["eq_cuts"][i] != 0x7F for i in range(0, 12, 4))
-    x |= 8 * bool(st["dly_duck"][0]) | 16 * bool(st["frz_motion"][0])
-    return x
+    return x                                  # ducking and motion are kept since 3.7
 
 
 def test_68_layout_reads_into_the_library_layout(lib, presets):
@@ -511,8 +525,12 @@ def test_68_layout_reads_into_the_library_layout(lib, presets):
         assert len(reply) == 336
         s, used = State(), ct.c_uint(99)
         assert lib.orl_parse_state(reply, len(reply), ct.byref(s), ct.byref(used)) == 1
-        assert bytes(s.b) == body(st), i
+        assert bytes(s.b) == lib_body(st, x["dly_duck"][0], x["frz_motion"][0]), i
         assert used.value == extras_used(x), i
+        for k, (m, _) in enumerate(lib_messages(st, 4, x["dly_duck"][0], x["frz_motion"][0])):
+            cmd, p, a = out3()
+            n = lib.orl_state_msg(ct.byref(s), 4, k, ct.byref(cmd), p, ct.byref(a))
+            assert c.msg(cmd.value, bytes(p[:n])) == m, (i, k)
         old = bytes(c.HEADER) + b"\x63" + body(st) + b"\xF7"
         assert lib.orl_parse_state(old, len(old), ct.byref(s), ct.byref(used)) == 1 and used.value == 0
 
@@ -551,6 +569,47 @@ def test_68_eq_cut_reply(lib):
     assert parse([[5, 30, 100, 5], empty, empty]) == 0             # the first EQ is not cleared this way
     assert parse([[3, 1, 2, 3], empty, empty]) == -1               # an amp: not a reply we understand
     assert parse([empty] * 3, slot=7) == -1 and parse([empty] * 3, length=18) == -1
+
+
+def test_older_library_layout(lib, presets):
+    st, _ = presets[0]
+    old = State.from_buffer_copy(body(st))                    # saved before 3.7: the pedal's BPM there
+    assert (old.b[207], old.b[266], old.b[267]) != (2, 0, 0)
+    t = Tone()
+    k = lib.tone_key(ct.byref(t), ct.byref(old))
+    lib.orl_lib_layout(ct.byref(old))
+    assert bytes(old.b) == lib_body(st) and lib.tone_key(ct.byref(t), ct.byref(old)) == k
+    duck = State.from_buffer_copy(lib_body(st, 40, 9))
+    lib.orl_lib_layout(ct.byref(duck))
+    assert bytes(duck.b) == lib_body(st, 40, 9) and lib.tone_key(ct.byref(t), ct.byref(duck)) != k
+    cmd, p, a = out3()
+    old = State.from_buffer_copy(body(st))                    # unmarked: neither is sent
+    n = lib.orl_state_msg(ct.byref(old), 2, 3, ct.byref(cmd), p, ct.byref(a))
+    assert bytes(p[:n]) == bytes([2]) + st["fx_tone"] + b"\0\0"
+
+
+def test_settings_of_the_preset_playing(lib, presets):
+    st, _ = presets[0]
+    s = State.from_buffer_copy(lib_body(st, 33, 44))
+    want = {k: m for k, (m, _) in enumerate(lib_messages(st, 0x7F, 33, 44))}
+    for k in (1, 3, 6, 7):
+        cmd, p, a = out3()
+        n = lib.orl_state_msg(ct.byref(s), 0x7F, k, ct.byref(cmd), p, ct.byref(a))
+        m = c.msg(cmd.value, bytes(p[:n]))
+        assert m == want[k]
+        for sounding in (0, 1, 1 << 5 | 1 << 9):              # whatever plays, even unknown
+            assert lib.orl_allowed(m, len(m), 1, ct.c_uint16(sounding))
+        assert not lib.orl_allowed(m, len(m), 0, ct.c_uint16(1))
+        longer = c.msg(cmd.value, bytes(p[:n]) + b"\0")
+        assert not lib.orl_allowed(longer, len(longer), 2, ct.c_uint16(1))
+        assert not lib.orl_allowed(m[:-2] + b"\xF7", len(m) - 1, 2, ct.c_uint16(1))
+    for k in (0, 2, 8):                                       # slot writes only (4 and 5 free a unit: harmless)
+        cmd, p, a = out3()
+        n = lib.orl_state_msg(ct.byref(s), 0x7F, k, ct.byref(cmd), p, ct.byref(a))
+        m = c.msg(cmd.value, bytes(p[:n]))
+        assert not lib.orl_allowed(m, len(m), 2, ct.c_uint16(1)), k
+    tap_off = c.msg(0x4B, bytes([0x7F, 0, 0x7F]) + bytes(21))
+    assert lib.orl_allowed(tap_off, len(tap_off), 1, ct.c_uint16(1))
 
 
 def test_firmware_versions(lib):

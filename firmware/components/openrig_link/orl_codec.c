@@ -67,6 +67,11 @@ bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint16_t sound
     if (ONE_OF(cmd, 0x18, 0x27, 0x30, 0x31)) return level >= ORL_LIVE;
     if (cmd == 0x38) return level >= ORL_LIVE && n == 9;                               // split, without the lanes
     if (cmd == 0x26) return level >= ORL_LIVE && n == 2 && ONE_OF(p[0], 18, 23, 30);   // others persist
+    // EQ bands and cuts, delay and reverb settings, 4-tap taps of the preset playing (0x7F): RAM only
+    // (dsp_set_eq_ext, dsp_set_fx_tone, dsp_set_mtap with -1 in OpenRig's dsp.c), gone at the next change
+    if (ONE_OF(cmd, 0x3B, 0x3F, 0x4B) && n > 0 && p[0] == 0x7F) {
+        return level >= ORL_LIVE && n == (cmd == 0x3B ? 35u : cmd == 0x3F ? 8u : 24u);
+    }
 
     // Slot writes
     if (level < ORL_SLOT || n == 0) return false;

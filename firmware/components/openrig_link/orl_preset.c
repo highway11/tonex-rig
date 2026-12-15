@@ -16,9 +16,14 @@ static unsigned extras_68(const uint8_t *b)
     for (int i = 0; i < 3; i++) {
         if (b[ORL_ST68_EQ_CUTS + i * 4] != 0x7F) x |= ORL_EXTRA_EQ_CUTS;
     }
-    if (b[ORL_ST68_DUCK]) x |= ORL_EXTRA_DUCKING;
-    if (b[ORL_ST68_MOTION]) x |= ORL_EXTRA_MOTION;
     return x;
+}
+
+void orl_lib_layout(orl_state_t *s)
+{
+    if (s->b[ORL_ST_LIB_MARK] == ORL_LIB_MARK) return;
+    s->b[ORL_ST_LIB_MARK] = ORL_LIB_MARK;
+    s->b[ORL_ST_DUCK] = s->b[ORL_ST_MOTION] = 0;
 }
 
 orl_slot_kind_t orl_parse_state(const uint8_t *m, size_t len, orl_state_t *out, unsigned *extras)
@@ -29,10 +34,14 @@ orl_slot_kind_t orl_parse_state(const uint8_t *m, size_t len, orl_state_t *out, 
         return ORL_SLOT_UNKNOWN_LAYOUT;
     }
     memcpy(out->b, m + 5, ORL_ST_SCALARS);
+    out->b[ORL_ST_LIB_MARK] = ORL_LIB_MARK;
     if (len == ORL_STATE_LEN + 6) {
         memcpy(out->b + ORL_ST_SCALARS, m + 5 + ORL_ST_SCALARS, 7);
+        out->b[ORL_ST_DUCK] = out->b[ORL_ST_MOTION] = 0;
     } else {
         memcpy(out->b + ORL_ST_SCALARS, m + 5 + ORL_ST68_SCALARS, 7);
+        out->b[ORL_ST_DUCK] = m[5 + ORL_ST68_DUCK];
+        out->b[ORL_ST_MOTION] = m[5 + ORL_ST68_MOTION];
         if (extras) *extras = extras_68(m + 5);
     }
     return ORL_SLOT_FILLED;
@@ -66,9 +75,12 @@ size_t orl_state_msg(const orl_state_t *s, uint8_t slot, int i, uint8_t *cmd, ui
         *cmd = 0x3C, *ack = 0x7C;
         n = put(p, n, b + ORL_ST_KNOB_MAP, 12);
         return put(p, n, b + ORL_ST_KNOB_MAIN, 4);
-    case 3:
+    case 3:                      // 1.3.60 takes the first five and leaves ducking and motion
         *cmd = 0x3F, *ack = 0x7F;
-        return put(p, n, b + ORL_ST_FX_TONE, 5);
+        n = put(p, n, b + ORL_ST_FX_TONE, 5);
+        p[n++] = b[ORL_ST_LIB_MARK] == ORL_LIB_MARK ? b[ORL_ST_DUCK] : 0;
+        p[n++] = b[ORL_ST_LIB_MARK] == ORL_LIB_MARK ? b[ORL_ST_MOTION] : 0;
+        return n;
     // Free both multi-tap units first: the pedal moves a block that is already on the other unit,
     // so writing them one after the other could erase the first.
     case 4:

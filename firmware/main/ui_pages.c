@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "crash.h"
 #include "net.h"
 #include "orl_session.h"
 #include "ui_parts.h"
@@ -259,8 +260,10 @@ void page_wifi(void)
     if (n->state == NET_OFF) {
         lv_obj_t *l = ui_label(p, &lv_font_montserrat_28, C_SOFT, LV_ALIGN_TOP_LEFT, 20, 110, 760);
         lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
-        lv_label_set_text(l, "WiFi is off.\n\nTurn it on to edit songs and setlists,\nmake a backup or update this controller\n"
-                             "from a phone or a computer.");
+        lv_label_set_text(l, crash_wifi_off() ? "WiFi is off: the controller crashed twice in a row,\nand WiFi could have been the reason.\n\n"
+                                                "Turn it on to edit songs and setlists,\nmake a backup or update this controller."
+                                              : "WiFi is off.\n\nTurn it on to edit songs and setlists,\nmake a backup or update this controller\n"
+                                                "from a phone or a computer.");
         ui_button(p, "Turn on", LV_ALIGN_BOTTOM_LEFT, 12, -10, on_wifi, 1, NULL);
         return;
     }

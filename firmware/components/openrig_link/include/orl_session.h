@@ -3,6 +3,7 @@
 
 #include "esp_err.h"
 #include "orl_codec.h"
+#include "orl_preset.h"
 
 typedef enum {
     ORL_NO_PEDAL,                // nothing plugged in, or not running OpenRig
@@ -33,6 +34,8 @@ esp_err_t orl_select(uint8_t slot);
 // Changes to what is playing now, forgotten at the next orl_select. Safe from any task.
 esp_err_t orl_block_on(uint8_t block, bool on);
 esp_err_t orl_block_param(uint8_t block, uint8_t index, uint8_t value);
+// orl_state_msg's message i (1, 3, 6 or 7) of `s`, for the preset playing.
+esp_err_t orl_live_settings(const orl_state_t *s, int i);
 
 // For the whole pedal, not a preset. None of these are written to the pedal's flash.
 esp_err_t orl_split(const uint8_t split[9]);       // of the sound playing, as in orl_state_t

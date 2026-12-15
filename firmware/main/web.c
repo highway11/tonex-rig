@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "cJSON.h"
+#include "crash.h"
 #include "esp_app_desc.h"
 #include "esp_app_format.h"
 #include "esp_heap_caps.h"
@@ -29,6 +30,7 @@ static const char *TAG = "web";
 extern const char page_start[] asm("_binary_index_html_start"), page_end[] asm("_binary_index_html_end");
 extern const char editor_start[] asm("_binary_editor_js_start"), editor_end[] asm("_binary_editor_js_end");
 extern const char desk_start[] asm("_binary_desk_js_start"), desk_end[] asm("_binary_desk_js_end");
+extern const char extras_start[] asm("_binary_extras_js_start"), extras_end[] asm("_binary_extras_js_end");
 extern const char import_start[] asm("_binary_import_js_start"), import_end[] asm("_binary_import_js_end");
 extern const char effects_start[] asm("_binary_effects_js_start"), effects_end[] asm("_binary_effects_js_end");
 static httpd_handle_t s_server;
@@ -110,6 +112,7 @@ static void restart_task(void *arg)
     (void)arg;
     vTaskDelay(pdMS_TO_TICKS(1000));                         // the answer gets out
     for (int i = 0; i < 60 && !stage_saved(); i++) vTaskDelay(pdMS_TO_TICKS(100));
+    crash_restarting();
     esp_restart();
 }
 static void restart_soon(void) { xTaskCreate(restart_task, "restart", 3072, NULL, 3, NULL); }
@@ -132,6 +135,7 @@ static esp_err_t get_script(httpd_req_t *r)
     httpd_resp_set_hdr(r, "Cache-Control", "no-store");
     if (strcmp(r->uri, "/editor.js") == 0) return httpd_resp_send(r, editor_start, editor_end - editor_start);
     if (strcmp(r->uri, "/desk.js") == 0) return httpd_resp_send(r, desk_start, desk_end - desk_start);
+    if (strcmp(r->uri, "/extras.js") == 0) return httpd_resp_send(r, extras_start, extras_end - extras_start);
     if (strcmp(r->uri, "/import.js") == 0) return httpd_resp_send(r, import_start, import_end - import_start);
     return httpd_resp_send(r, effects_start, effects_end - effects_start);
 }
@@ -408,6 +412,9 @@ static esp_err_t get_info(httpd_req_t *r)
     cJSON_AddNumberToObject(o, "total", total);
     cJSON_AddNumberToObject(o, "ram", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     cJSON_AddNumberToObject(o, "ramLow", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+    char *last = crash_json();
+    if (last) cJSON_AddRawToObject(o, "lastRestart", last);
+    free(last);
     char *out = cJSON_PrintUnformatted(o);
     cJSON_Delete(o);
     return send_json(r, out);
@@ -504,6 +511,7 @@ void web_start(void)
         { .uri = "/", .method = HTTP_GET, .handler = get_page },
         { .uri = "/editor.js", .method = HTTP_GET, .handler = get_script },
         { .uri = "/desk.js", .method = HTTP_GET, .handler = get_script },
+        { .uri = "/extras.js", .method = HTTP_GET, .handler = get_script },
         { .uri = "/effects.js", .method = HTTP_GET, .handler = get_script },
         { .uri = "/import.js", .method = HTTP_GET, .handler = get_script },
         { .uri = "/api/edit", .method = HTTP_GET, .handler = get_edit },

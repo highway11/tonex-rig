@@ -271,6 +271,14 @@ esp_err_t orl_block_param(uint8_t block, uint8_t index, uint8_t value)
 
 esp_err_t orl_split(const uint8_t split[9]) { return live(0x38, split, 9); }
 
+esp_err_t orl_live_settings(const orl_state_t *s, int i)
+{
+    uint8_t cmd, ack, p[ORL_MAX_TO_PEDAL];
+    if (i != 1 && i != 3 && i != 6 && i != 7) return ESP_ERR_INVALID_ARG;
+    size_t n = orl_state_msg(s, ORL_PLAYING, i, &cmd, p, &ack);
+    return live(cmd, p, n);
+}
+
 esp_err_t orl_volume(uint8_t value)
 {
     esp_err_t err = live(0x26, (const uint8_t[]){ ORL_P_VOLUME, value }, 2);

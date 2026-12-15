@@ -1,7 +1,8 @@
 # The controller's web page
 
-`index.html` is the page, `editor.js` the sound editor, `desk.js` its layout on a wide window with a mouse
-(with the drafts and the master EQ), `import.js` turns files into
+`index.html` is the page, `editor.js` the sound editor, `extras.js` its settings outside a block's four knobs
+(the 4-tap delay's taps, wet cuts, Kill Dry, ducking, the gate's key, EQ bands and cuts, Freeze motion),
+`desk.js` its layout on a wide window with a mouse (with the drafts and the master EQ), `import.js` turns files into
 what the pedal stores, and `effects.js` is the list of effects, made from
 OpenRig's catalogue by `tools/gen_fx_names.py`. They are built into the firmware, so a change needs a new
 build.
@@ -22,10 +23,14 @@ How it works:
   controller changed it meanwhile, it refuses (409) and the page loads the newer one.
 - The sound editor works on the preset's raw bytes as the pedal stores them, and sends the whole sound
   with every change. The controller (`stage_edit_*` in `stage.c`) checks it, then changes the playing
-  sound directly where it can (settings, on/off, path levels), or loads another slot and fades over.
+  sound directly where it can (settings, on/off, path levels, and with `orl_live_settings` the EQ bands and
+  cuts, wet cuts and flags, ducking, motion and the 4-tap units), or loads another slot and fades over.
+- The 4-tap timeline snaps a dragged tap to note values (Alt places it between them). In Sync the taps are
+  shares of Time, so they stay on the notes when Time follows the tempo; with Time set by hand, or in Free,
+  the notes are worked out at the tempo now.
 - The editor's tempo field sets the tempo the pedal plays at (`/api/tempo`, `stage_tempo`) until another song
-  starts, as if it were the song's own (a tapped tempo also moves delays set by hand; this doesn't). "Keep for ..."
-  makes it the song's tempo.
+  starts, as if it were the song's own (a tapped tempo also moves delays set by hand; this doesn't). It never
+  changes the song: only the song page does, since a sound can be used by many songs.
 - On a wide window, a sound left with unsaved changes stays in that browser as a draft (`localStorage`). The
   controller only knows the sound that is open.
 - The level meters ask `/api/meters` about 10 times a second, only while a sound is open on a wide window, playing, and

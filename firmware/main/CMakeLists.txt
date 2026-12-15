@@ -9,8 +9,10 @@ if(NOT STARTER_DIR)
 endif()
 message(STATUS "Starting library: ${STARTER_DIR}")
 
-idf_component_register(SRCS "main.c" "foot.c" "store.c" "stage.c" "ui.c" "ui_pages.c" "note_glyphs.c" "net.c" "web.c"
+idf_component_register(SRCS "main.c" "foot.c" "store.c" "stage.c" "ui.c" "ui_pages.c" "note_glyphs.c" "net.c" "web.c" "crash.c"
                        PRIV_REQUIRES board openrig_link rig nvs_flash app_update esp_timer esp_wifi esp_netif esp_event esp_http_server esp_app_format
-                                     bootloader_support lwip
+                                     bootloader_support lwip spi_flash
                        EMBED_TXTFILES "${STARTER_DIR}/starter.json"
-                       EMBED_FILES "${STARTER_DIR}/starter.bin" "../../web/index.html" "../../web/editor.js" "../../web/desk.js" "../../web/import.js" "../../web/effects.js")
+                       EMBED_FILES "${STARTER_DIR}/starter.bin" "../../web/index.html" "../../web/editor.js" "../../web/extras.js" "../../web/desk.js" "../../web/import.js" "../../web/effects.js")
+# crash.c sees a panic first, to keep what it knows over the restart
+target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")
