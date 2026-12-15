@@ -1,0 +1,118 @@
+// PC test: see firmware/README.md
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "orl_codec.h"
+
+static int fails, checks;
+#define CHECK(x) do { checks++; if (!(x)) { fails++; printf("FAIL line %d: %s\n", __LINE__, #x); } } while (0)
+
+static bool ok(orl_level_t lv, uint16_t snd, uint8_t cmd, const uint8_t *p, size_t n)
+{
+    uint8_t m[ORL_MAX_TO_PEDAL];
+    size_t len = orl_msg(m, cmd, p, n);
+    return len && orl_allowed(m, len, lv, snd);
+}
+#define OK(lv, snd, cmd, ...) ok(lv, snd, cmd, (const uint8_t[]){ __VA_ARGS__ }, sizeof((uint8_t[]){ __VA_ARGS__ }))
+
+static uint8_t got[ORL_MAX_FROM_PEDAL];
+static size_t got_len;
+static int got_n;
+static void on_msg(const uint8_t *m, size_t len, void *arg)
+{
+    (void)arg;
+    memcpy(got, m, len);
+    got_len = len;
+    got_n++;
+}
+
+int main(void)
+{
+    // pack7
+    for (int n = 0; n < 300; n++) {
+        uint8_t raw[300], p[360], back[360];
+        for (int i = 0; i < n; i++) raw[i] = (uint8_t)rand();
+        size_t k = orl_pack7(raw, n, p);
+        for (size_t i = 0; i < k; i++) CHECK(p[i] < 0x80);
+        CHECK(orl_unpack7(p, k, back) == (size_t)n && memcmp(raw, back, n) == 0);
+    }
+
+    // Safety gate: every command that is not on the list is refused at every level
+    static const uint8_t known[] = { 0x01, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x22,
+                                     0x25, 0x26, 0x27, 0x28, 0x2A, 0x2C, 0x2D, 0x30, 0x31, 0x33, 0x35, 0x36, 0x38,
+                                     0x3B, 0x3C, 0x3F, 0x4B, 0x4C, 0x4F, 0x55, 0x56 };
+    for (int cmd = 0; cmd < 128; cmd++) {
+        if (memchr(known, cmd, sizeof(known))) continue;
+        CHECK(!ok(ORL_SLOT, 1, (uint8_t)cmd, NULL, 0));
+        for (int a = 0; a < 128; a++) CHECK(!OK(ORL_SLOT, 1, (uint8_t)cmd, (uint8_t)a, 1, 2));
+    }
+    for (int a = 0; a < 128; a++) {
+        CHECK(OK(ORL_SLOT, 1, 0x36, (uint8_t)a, 100) == (a == 5));
+        CHECK(OK(ORL_LIVE, 1, 0x26, (uint8_t)a, 64) == (a == 18 || a == 23 || a == 30));
+        CHECK(OK(ORL_SLOT, 1, 0x12, (uint8_t)a) == (a > 0x40 && a < 0x50));
+        CHECK(OK(ORL_SLOT, 1, 0x3F, (uint8_t)a, 0, 127, 0, 127, 0) == (a > 0 && a < 16));
+        uint8_t div[16] = { (uint8_t)a, 5 };
+        CHECK(ok(ORL_SLOT, 1, 0x4F, div, 16) == (a == 3));
+    }
+    CHECK(!OK(ORL_SLOT, 1, 0x4F, 0, 9, 48));                      // set BPM
+    CHECK(!OK(ORL_SLOT, 1, 0x4F, 1));                             // tap
+    CHECK(!OK(ORL_SLOT, (1 << 4) | (1 << 5), 0x35, 5));           // both slots of a part change
+    CHECK(!OK(ORL_SLOT, (1 << 4) | (1 << 5), 0x35, 4));
+    CHECK(OK(ORL_SLOT, (1 << 4) | (1 << 5), 0x35, 6));
+    CHECK(!OK(ORL_SLOT, 0, 0x35, 6));                             // playing slot unknown
+    CHECK(!OK(ORL_LIVE, 1, 0x35, 6));
+    CHECK(OK(ORL_LIVE, 0, 0x27, 3) && !OK(ORL_READ, 1, 0x27, 3));
+    CHECK(OK(ORL_LIVE, 1, 0x38, 1, 0, 44, 96, 96, 0, 127, 0, 64) && !OK(ORL_READ, 1, 0x38, 1, 0, 44, 96, 96, 0, 127, 0, 64));
+    CHECK(!OK(ORL_LIVE, 1, 0x38, 1, 0, 44));
+    uint8_t bad[] = { 0xF0, 0x7D, 0x4E, 0x32, 0x27, 0x83, 0xF7 };
+    CHECK(!orl_allowed(bad, sizeof(bad), ORL_SLOT, 1));
+
+    // USB-MIDI packets: all lengths, split anywhere
+    for (int n = 0; n <= 314; n++) {
+        uint8_t m[ORL_MAX_TO_PEDAL], p[314], u[512];
+        for (int i = 0; i < n; i++) p[i] = (uint8_t)(i & 0x7F);
+        size_t len = orl_msg(m, 0x35, p, n), k = orl_usb_pack(m, len, u, sizeof(u));
+        CHECK(len == (size_t)n + 6 && k == (len + 2) / 3 * 4);
+        orl_rx_t rx = { 0 };
+        got_n = 0;
+        for (size_t i = 0; i < k; i += 64) orl_usb_unpack(&rx, u + i, k - i < 64 ? k - i : 64, on_msg, NULL);
+        CHECK(got_n == 1 && got_len == len && memcmp(got, m, len) == 0);
+    }
+    uint8_t m[ORL_MAX_TO_PEDAL], u[8];
+    CHECK(orl_usb_pack(m, orl_msg(m, 0x25, (uint8_t[]){ 1, 2, 3, 4 }, 4), u, sizeof(u)) == 0);
+
+    // Ignored: zero padding, other MIDI, other makers' SysEx, a message cut off by a new one
+    orl_rx_t rx = { 0 };
+    got_n = 0;
+    uint8_t noise[] = { 0, 0, 0, 0, 0x0B, 0xB0, 1, 2, 0x04, 0xF0, 0x41, 1, 0x05, 0xF7, 0, 0,
+                        0x04, 0xF0, 0x7D, 0x4E, 0x04, 0xF0, 0x7D, 0x4E, 0x04, 0x32, 0x41, 1, 0x05, 0xF7, 0, 0 };
+    orl_usb_unpack(&rx, noise, sizeof(noise), on_msg, NULL);
+    CHECK(got_n == 1 && got_len == 7);
+
+    // Real reply shape from the pedal: 1.3.60, slots 1-5 and 16 filled
+    uint8_t ping[24] = { 0xF0, 0x7D, 0x4E, 0x32, 0x41, 1, 3, 16, 0, 81, 0x1F, 0, 2, 64, 64, 64, 64, 52, 0, 0, 0,
+                         60, 0, 0xF7 };
+    orl_ping_t g;
+    CHECK(orl_parse_ping(ping, 24, &g) && g.fw[2] == 60 && g.cpu == 81 && g.filled == 0x801F && !g.installed);
+    CHECK(!orl_parse_ping(ping, 23, &g));
+
+    uint8_t pr[200] = { 0xF0, 0x7D, 0x4E, 0x32, 0x66, 2, 16 };
+    size_t i = 7;
+    for (int s = 0; s < 16; s++) {
+        if (s == 3) {
+            memcpy(pr + i, "\x01\x05Vox/M", 7);
+            i += 7;
+        } else {
+            pr[i++] = 0;
+            pr[i++] = 0;
+        }
+    }
+    pr[i++] = 0xF7;
+    orl_presets_t ps;
+    CHECK(orl_parse_presets(pr, i, &ps) && ps.active == 2 && !strcmp(ps.name[3], "Vox/M") && !ps.name[4][0]);
+    for (size_t cut = 1; cut < i; cut++) CHECK(!orl_parse_presets(pr, i - cut, &ps));
+
+    printf("%s: %d checks, %d failed\n", fails ? "FAILED" : "ok", checks, fails);
+    return fails != 0;
+}

@@ -1,0 +1,103 @@
+// OpenRig messages for the ToneX One (pedal firmware 1.3.60 and 1.3.68). Plain C, no ESP-IDF, so it is
+// tested on the PC (test/test_codec.c). Same rules as tools/probe/codec.py.
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define ORL_MAX_TO_PEDAL   320   // longest message the pedal accepts, F0..F7
+#define ORL_MAX_FROM_PEDAL 400   // longest reply is 336
+#define ORL_SLOTS          16
+#define ORL_BLOCKS         14
+#define ORL_NAME_MAX       24
+
+enum {                           // replies
+    ORL_RX_PING    = 0x41,
+    ORL_RX_METERS  = 0x42,       // 25 times a second while we ping
+    ORL_RX_TUNER   = 0x49,
+    ORL_RX_PARAM   = 0x5D,       // one pedal setting changed
+    ORL_RX_ERROR   = 0x5F,
+    ORL_RX_HELLO   = 0x65,
+    ORL_RX_PRESETS = 0x66,
+    ORL_RX_PARAMS  = 0x77,       // all of them
+};
+
+enum { ORL_P_VOLUME = 18, ORL_P_ONE_VOLUME = 23, ORL_P_TUNER = 30 };    // pedal settings we use
+
+typedef enum { ORL_READ = 0, ORL_LIVE = 1, ORL_SLOT = 2 } orl_level_t;
+
+// The safety gate. True only for messages we may send: nothing that writes flash or touches
+// firmware, and no slot writes to a slot in `sounding` (bit n = slot n) or while it is 0.
+bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint16_t sounding);
+
+// Builds F0 7D 4E 32 <cmd> <payload> F7. Returns the length, 0 if it does not fit or a payload
+// byte is above 0x7F. `out` holds ORL_MAX_TO_PEDAL bytes.
+size_t orl_msg(uint8_t *out, uint8_t cmd, const uint8_t *payload, size_t n);
+
+size_t orl_pack7(const uint8_t *raw, size_t n, uint8_t *out);   // returns bytes written
+size_t orl_unpack7(const uint8_t *in, size_t n, uint8_t *out);
+
+// Pedal firmware versions this controller was checked against. 1.3.61 and later keep three more
+// records per preset (Dynamic EQ, NAM calibration, Low/High Cut of further EQ blocks), which a slot
+// write must reset (orl_slot_write), and the stored-preset reply is 55 bytes longer.
+typedef enum { ORL_FW_UNKNOWN = 0, ORL_FW_60, ORL_FW_68 } orl_fw_t;
+orl_fw_t orl_fw(const uint8_t fw[3]);
+
+typedef struct {
+    uint8_t  fw[3];
+    uint8_t  active;             // slot playing, 0-15
+    uint8_t  cpu;                // percent
+    uint16_t filled;             // bit n = slot n holds a preset
+    bool     installed;          // running from flash, not a RAM test
+} orl_ping_t;
+
+typedef struct {
+    uint8_t active;
+    char    name[ORL_SLOTS][ORL_NAME_MAX + 1];   // "" = empty slot
+} orl_presets_t;
+
+typedef struct {
+    bool    known;
+    uint8_t volume;
+    bool    one_volume;          // one volume for all presets, the pedal's knob (OpenRig's default)
+} orl_params_t;
+
+typedef struct {
+    bool    on, locked;          // locked = hears a note
+    uint8_t note;                // MIDI, 69 = A4
+    int8_t  cents;
+} orl_tuner_t;
+
+// Highest levels: guitar in, pedal out, then after each block that is on. Steps of 0.5 dB: 127 = 0 dB
+// or more, 0 = -63.5 dB or less. Last: how far the pedal's output limiter turned down, also 0.5 dB.
+// (1.3.68 adds four Dynamic EQ band meters at the end, not kept.)
+#define ORL_METERS     (2 + ORL_BLOCKS + 1)
+#define ORL_METER_KEPT 64        // 2.5 s
+typedef struct {
+    uint32_t n;                  // how many came in
+    uint8_t  v[ORL_METER_KEPT][ORL_METERS];
+} orl_meters_t;
+bool orl_parse_meters(const uint8_t *m, size_t len, orl_meters_t *io);      // adds one
+// The highest of each since number `since`, so nobody misses a peak or takes it from another reader.
+// A `since` we can't know (first time, or from before a restart) gives the last few.
+void orl_meters_since(const orl_meters_t *in, uint32_t since, uint8_t out[ORL_METERS]);
+
+bool orl_parse_params(const uint8_t *m, size_t len, orl_params_t *io);      // changes only what it finds
+bool orl_parse_tuner(const uint8_t *m, size_t len, orl_tuner_t *out);
+bool orl_parse_ping(const uint8_t *m, size_t len, orl_ping_t *out);
+bool orl_parse_presets(const uint8_t *m, size_t len, orl_presets_t *out);
+
+// USB-MIDI carries SysEx in 4-byte packets.
+size_t orl_usb_pack(const uint8_t *m, size_t len, uint8_t *out, size_t max);   // 0 = no room
+
+typedef struct {
+    uint8_t buf[ORL_MAX_FROM_PEDAL];
+    size_t  len;
+    bool    open;
+} orl_rx_t;
+
+typedef void (*orl_on_msg_t)(const uint8_t *m, size_t len, void *arg);
+
+// Feeds USB-MIDI packets; calls `cb` for every complete OpenRig message.
+void orl_usb_unpack(orl_rx_t *rx, const uint8_t *data, size_t n, orl_on_msg_t cb, void *arg);

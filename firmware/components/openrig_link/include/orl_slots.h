@@ -1,0 +1,24 @@
+// Whole presets in and out of the pedal's 16 slots (RAM only). For one background task: every call
+// waits for the pedal.
+#pragma once
+
+#include "esp_err.h"
+#include "orl_preset.h"
+
+esp_err_t orl_slot_assets(uint8_t slot, orl_asset_t out[ORL_KINDS]);
+esp_err_t orl_slot_state(uint8_t slot, orl_slot_kind_t *kind, orl_state_t *out, unsigned *extras);   // ORL_EXTRA_*, may be NULL
+esp_err_t orl_slot_data(uint8_t slot, int kind, size_t len, uint8_t *out);     // a capture or IR, checksummed
+
+typedef struct {
+    const orl_state_t *state;
+    const orl_asset_t *asset[ORL_KINDS];                  // NULL = none
+    const uint8_t *(*data)(int kind, void *arg);          // asset[kind]->len bytes, valid until the next call
+    bool (*stop)(void *arg);                              // checked every few ms; true = give up
+    void *arg;
+} orl_slot_write_t;
+
+// Makes `slot` exactly this preset. After any error the slot's contents are unknown.
+// ESP_ERR_NOT_FINISHED = stop() said so.
+esp_err_t orl_slot_write(uint8_t slot, const orl_slot_write_t *w);
+
+esp_err_t orl_autosave_on(bool *on);

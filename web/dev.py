@@ -1,0 +1,323 @@
+"""The controller's web API on the PC, to work on the page without the controller.
+
+python web/dev.py [port]      ->  http://localhost:8000, code 123456
+Starts from library/starter.json (else library/example/) every time and keeps changes in memory. Same rules as
+firmware/main/web.c: keep the two alike.
+"""
+import json
+import math
+import re
+import struct
+import sys
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+ROOT = Path(__file__).resolve().parent.parent
+KEY = "0123456789abcdef" * 2
+S = {}
+
+
+def fnv(*parts):                                          # store_asset_hash
+    h = 0xCBF29CE484222325
+    for x in b"".join(parts):
+        h = (h ^ x) * 0x100000001B3 & (1 << 64) - 1
+    return f"{h:016x}"
+
+
+LIB = ROOT / "library" if (ROOT / "library/starter.json").exists() else ROOT / "library/example"
+
+
+def reset():                                              # captures: hash, name, bytes, loudness, added here
+    captures = {"1111111111111111": ["1111111111111111", "Long cab", 4096, None, 1],
+                "2222222222222222": ["2222222222222222", "Short cab", 2048, None, 1]}
+    tones, raw, at = [], (LIB / "starter.bin").read_bytes(), 0
+    while at < len(raw):
+        st = bytearray(raw[at + 25:at + 300])
+        st[18 + 3 * 6 + 2], st[18 + 5 * 6 + 2:18 + 5 * 6 + 5] = st[268], st[269:272]      # tone_knobs_in
+        t = {"id": raw[at], "name": raw[at + 1:at + 25].rstrip(b"\0").decode(), "st": st.hex(), "a": []}
+        tones.append(t)
+        at += 25 + 275
+        for _ in range(4):
+            n = struct.unpack("<H", raw[at + 1:at + 3])[0]
+            key = fnv(raw[at + 3:at + 7], raw[at + 31:at + 31 + n]) if raw[at] else ""
+            if key:
+                captures.setdefault(key, [key, raw[at + 7:at + 31].split(b"\0")[0].decode(), n, None, 0])
+            t["a"].append(key)
+            at += 31 + n
+    S.update(rev=1, tones=tones, lib=json.loads((LIB / "starter.json").read_text(encoding="utf-8")), set=0, pos=0,
+             part=0, build="aaaaaaaa", restored={}, trial=0, away=0, home="", bad_update=False, captures=captures, edit=None, sent=0, data={},
+             eq=[64, 64, 64, 42], fits=True, levels=None, asked=0, tempo=None)
+
+
+def files():
+    return {"songs.json": json.dumps(S["lib"]).encode(), **{f"t{t['id']:03}": t["name"].encode() * 20 for t in S["tones"]},
+            "a0123456789abcdef": bytes(range(256)) * 29}
+
+
+def song_order():
+    if S["set"] >= 0:
+        return S["lib"]["sets"][S["set"]]["songs"]
+    return [s["id"] for s in sorted(S["lib"]["songs"], key=lambda s: s["name"].lower())]
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def reply(self, body, status=200, kind="application/json"):
+        body = body if isinstance(body, bytes) else body.encode() if kind == "text/plain" else json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        if kind.startswith("text/html"):
+            self.send_header("Content-Security-Policy",
+                             "default-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def fail(self, status, why):
+        self.reply(why, status, "text/plain")
+
+    def handle_any(self):
+        u = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        path = u.path.removeprefix("/api/")
+        if u.path == "/":
+            return self.reply((ROOT / "web/index.html").read_bytes(), kind="text/html; charset=utf-8")
+        if u.path in ("/editor.js", "/effects.js", "/import.js", "/desk.js"):
+            return self.reply((ROOT / "web" / u.path[1:]).read_bytes(), kind="text/javascript; charset=utf-8")
+        if path == "pair":
+            return self.reply(KEY, kind="text/plain") if body == b"123456" else self.fail(403, "no")
+        if self.headers.get("X-Key") != KEY:
+            return self.fail(401, "Enter the code")
+        if S["away"] > 0:                                  # restarting
+            S["away"] -= 1
+            return self.fail(503, "restarting")
+        if path.startswith("file/"):
+            return self.file(path[5:], body)
+        if path == "tone" and self.command != "PUT":
+            return self.tone(int(q["id"]), body.decode())
+        if path == "capture" and self.command != "PUT":
+            return self.capture(q["a"], body.decode())
+        do = getattr(self, f"{self.command.lower()}_{path}", None)
+        return do(q, body) if do else self.fail(404, "?")
+
+    do_GET = do_POST = do_PUT = do_DELETE = handle_any
+
+    def get_library(self, q, body):
+        self.reply({"rev": S["rev"], "tones": [{k: t[k] for k in ("id", "name", "a")} for t in S["tones"]],
+                    "captures": list(S["captures"].values()), "lib": S["lib"]})
+
+    def post_library(self, q, body):
+        if int(q["rev"]) != S["rev"]:
+            return self.fail(409, "Changed on the controller meanwhile")
+        d = json.loads(body)
+        ids = {s["id"] for s in d["songs"]}
+        good = len(ids) == len(d["songs"]) > 0 and all(1 <= len(s["parts"]) <= 6 for s in d["songs"]) \
+            and all(i in ids or i == 0 for x in d["sets"] for i in x["songs"])
+        if not good:
+            return self.fail(400, "The page sent nonsense")
+        S.update(lib=d, rev=S["rev"] + 1)
+        self.reply({"rev": S["rev"]})
+
+    @staticmethod
+    def playing():                                          # the song, or None in a break
+        order = song_order()
+        sid = order[S["pos"]] if S["pos"] < len(order) else 0
+        return next((s for s in S["lib"]["songs"] if s["id"] == sid), None)
+
+    def get_now(self, q, body):
+        s = self.playing()
+        own = S["tempo"] if S["tempo"] and s and S["tempo"][0] == s["id"] else None     # stage_tempo: until the song changes
+        self.reply({"rev": S["rev"], "set": S["set"], "pos": S["pos"], "song": s["id"] if s else 0,
+                    "part": S["part"], "note": "Pedal CPU 81%", "cpu": 81, "bpm": own[1] if own else s["bpm"] if s else 0,
+                    "tempo": "set" if own else "song",
+                    "edit": S["edit"]["id"] if S["edit"] and S["edit"]["hear"] else 0, "eq": S["eq"], "eqFits": S["fits"]})
+
+    def get_meters(self, q, body):                          # strums, unless a test says what
+        S["asked"] += 1
+        t = time.time()
+        strum = max(0, 1 - t % 1.5)
+        levels = [int((60 + 40 * strum + 24 * (i % 4 == 1)) * (strum > 0)) for i in range(16)] + [0]
+        self.reply({"n": int(t * 25), "v": S["levels"] or levels})
+
+    def post_tempo(self, q, body):                          # stage_tempo
+        x10, s = int(q.get("x10", -1)), self.playing()
+        if x10 and not 200 <= x10 <= 4000:
+            return self.fail(400, "A tempo is between 20 and 400 BPM")
+        if not s:
+            return self.fail(409, "No song is playing")
+        S["tempo"] = (s["id"], x10 / 10) if x10 else None
+        self.reply({})
+
+    def post_master(self, q, body):
+        band = int(q["band"])
+        if band < 0:
+            S["eq"] = [64, 64, 64, 42]
+        elif band < 4 and 0 <= int(q["value"]) < 128:
+            S["eq"][band] = int(q["value"])
+        else:
+            return self.fail(400, "The page sent nonsense")
+        self.reply({})
+
+    def post_play(self, q, body):
+        at, pos = int(q.get("set", -1)), int(q["pos"])
+        if at < 0 <= S["set"]:                              # stay in the setlist if it has this song
+            song = sorted(S["lib"]["songs"], key=lambda s: s["name"].lower())[pos]["id"]
+            if song in song_order():
+                at, pos = S["set"], song_order().index(song)
+        S.update(set=at, pos=pos, part=int(q.get("part", 0)))
+        if S["edit"]:
+            S["edit"]["hear"] = False
+        self.reply({})
+
+    def get_edit(self, q, body):
+        t = next((t for t in S["tones"] if t["id"] == int(q["id"])), None)
+        if not t:
+            return self.fail(404, "That sound is gone")
+        o = {"name": t["name"], "st": t["st"], "a": t["a"]}
+        if S["edit"] and S["edit"]["id"] == t["id"]:
+            o["draft"] = {k: S["edit"][k] for k in ("st", "a")}
+        self.reply(o)
+
+    @staticmethod
+    def playable(e):                                        # sound_from in stage.c
+        st, a = bytes.fromhex(e["st"]), e["a"]
+        own = [1, 2, 3, 0, 0, 4, 6, 9, 10, 8, 5, 7, 0, 0]
+        cats = [(m >> 3 & 15) or own[b] for b, m in enumerate(st[19:19 + 84:6]) if own[b]]
+        return len(st) == 275 and len(a) == 4 and a[0] and max(st) < 128 and sorted(st[4:18]) == list(range(14)) \
+            and all(cats.count(c) <= 2 for c in (6, 8, 9, 10)) and all(not h or h in S["captures"] for h in a) \
+            and all(not h or (S["captures"][h][2] == 7484) == (k < 2) for k, h in enumerate(a)) \
+            and not (a[2] and S["captures"][a[2]][2] == 4096 and a[3])
+
+    def post_edit(self, q, body):
+        e = json.loads(body)
+        if not self.playable(e):
+            return self.fail(400, "The pedal can't play that combination")
+        S.update(edit=e, sent=S["sent"] + 1)
+        self.reply({})
+
+    def delete_edit(self, q, body):
+        S["edit"] = None
+        self.reply({})
+
+    def post_keep(self, q, body):
+        if not S["edit"]:
+            return self.fail(404, "The sound isn't open any more. Change something and save again.")
+        t = next(t for t in S["tones"] if t["id"] == S["edit"]["id"])
+        if body:
+            if any(o["name"] == body.decode() for o in S["tones"]):
+                return self.fail(400, "Another sound has that name")
+            t = {"id": max(o["id"] for o in S["tones"]) + 1, "name": body.decode()}
+            S["tones"].append(t)
+            S["edit"]["id"] = t["id"]
+        t.update(st=S["edit"]["st"], a=S["edit"]["a"])
+        S["rev"] += 1
+        self.reply({"id": t["id"]})
+
+    def put_tone(self, q, body):
+        e = json.loads(body)
+        if not (0 < len(e["name"]) < 24 and self.playable(e)):
+            return self.fail(400, "The pedal can't play that combination")
+        t = next((t for t in S["tones"] if t["name"] == e["name"]), None)
+        if not t:
+            t = {"id": max(o["id"] for o in S["tones"]) + 1, "name": e["name"]}
+            S["tones"].append(t)
+        t.update(st=e["st"], a=e["a"])
+        S["rev"] += 1
+        self.reply({"id": t["id"]})
+
+    def put_capture(self, q, body):                         # stage_capture_put in stage.c
+        name, data, n = body[:24].split(b"\0")[0].decode("ascii"), body[32:], len(body) - 32
+        scale, lufs = struct.unpack("<2f", body[24:32])
+        if not name or n not in (7484, 4096, 2048) or (scale != 0 if n == 7484 else not 0 < scale < 1) \
+                or (n == 7484 and not all(map(math.isfinite, struct.unpack("<1871f", data)))):
+            return self.fail(400, "The pedal can't use this file")
+        key = fnv(body[24:28], data)
+        S["captures"][key] = [key, name, n, lufs if math.isfinite(lufs) else None, 1]
+        S["data"][key] = body[24:28] + data
+        S["rev"] += 1
+        self.reply({"hash": key})
+
+    def capture(self, key, name):
+        if key not in S["captures"]:
+            return self.fail(404, "That capture is gone")
+        if self.command == "DELETE":
+            if any(key in t["a"] for t in S["tones"]):
+                return self.fail(409, "A sound uses it")
+            del S["captures"][key]
+        else:
+            S["captures"][key][1], S["captures"][key][4] = name, 1
+        S["rev"] += 1
+        self.reply({})
+
+    def tone(self, tone_id, name):
+        t = next((t for t in S["tones"] if t["id"] == tone_id), None)
+        if not t:
+            return self.fail(404, "That sound is gone")
+        if self.command == "DELETE":
+            S["tones"].remove(t)
+            for p in (p for s in S["lib"]["songs"] for p in s["parts"] if p.get("tone") == tone_id):
+                p.pop("tone"), p.pop("tweaks", 0)
+            S["lib"]["roles"] = [0 if r == tone_id else r for r in S["lib"]["roles"]]
+        elif any(o is not t and o["name"] == name for o in S["tones"]):
+            return self.fail(400, "Another sound has that name")
+        else:
+            t["name"] = name
+        S["rev"] += 1
+        self.reply({})
+
+    def get_files(self, q, body):
+        self.reply([[k, len(v)] for k, v in files().items()])
+
+    def file(self, name, body):
+        if not re.fullmatch(r"songs\.json|t\d{3}|a[0-9a-f]{16}", name):
+            return self.fail(404, "No such file")
+        if self.command == "GET":
+            return self.reply(files()[name], kind="application/octet-stream")
+        S["restored"][name] = body
+        self.reply({})
+
+    def post_restore(self, q, body):
+        S.update(lib=json.loads(S["restored"]["songs.json"]), rev=S["rev"] + 1, away=2)
+        self.reply({})
+
+    def get_info(self, q, body):
+        S["trial"] = max(0, S["trial"] - 1)
+        self.reply({"version": "3.0", "build": S["build"], "trial": S["trial"] > 0, "network": S["home"] or "ToneX-Rig-5460",
+                    "hotspot": not S["home"], "ip": "192.168.4.1", "home": S["home"], "homeFailed": False,
+                    "used": 500000, "total": 10000000})
+
+    def get_scan(self, q, body):
+        self.reply(["Home", "Neighbours", "It's a \"test\" <b>"])
+
+    def post_wifi(self, q, body):
+        S["home"] = json.loads(body)["name"]
+        self.reply({})
+
+    def post_update(self, q, body):
+        if not S["bad_update"]:
+            S.update(build=body[176:180].hex(), trial=2)
+        S["away"] = 2
+        self.reply({})
+
+    def post_copy(self, q, body):
+        self.reply({})
+
+    post_forget = post_copy
+
+
+def serve(port=8000):
+    reset()
+    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+
+
+if __name__ == "__main__":
+    s = serve(int(sys.argv[1]) if len(sys.argv) > 1 else 8000)
+    print(f"http://localhost:{s.server_port}/  code 123456")
+    s.serve_forever()

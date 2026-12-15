@@ -1,0 +1,29 @@
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Local copies of other projects' source, for reference only
+reference/
+
+# Personal: pedal and board backups, the band's Gig Performer file
+backups/
+tools/probe/backups/
+*.gig
+
+# Personal: the band's songs, setlists and pedal presets.
+# library/example/ is the neutral library a public build starts with.
+library/*
+!library/example/
+
+# Firmware builds (they embed the starting library): releases go on GitHub Releases
+firmware/updates/
+firmware/build*/
+firmware/board-mac.txt
+
+# Test output
+tools/sim/out/
+web/out/
+
+# Local logs
+firmware/*.log

@@ -1,0 +1,92 @@
+# ToneX Rig
+
+A song-based stage controller for the **ToneX One** pedal running **[OpenRig](https://github.com/askitcommv-bit/openrig-tonex-one)** firmware,
+built on a **Waveshare ESP32-S3 4.3" touchscreen** with footswitches. It replaces a laptop running
+Gig Performer for a cover band: pick a song and the footswitches play that song's parts, with
+tempo-synced delays, effect switches and tap tempo. Songs, setlists and sounds are edited
+from a web page on your phone or desktop.
+
+It never writes the pedal's flash. Songs are loaded into the pedal's RAM presets as you go, and
+switching the pedal off and on brings its own presets back.
+
+## Features
+
+**On stage**
+- Songs with up to 6 parts each (verse, chorus, solo...), a tempo, and 6 footswitches per song: part
+  change, effect on/off, effect while held, tap tempo.
+- Setlists with break screens that show the next song.
+- The current, next and previous songs are preloaded into the pedal's 16 slots, so changes are instant.
+- Delays follow the song's tempo. Tap tempo is on a switch.
+- Hold a button on the touchscreen to adjust that part or effect with sliders. Keep the change for
+  this part, the whole song, or everywhere the sound is used.
+- Master volume (the pedal's own knob) and a master EQ.
+- Tuner (hold NEXT).
+
+**Web page** (the controller's own WiFi, or your home network at `http://tonex.local`)
+- Edit songs, parts, footswitches and setlists.
+- Sound editor: effects and their settings, amps and cabs, drag to reorder the chain, one or two
+  paths with pan and blend. You hear every change live. On a wide screen it uses a desktop layout like
+  the OpenRig app's, with level meters on each block.
+- Set the tempo while editing a sound, and keep it for the song.
+- Add files: NAM amp captures (`.nam`, A2), cab impulse responses (`.wav`) and OpenRig exports
+  (`.txpreset`, `.txsetlist`, `.txbackup`). They are converted in the browser.
+- Back up and restore the whole library in one file.
+- Install firmware updates over WiFi. If a new version doesn't start properly, the old one comes back
+  by itself.
+
+**Safety**
+- Every message to the pedal passes a gate that refuses anything that would write its flash or firmware.
+- A slot that may be playing is never written. Loading runs in small slices, so a footswitch press
+  never waits.
+
+## Hardware
+
+| Part | Notes |
+|---|---|
+| [Waveshare ESP32-S3-Touch-LCD-4.3B](https://www.waveshare.com/esp32-s3-touch-lcd-4.3b.htm) | 800x480 touchscreen, 16 MB flash, 8 MB PSRAM |
+| SX1509 footswitch board, 8 switches | PREV / NEXT plus 6 song switches. The order is learned on the controller |
+| IK Multimedia ToneX One | Running OpenRig: pedal firmware 1.3.60 (OpenRig v1.4.96) or 1.3.68 (v1.5.11) |
+
+The board has a single USB-C port. It connects to the pedal on stage and to a PC for the first
+install. Power it from 9 V at the screw terminals.
+
+## Install
+
+Download the latest firmware from [Releases](../../releases):
+
+- **`tonex_rig-<version>-full.bin`**: the first install, over USB. Hold **BOOT** while plugging the
+  board into the PC, then:
+  ```
+  python -m esptool --chip esp32s3 -p COMx write-flash 0 tonex_rig-<version>-full.bin
+  ```
+  Back up what is on the board first (see [firmware/README.md](firmware/README.md)).
+- **`tonex_rig-<version>.bin`**: updates. On the web page choose **More > Choose an update**, or use
+  **Menu > Update from a PC** on the controller to put it in download mode without reaching BOOT.
+
+A new controller starts with three example songs and no sounds. Copy the pedal's presets in from
+**Menu > Sounds**, or build sounds on the web page.
+
+## Build from source
+
+ESP-IDF 6.0.2. See [firmware/README.md](firmware/README.md) for building, flashing, tests and the code layout.
+
+| Folder | What's there |
+|---|---|
+| [`firmware/`](firmware) | The controller (ESP-IDF, C): pedal link, song and slot logic, screen, WiFi, web API |
+| [`web/`](web) | The web page, built into the firmware. `web/dev.py` serves it against a fake controller |
+| [`tools/probe/`](tools/probe) | PC-side Python tools for testing against the real pedal over USB |
+| [`tools/sim/`](tools/sim), [`tools/tests/`](tools/tests) | The firmware's logic against a simulated pedal, on the PC |
+| [`library/example/`](library/example) | The starting library a public build gets |
+| [`docs/pedal-findings.md`](docs/pedal-findings.md) | Measurements and rules about how the pedal behaves |
+
+## Credits
+
+Pin assignments and panel set-up for the Waveshare board come from
+[TonexOneController](https://github.com/Builty/TonexOneController) by Greg Smith (Apache 2.0). The pedal
+protocol follows [OpenRig](https://github.com/askitcommv-bit/openrig-tonex-one)'s documentation and source (MIT). See [NOTICE](NOTICE).
+
+Not affiliated with IK Multimedia, Waveshare or the OpenRig project. ToneX is a trademark of IK Multimedia.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Parts taken from other projects keep their own licenses, listed in [NOTICE](NOTICE).

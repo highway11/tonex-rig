@@ -1,0 +1,572 @@
+"""The controller's plain-C core, compiled for the PC and compared with the proven probe code.
+
+tools/probe/.venv/Scripts/python.exe -m pytest tools/tests
+"""
+import ctypes as ct
+import json
+import random
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(ROOT / "tools/probe"))
+import codec as c  # noqa: E402
+
+FW = ROOT / "firmware/components"
+U8 = ct.c_uint8
+
+
+class State(ct.Structure):
+    _fields_ = [("b", U8 * 275)]
+
+
+class Asset(ct.Structure):
+    _fields_ = [("present", ct.c_bool), ("len", ct.c_uint16), ("scale", U8 * 4), ("name", ct.c_char * 24)]
+
+
+class Upload(ct.Structure):
+    _fields_ = [("slot", U8), ("kind", ct.c_int), ("a", ct.POINTER(Asset)), ("data", ct.c_char_p)]
+
+
+class ToneAsset(ct.Structure):
+    _fields_ = [("a", Asset), ("hash", ct.c_uint64)]
+
+
+class Tone(ct.Structure):
+    _fields_ = [("id", ct.c_uint16), ("name", ct.c_char * 24), ("st", State), ("asset", ToneAsset * 4)]
+
+
+class Tempo(ct.Structure):
+    _fields_ = [("bpm_x10", ct.c_uint16), ("delay_div", U8), ("tapped", ct.c_bool)]
+
+
+class Win(ct.Structure):
+    _fields_ = [("key", ct.c_uint64), ("base", ct.c_uint64), ("dual", ct.c_bool), ("wide", ct.c_bool),
+                ("used", ct.c_uint32)]
+
+
+class Btn(ct.Structure):
+    _fields_ = [("type", U8), ("arg", U8)]
+
+
+@pytest.fixture(scope="session")
+def lib(tmp_path_factory):
+    src = [FW / "openrig_link/orl_codec.c", FW / "openrig_link/orl_preset.c", *sorted((FW / "rig").glob("*.c"))]
+    dll = tmp_path_factory.mktemp("c") / "rig.dll"
+    subprocess.run([sys.executable, "-m", "ziglang", "cc", "-shared", "-O1", "-std=c11", "-Wall", "-Wextra",
+                    "-Werror", "-Wno-initializer-overrides", "-I", FW / "openrig_link/include",
+                    "-I", FW / "rig/include", "-I", FW / "rig", *src, "-o", dll], check=True)
+    lib = ct.CDLL(str(dll))
+    lib.tone_key.restype = ct.c_uint64
+    lib.tone_hash.restype = ct.c_uint64
+    for f in ("orl_msg", "orl_state_msg", "orl_upload_begin", "orl_upload_chunk", "orl_upload_commit",
+              "orl_clear_asset", "orl_asset_read_payload", "orl_reset_msg", "orl_clear_eq_cut"):
+        getattr(lib, f).restype = ct.c_size_t
+    for f in ("orl_parse_assets", "orl_parse_asset_read", "orl_allowed", "win_next", "orl_asset_ok",
+              "tweak_put", "tone_ok", "orl_parse_params", "orl_parse_tuner"):
+        getattr(lib, f).restype = ct.c_bool
+    lib.fx_model_name.restype = lib.fx_category_name.restype = lib.fx_param_name.restype = ct.c_char_p
+    lib.tone_base.restype = ct.c_uint64
+    lib.master_eq_db.restype = ct.c_float
+    return lib
+
+
+@pytest.fixture(scope="session")
+def presets():
+    doc = json.loads(sorted((ROOT / "tools/probe/backups").glob("pedal-*.json"))[0].read_text())
+    out = []
+    for v in doc["slots"].values():
+        st = c.SlotState({k: bytes.fromhex(x) for k, x in v["state"].items()})
+        assets = {c.KINDS.index(k): c.Asset(c.KINDS.index(k), a["name"].encode(), bytes.fromhex(a["scale"]),
+                                            bytes.fromhex(a["data"])) for k, a in v["assets"].items()}
+        out.append((st, assets))
+    return out
+
+
+def body(st):
+    return b"".join(st.parts[n] for n, _ in c._LAYOUT)
+
+
+def rnd_state(r, base):
+    parts = {k: bytes(r.randrange(128) for _ in v) for k, v in base.parts.items()}
+    parts["num_blocks"] = bytes([14])
+    return c.SlotState(parts)
+
+
+def out3():
+    return U8(), (U8 * 400)(), U8()
+
+
+def test_state_parse_and_write_messages(lib, presets):
+    r = random.Random(1)
+    states = [s for s, _ in presets] + [rnd_state(r, presets[0][0]) for _ in range(200)]
+    for st in states:
+        slot = r.randrange(16)
+        reply = bytes(c.HEADER) + b"\x63" + body(st) + b"\xF7"
+        s = State()
+        assert lib.orl_parse_state(reply, len(reply), ct.byref(s), None) == 1
+        assert bytes(s.b) == body(st)
+        want = st.write_messages(slot)
+        assert len(want) == 9
+        for i, (m, ack) in enumerate(want):
+            cmd, p, a = out3()
+            n = lib.orl_state_msg(ct.byref(s), slot, i, ct.byref(cmd), p, ct.byref(a))
+            assert c.msg(cmd.value, bytes(p[:n])) == m and a.value == ack, i
+    empty = bytes(c.HEADER) + b"\x63\x05\xF7"
+    assert lib.orl_parse_state(empty, len(empty), ct.byref(s), None) == 0
+    longer = reply[:-1] + b"\x00\xF7"
+    assert lib.orl_parse_state(longer, len(longer), ct.byref(s), None) == 2
+
+
+def all_assets(presets):
+    r = random.Random(2)
+    for _, assets in presets:
+        yield from assets.values()
+    for kind, n in ((2, 2048), (3, 2048), (2, 4096)):
+        yield c.Asset(kind, b"A very long impulse response", r.randbytes(4), r.randbytes(n))
+
+
+def test_uploads(lib, presets):
+    count = 0
+    for a in all_assets(presets):
+        ca = Asset(True, len(a.data), (U8 * 4)(*a.scale), a.name[:23])
+        u = Upload(9, a.kind, ct.pointer(ca), a.data)
+        want = c.upload(9, c.Asset(a.kind, a.name[:23], a.scale, a.data))
+        assert lib.orl_asset_ok(a.kind, ct.byref(ca))
+        cmd, p, ack = out3()
+        n = lib.orl_upload_begin(ct.byref(u), ct.byref(cmd), p, ct.byref(ack))
+        assert (c.msg(cmd.value, bytes(p[:n])), ack.value) == (want.begin, want.begin_ack)
+        assert lib.orl_upload_chunks(ct.byref(u)) == len(want.chunks)
+        for i, m in enumerate(want.chunks):
+            n = lib.orl_upload_chunk(ct.byref(u), i, p)
+            assert c.msg(0x11, bytes(p[:n])) == m
+        at = U8()
+        n = lib.orl_upload_commit(ct.byref(u), ct.byref(cmd), p, ct.byref(ack), ct.byref(at))
+        assert (c.msg(cmd.value, bytes(p[:n])), ack.value, at.value) == \
+            (want.commit, want.commit_ack, want.status_at)
+        count += 1
+    assert count >= 8
+    for kind in (1, 2, 3):
+        cmd, p, ack = out3()
+        n = lib.orl_clear_asset(4, kind, ct.byref(cmd), p, ct.byref(ack))
+        assert (c.msg(cmd.value, bytes(p[:n])), ack.value) == c.clear_asset(4, kind)
+    assert lib.orl_clear_asset(4, 0, ct.byref(cmd), p, ct.byref(ack)) == 0
+
+
+def test_asset_info_and_read(lib, presets):
+    r = random.Random(3)
+    infos = [(1, 7484, b"\x00" * 4, b"DMBL TD 1 OD 1"), (0, 0, b"\x00" * 4, b""),
+             (3, 4096, r.randbytes(4), b"Long IR"), (1, 2048, r.randbytes(4), b"x" * 23)]
+    p = bytes([5]) + b"".join(bytes([f]) + c.hi_lo(n) + c.pack7(s) + bytes([len(nm)]) + nm for f, n, s, nm in infos)
+    m = bytes(c.HEADER) + b"\x1E" + p + b"\xF7"
+    assert c.parse_asset_info(m)[0] == 5
+    out = (Asset * 4)()
+    assert lib.orl_parse_assets(m, len(m), out)
+    for a, (f, n, s, nm) in zip(out, infos):
+        assert (a.present, a.len, bytes(a.scale), a.name) == (bool(f & 1), n, s, nm)
+    for cut in range(8, len(m) - 1):
+        assert not lib.orl_parse_assets(m[:cut] + b"\xF7", cut + 1, out)
+
+    import struct
+    import zlib
+    for n in (256, 60, 1):
+        data = r.randbytes(n)
+        rep = bytes(c.HEADER) + b"\x1F\x00" + bytes([5, 1]) + c.hi_lo(7168) + c.hi_lo(n) \
+            + c.pack7(data + struct.pack("<I", zlib.crc32(data))) + b"\xF7"
+        buf = ct.create_string_buffer(256)
+        assert lib.orl_parse_asset_read(rep, len(rep), 5, 1, 7168, n, buf) and buf.raw[:n] == data
+        assert not lib.orl_parse_asset_read(rep, len(rep), 5, 0, 7168, n, buf)
+        bad = bytearray(rep)
+        bad[14] ^= 1
+        assert not lib.orl_parse_asset_read(bytes(bad), len(bad), 5, 1, 7168, n, buf)
+        req = (U8 * 8)()
+        k = lib.orl_asset_read_payload(5, 1, 7168, n, req)
+        assert c.msg(0x56, bytes(req[:k])) == c.asset_read(5, 1, 7168, n)
+
+
+def test_every_write_passes_the_gate_only_for_silent_slots(lib, presets):
+    st, assets = presets[0]
+    a = assets[0]
+    msgs = [m for m, _ in st.write_messages(9)] + [c.upload(9, a).begin, c.upload(9, a).chunks[0], c.upload(9, a).commit]
+    for m in msgs:
+        assert lib.orl_allowed(m, len(m), 2, ct.c_uint16(1 << 3))
+        assert not lib.orl_allowed(m, len(m), 2, ct.c_uint16(1 << 9 | 1 << 3))
+        assert not lib.orl_allowed(m, len(m), 2, ct.c_uint16(0))
+        assert not lib.orl_allowed(m, len(m), 1, ct.c_uint16(1 << 3))
+
+
+def delay_ms(sub, p0):
+    if sub == 5:
+        return 35 + p0 * 115 / 127
+    t = p0 / 127
+    return 20 + (980 if sub == 7 else 1980) * (0.2 * t + 0.8 * t * t)
+
+
+def test_tempo(lib, presets):
+    st, _ = presets[0]                       # delay in block 7, model 3, no division
+    t = Tone(1, b"x", State((U8 * 275)(*body(st))))
+    out = State()
+
+    def p0(bpm, div=0, tapped=False):
+        ct.memmove(ct.byref(out), ct.byref(t.st), 275)
+        lib.tone_tempo(ct.byref(out), ct.byref(Tempo(int(bpm * 10), div, tapped)))
+        return out.b[18 + 7 * 6 + 2]
+
+    own = st.block(7)[2]
+    assert p0(87) == own                     # nothing asked for: the tone's own time
+    for bpm in (43, 87, 120, 169, 214):
+        beat = 60000 / bpm
+        for div, f in ((1, 1), (2, .75), (3, .5), (4, 1 / 3), (5, 2)):
+            got, want = delay_ms(3, p0(bpm, div)), min(beat * f, 2000)
+            assert abs(got - want) < 14, (bpm, div)
+        assert p0(bpm, 0, True) == p0(bpm, 1)
+    # a division saved in the tone follows the song, and the pedal's own sync goes off
+    t.st.b[252 + 7] = 3
+    assert abs(delay_ms(3, p0(120)) - 250) < 10
+    assert p0(120, 0, True) == p0(120) and bytes(out.b[252:266]) == bytes(14)
+    # nothing but Time and the divisions changes
+    diff = [i for i in range(275) if out.b[i] != t.st.b[i]]
+    assert set(diff) <= {18 + 7 * 6 + 2, 252 + 7}
+
+
+def test_key_follows_the_sound(lib, presets):
+    keys = set()
+    for st, assets in presets:
+        t = Tone(1, b"x", State((U8 * 275)(*body(st))))
+        for k in assets:
+            t.asset[k].a.present = True
+            t.asset[k].hash = hash(assets[k].data) & (2**64 - 1)
+        keys.add(lib.tone_key(ct.byref(t), ct.byref(t.st)))
+        base = lib.tone_key(ct.byref(t), ct.byref(t.st))
+        for i in range(275):
+            s = State.from_buffer_copy(t.st)
+            s.b[i] ^= 1
+            name = next(n for n, a, b in spans() if a <= i < b)
+            changed = lib.tone_key(ct.byref(t), ct.byref(s)) != base
+            assert changed == (name in c.STATE_FIELDS), name
+    assert len(keys) == len(presets)
+
+
+def spans():
+    i = 0
+    for n, k in c._LAYOUT:
+        yield n, i, i + k
+        i += k
+
+
+def test_fx_names(lib, presets):
+    st, _ = presets[0]
+    assert [lib.tone_category(b, st.block(b)[1]) for b in range(14)] == [1, 2, 3, 0, 0, 4, 6, 9, 10, 8, 5, 7, 0, 0]
+    assert lib.tone_category(0, 9 << 3 | 2) == 9
+    assert lib.fx_model_name(9, 3) == b"Analog BBD" and lib.fx_model_name(1, 7) == b"?" and lib.fx_param_name(9, 3, 1) == b"Fdbk"
+    assert lib.fx_param_name(4, 5, 0) is None and lib.fx_param_name(32, 0, 1) == b"Output" and lib.fx_category_name(0) == b"?"
+
+
+class Tweak(ct.Structure):
+    _fields_ = [("block", U8), ("model", U8), ("field", U8), ("value", U8)]
+
+
+def test_tweaks(lib, presets):
+    st = State((U8 * 275)(*body(presets[0][0])))
+    before = bytes(st.b)
+    model = before[18 + 7 * 6 + 1]
+    tw, n = (Tweak * 24)(), U8()
+    put = lambda *a: lib.tweak_put(tw, ct.byref(n), Tweak(*a))
+    assert put(7, model, 3, 99) and put(7, model, 3, 33) and put(7, model, 0, 0) and n.value == 2
+    assert not put(14, 0, 1, 1) and not put(7, model, 5, 1) and not put(7, model, 1, 128)
+    assert put(8, 99, 1, 5)                  # made for another effect: no longer counts
+    lib.tone_tweak(ct.byref(st), tw, n.value)
+    assert {i: st.b[i] for i in range(275) if st.b[i] != before[i]} == {18 + 42: 0, 18 + 42 + 4: 33}
+    lib.tweak_drop(tw, ct.byref(n), 7, 3)
+    assert n.value == 2 and sorted((t.block, t.field) for t in tw[:2]) == [(7, 0), (8, 1)]
+    for b in range(5):
+        for f in range(5):
+            put(b, 0, f, 1)
+    assert n.value == 24 and not put(13, 0, 1, 1) and put(7, model, 0, 1)
+
+
+def test_master_eq(lib, presets):
+    eq, flat = (U8 * 4)(70, 64, 60, 42), (U8 * 4)(64, 64, 64, 42)
+    for st, _ in presets:
+        t = Tone(1, b"x", State((U8 * 275)(*body(st))))
+        own = bytes(t.st.b)
+        s = State.from_buffer_copy(t.st)
+        b = lib.tone_master_eq(ct.byref(s), flat, 1 << 9 | 1 << 7)
+        assert b >= 0 and own[18 + b * 6] == 0, "took a block that is in use"
+        assert lib.tone_category(b, own[18 + b * 6 + 1]) not in (7, 9), "took a block a button switches"
+        order = list(s.b[4:18])
+        assert sorted(order) == list(range(14)) and order[-1] == b
+        assert [x for x in order if x != b] == [x for x in own[4:18] if x != b]
+        assert bytes(s.b[18 + b * 6:24 + b * 6]) == bytes([0, 4 << 3, 64, 64, 64, 42]) and s.b[102 + b] == 3
+        # moving the EQ doesn't need a reload, taking the block does
+        s2 = State.from_buffer_copy(t.st)
+        assert lib.tone_master_eq(ct.byref(s2), eq, 1 << 9 | 1 << 7) == b and s2.b[18 + b * 6] == 1
+        assert lib.tone_base(ct.byref(t), ct.byref(s)) == lib.tone_base(ct.byref(t), ct.byref(s2))
+        assert lib.tone_key(ct.byref(t), ct.byref(s)) != lib.tone_key(ct.byref(t), ct.byref(s2))
+        assert lib.tone_base(ct.byref(t), ct.byref(s)) != lib.tone_base(ct.byref(t), ct.byref(t.st))
+        # no room: everything on, or the preset's own low cut would be applied twice
+        for change in (lambda x: [x.b.__setitem__(18 + k * 6, 1) for k in range(14)], lambda x: x.b.__setitem__(195, 40)):
+            s3 = State.from_buffer_copy(t.st)
+            change(s3)
+            was = bytes(s3.b)
+            assert lib.tone_master_eq(ct.byref(s3), eq, 0) == -1 and bytes(s3.b) == was
+    for band, v in enumerate(flat):
+        assert abs(lib.master_eq_db(band, U8(v))) < 0.11
+
+
+def test_pedal_settings_and_tuner(lib):
+    h = bytes(c.HEADER)
+    p = (U8 * 3)()
+    m = h + b"\x77\x0e\x17" + bytes(range(60, 83)) + b"\xf7"
+    assert lib.orl_parse_params(m, len(m), p) and list(p) == [1, 64, 1]
+    m = h + b"\x5d\x12\x21\xf7"
+    assert lib.orl_parse_params(m, len(m), p) and list(p) == [1, 33, 1]
+    m = h + b"\x77\x0e\x17\x01\xf7"
+    assert not lib.orl_parse_params(m, len(m), p)
+    t = (U8 * 4)()
+    m = h + b"\x49\x01\x2d\x3c\x01\xf7"
+    assert lib.orl_parse_tuner(m, len(m), t) and list(t) == [1, 1, 45, 252]
+
+
+# ---- slot window
+
+def loads(lib, slots, need, sounding):
+    """Runs the planner to completion, checking every step. Returns the number of loads."""
+    keys = [n.key for n in need]
+    arr = (Win * len(need))(*need)
+    done = 0
+    while True:
+        i, s = ct.c_int(), ct.c_int()
+        if not lib.win_next(slots, arr, len(need), ct.c_uint16(sounding), ct.byref(i), ct.byref(s)):
+            return done
+        i, s = i.value, s.value
+        assert not sounding >> s & 1, "wrote a sounding slot"
+        if slots[s].key in keys:
+            assert keys.index(slots[s].key) > i, "dropped something more important"
+        used = slots[s].used
+        slots[s] = need[i]
+        slots[s].used = used + 1
+        assert sum(x.dual for x in slots) <= 6 and sum(x.wide for x in slots) <= 4
+        done += 1
+        assert done <= 40, "never settles"
+
+
+def test_window_simulated_gigs(lib):
+    r = random.Random(4)
+    for _ in range(1500):
+        tones = [Win(k + 1, k + 1, r.random() < r.choice([.2, .6, 1]), r.random() < .2) for k in range(r.choice([5, 20, 60]))]
+        songs = [[r.choice(tones) for _ in range(r.randint(1, 6))] for _ in range(12)]
+        slots = (Win * 16)()
+        for s in range(r.randint(1, 6)):          # the pedal's own presets
+            slots[s].dual = r.random() < .5
+        playing, pos = r.randrange(16), 0
+        for _step in range(25):
+            part = r.randrange(len(songs[pos]))
+            cur = [songs[pos][part]] + songs[pos]
+            near = lambda d: songs[pos + d] if 0 <= pos + d < len(songs) else []
+            need = cur + near(1) + near(-1)
+            loads(lib, slots, need, 1 << playing)
+            s = lib.win_find(slots, ct.c_uint64(cur[0].key))
+            if s < 0:                              # only if the limit is taken up by what is sounding
+                assert cur[0].dual or cur[0].wide
+            if s >= 0:
+                playing = s
+                # once the old slot is silent, the whole song fits unless a limit forbids it
+                loads(lib, slots, need, 1 << playing)
+                if sum(x.dual for x in {x.key: x for x in cur}.values()) <= 6 and not any(x.wide for x in cur):
+                    assert all(lib.win_find(slots, ct.c_uint64(x.key)) >= 0 for x in cur)
+            pos = min(max(pos + r.choice([1, 1, 1, -1, 3]), 0), len(songs) - 1)
+
+
+def test_window_preloads_the_next_song(lib):
+    a = [Win(k, k) for k in range(1, 7)]
+    b = [Win(k, k) for k in range(11, 17)]
+    p = [Win(k, k) for k in range(21, 27)]
+    slots = (Win * 16)()
+    assert loads(lib, slots, a + b + p, 1) == 15          # 16 minus the one sounding
+    for x in a + b:
+        assert lib.win_find(slots, ct.c_uint64(x.key)) >= 0
+
+
+# ---- buttons
+
+def test_default_buttons(lib):
+    def layout(n):
+        out = (Btn * 6)()
+        lib.song_default_buttons(n, out)
+        return [(b.type, b.arg) for b in out]
+    P, tap, delay, mod2 = (lambda k: (1, k)), (2, 0), (3, 9), (3, 7)
+    assert layout(1) == [tap, delay, mod2, P(0), (0, 0), (0, 0)]
+    assert layout(3) == [tap, delay, mod2, P(0), P(1), P(2)]
+    assert layout(4) == [tap, delay, P(3), P(0), P(1), P(2)]
+    assert layout(5) == [tap, P(3), P(4), P(0), P(1), P(2)]
+    assert layout(6) == [P(3), P(4), P(5), P(0), P(1), P(2)]
+
+
+def test_role_guess(lib):
+    for n, role in ((b"Lead Boost", 2), (b"Crunch Rhythm", 1), (b"Ambient Stereo", 3), (b"LP Vox/Match", 0)):
+        assert lib.role_guess(n) == role
+
+
+def test_knobs_kept_twice(lib, presets):
+    """Amp 1's Input and block 5's first settings: the pedal plays the second copy."""
+    s = State.from_buffer_copy(body(presets[0][0]))
+    s.b[268], s.b[269], s.b[271] = 11, 22, 33
+    lib.tone_knobs_in(ct.byref(s))
+    assert (s.b[18 + 20], s.b[18 + 32], s.b[18 + 34]) == (11, 22, 33)
+    s.b[18 + 20], s.b[18 + 33] = 99, 98
+    lib.tone_knobs_out(ct.byref(s))
+    assert (s.b[268], s.b[270], s.b[272]) == (99, 98, body(presets[0][0])[272])
+
+
+def test_tone_ok(lib, presets):
+    def ok(change=lambda b: None):
+        s = State.from_buffer_copy(body(presets[0][0]))
+        change(s.b)
+        return lib.tone_ok(ct.byref(s))
+
+    def put(**kw):                                  # m5=72: model byte of block 5
+        def f(b):
+            for k, v in kw.items():
+                b[18 + int(k[1:]) * 6 + 1] = v
+        return f
+    for st, _ in presets:
+        assert lib.tone_ok(ct.byref(State.from_buffer_copy(body(st))))
+    assert ok(put(m5=9 << 3)) and not ok(put(m5=9 << 3, m6=9 << 3))                    # delays
+    assert ok(put(m5=7 << 3 | 5, m6=7 << 3 | 5)) and not ok(put(m5=7 << 3 | 5, m6=7 << 3 | 5, m11=5))
+    assert ok(put(m0=12 << 3)) and not ok(put(m0=12 << 3, m1=12 << 3))                  # freeze
+    assert ok(put(m3=16)) and not ok(put(m3=17)) and not ok(put(m0=1 << 3 | 3))
+    assert not ok(lambda b: b.__setitem__(4, b[5]))                                      # a block twice in the chain
+    assert not ok(lambda b: b.__setitem__(102, 4)) and not ok(lambda b: b.__setitem__(120, 200))
+
+
+def test_base_is_what_cannot_change_live(lib, presets):
+    st, _ = presets[0]
+    t, a = Tone(), State.from_buffer_copy(body(st))
+    base = lib.tone_base(ct.byref(t), ct.byref(a))
+    live = [18 + 20, 268, 269, 270, 271, 118, 119, 120, 121, 122, 124]
+    fixed = [4, 19, 102, 116, 117, 123, 127, 151, 195, 202, 252, 272]
+    for i in live + fixed:
+        b = State.from_buffer_copy(a)
+        b.b[i] ^= 1
+        assert (lib.tone_base(ct.byref(t), ct.byref(b)) == base) == (i in live), i
+        assert lib.tone_key(ct.byref(t), ct.byref(b)) != lib.tone_key(ct.byref(t), ct.byref(a)), i
+
+
+def test_meters(lib):
+    class Meters(ct.Structure):
+        _fields_ = [("n", ct.c_uint32), ("v", U8 * 17 * 64)]
+    lib.orl_parse_meters.restype = ct.c_bool
+    lib.orl_meters_since.argtypes = [ct.c_void_p, ct.c_uint32, ct.c_void_p]
+    s, out = Meters(), (U8 * 17)()
+
+    def add(guitar, pedal, blocks, limiter, cut=0):        # send_meters_sysex in OpenRig's main.c
+        m = bytes([0xF0, 0x7D, 0x4E, 0x32, 0x42, guitar, pedal, *[99] * 33, *blocks, limiter, 0xF7])
+        assert len(m) == 56
+        return lib.orl_parse_meters(m[:56 - cut], ct.c_size_t(56 - cut), ct.byref(s))
+
+    def since(n):
+        lib.orl_meters_since(ct.byref(s), n, out)
+        return list(out)
+
+    assert since(0) == [0] * 17 and since(2**32 - 1) == [0] * 17
+    assert add(10, 20, range(30, 44), 3) and since(0) == [10, 20, *range(30, 44), 3]
+    assert not add(99, 99, [99] * 14, 9, cut=1) and s.n == 1
+    add(5, 50, [0] * 14, 0)
+    assert since(0)[:3] == [10, 50, 30] and since(1) == [5, 50, *[0] * 15] and since(2) == [0] * 17
+    for i in range(100):
+        add(0, 127 if i == 60 else 1, [0] * 14, 0)
+    assert s.n == 102 and since(0)[1] == 127 and since(62)[1] == 127 and since(63)[1] == 1
+    assert since(2**32 - 1)[1] == 1                        # first time: only the last few
+
+
+# ---- firmware 1.3.68 (OpenRig v1.5.11)
+
+def extras_used(st):
+    """ORL_EXTRA_* of a 1.3.68 state, worked out independently of the C code."""
+    x = 0
+    for b in range(14):
+        if b not in (3, 4, 12, 13) and (st.block(b)[1] >> 3) & 15 == 15:
+            x |= 1
+    x |= 2 * bool(st["nam_cal"][0] & 0x3F)
+    x |= 4 * any(st["eq_cuts"][i] != 0x7F for i in range(0, 12, 4))
+    x |= 8 * bool(st["dly_duck"][0]) | 16 * bool(st["frz_motion"][0])
+    return x
+
+
+def test_68_layout_reads_into_the_library_layout(lib, presets):
+    r = random.Random(3)
+    base = presets[0][0]
+    for i in range(300):
+        st = rnd_state(r, base) if i else base
+        x = st.with_extras()
+        if i % 3 == 1:
+            x = x.replace(nam_cal=bytes(r.randrange(128) for _ in range(9)), dly_duck=bytes([r.randrange(2)]),
+                          eq_cuts=bytes(r.choice([[0x7F, 0, 127, 0], [r.randrange(12), 5, 6, 7]])[k] for k in range(4))
+                          + bytes([0x7F, 0, 127, 0] * 2), frz_motion=bytes([r.randrange(3)]))
+        reply = bytes(c.HEADER) + b"\x63" + b"".join(x[n] for n, _ in c._LAYOUT_68) + b"\xF7"
+        assert len(reply) == 336
+        s, used = State(), ct.c_uint(99)
+        assert lib.orl_parse_state(reply, len(reply), ct.byref(s), ct.byref(used)) == 1
+        assert bytes(s.b) == body(st), i
+        assert used.value == extras_used(x), i
+        old = bytes(c.HEADER) + b"\x63" + body(st) + b"\xF7"
+        assert lib.orl_parse_state(old, len(old), ct.byref(s), ct.byref(used)) == 1 and used.value == 0
+
+
+def test_68_reset_messages_match_an_empty_slot(lib, presets):
+    neutral = presets[0][0].with_extras().write_messages(6)
+    want = [m for m, ack in neutral if m[4] in (0x57, 0x59)]
+    for i, w in enumerate(want):
+        cmd, p, a = out3()
+        n = lib.orl_reset_msg(6, i, ct.byref(cmd), p, ct.byref(a))
+        assert c.msg(cmd.value, bytes(p[:n])) == w and a.value == {0x57: 0x4C, 0x59: 0x4D}[w[4]]
+        assert lib.orl_allowed(w, len(w), 2, ct.c_uint16(1)) and not lib.orl_allowed(w, len(w), 2, ct.c_uint16(1 << 6))
+    cmd, p, a = out3()
+    assert lib.orl_reset_msg(6, 2, ct.byref(cmd), p, ct.byref(a)) == 0
+    for b in c.EQ_CUT_BLOCKS:
+        n = lib.orl_clear_eq_cut(6, b, ct.byref(cmd), p, ct.byref(a))
+        m = c.msg(cmd.value, bytes(p[:n]))
+        assert m == c.clear_eq_cut(6, b) and a.value == 0x4E
+        assert lib.orl_allowed(m, len(m), 2, ct.c_uint16(1)) and not lib.orl_allowed(m, len(m), 2, ct.c_uint16(1 << 6))
+    q = c.msg(0x5C, bytes([6]))
+    assert lib.orl_allowed(q, len(q), 0, ct.c_uint16(0))
+    for bad in (c.msg(0x57, bytes(33)), c.msg(0x59, bytes(11)), c.msg(0x5B, bytes([6, 2, 0, 127])), c.msg(0x5C, bytes([6, 0]))):
+        assert not lib.orl_allowed(bad, len(bad), 2, ct.c_uint16(1))
+
+
+def test_68_eq_cut_reply(lib):
+    blocks = (U8 * 3)()
+
+    def parse(entries, slot=6, length=None):
+        m = bytes(c.HEADER) + bytes([0x4E, 6]) + bytes(sum(entries, [])) + b"\xF7"
+        return lib.orl_parse_eq_cuts(m, length or len(m), slot, blocks)
+
+    empty = [0x7F, 0, 127, 0]
+    assert parse([empty] * 3) == 0
+    assert parse([[2, 30, 100, 5], empty, [10, 0, 90, 0]]) == 2 and list(blocks[:2]) == [2, 10]
+    assert parse([[5, 30, 100, 5], empty, empty]) == 0             # the first EQ is not cleared this way
+    assert parse([[3, 1, 2, 3], empty, empty]) == -1               # an amp: not a reply we understand
+    assert parse([empty] * 3, slot=7) == -1 and parse([empty] * 3, length=18) == -1
+
+
+def test_firmware_versions(lib):
+    fw = lambda *v: lib.orl_fw(bytes(v))
+    assert fw(1, 3, 60) == 1 and fw(1, 3, 68) == 2
+    assert fw(1, 3, 59) == fw(1, 3, 61) == fw(1, 3, 69) == fw(1, 4, 60) == fw(2, 3, 60) == 0
+
+
+def test_meters_68(lib):
+    class Meters(ct.Structure):
+        _fields_ = [("n", ct.c_uint32), ("v", U8 * 17 * 64)]
+    lib.orl_parse_meters.restype = ct.c_bool
+    lib.orl_meters_since.argtypes = [ct.c_void_p, ct.c_uint32, ct.c_void_p]
+    s, out = Meters(), (U8 * 17)()
+    m = bytes([0xF0, 0x7D, 0x4E, 0x32, 0x42, 10, 20, *[99] * 33, *range(30, 44), 3, 64, 62, 66, 64, 0xF7])
+    assert len(m) == 60 and lib.orl_parse_meters(m, ct.c_size_t(60), ct.byref(s))
+    lib.orl_meters_since(ct.byref(s), 0, out)
+    assert list(out) == [10, 20, *range(30, 44), 3]
+    assert not lib.orl_parse_meters(m[:58] + b"\xF7", ct.c_size_t(59), ct.byref(s))

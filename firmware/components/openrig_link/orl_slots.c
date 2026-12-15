@@ -1,0 +1,129 @@
+#include "orl_slots.h"
+
+#include "esp_check.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "orl_session.h"
+
+static const char *TAG = "slots";
+
+#define COMMIT_PAUSE_MS 10       // measured: a commit straight after the chunks can cost some audio
+
+static uint8_t s_reply[ORL_MAX_FROM_PEDAL];
+
+esp_err_t orl_slot_assets(uint8_t slot, orl_asset_t out[ORL_KINDS])
+{
+    size_t len;
+    ESP_RETURN_ON_ERROR(orl_request(ORL_READ, 0x55, &slot, 1, 0x1E, 5, slot, s_reply, &len), TAG, "asset list");
+    return orl_parse_assets(s_reply, len, out) ? ESP_OK : ESP_ERR_INVALID_RESPONSE;
+}
+
+esp_err_t orl_slot_state(uint8_t slot, orl_slot_kind_t *kind, orl_state_t *out, unsigned *extras)
+{
+    size_t len;
+    ESP_RETURN_ON_ERROR(orl_request(ORL_READ, 0x25, &slot, 1, 0x63, 5, slot, s_reply, &len), TAG, "preset");
+    *kind = orl_parse_state(s_reply, len, out, extras);
+    return ESP_OK;
+}
+
+esp_err_t orl_slot_data(uint8_t slot, int kind, size_t total, uint8_t *out)
+{
+    for (size_t off = 0; off < total;) {
+        uint8_t p[8];
+        size_t n = total - off < ORL_READ_CHUNK ? total - off : ORL_READ_CHUNK, len;
+        size_t k = orl_asset_read_payload(slot, kind, off, n, p);
+        ESP_RETURN_ON_ERROR(orl_request(ORL_READ, 0x56, p, k, 0x1F, -1, 0, s_reply, &len), TAG, "capture");
+        ESP_RETURN_ON_FALSE(orl_parse_asset_read(s_reply, len, slot, kind, off, n, out + off),
+                            ESP_ERR_INVALID_CRC, TAG, "bad data from slot %d", slot + 1);
+        off += n;
+    }
+    return ESP_OK;
+}
+
+static esp_err_t upload(const orl_upload_t *u, const orl_slot_write_t *w)
+{
+    uint8_t cmd, ack, at, p[ORL_MAX_TO_PEDAL];
+    size_t n = orl_upload_begin(u, &cmd, p, &ack);
+    ESP_RETURN_ON_ERROR(orl_request(ORL_SLOT, cmd, p, n, ack, 5, u->slot, s_reply, NULL), TAG, "begin");
+    const int chunks = orl_upload_chunks(u);
+    for (int i = 0; i < chunks; i++) {
+        n = orl_upload_chunk(u, i, p);
+        ESP_RETURN_ON_ERROR(orl_post(ORL_SLOT, 0x11, p, n), TAG, "chunk");
+        vTaskDelay(1);
+        if (i % 8 == 7) {
+            ESP_RETURN_ON_ERROR(orl_barrier(), TAG, "barrier");
+            if (w->stop(w->arg)) return ESP_ERR_NOT_FINISHED;
+        }
+    }
+    ESP_RETURN_ON_ERROR(orl_barrier(), TAG, "barrier");
+    vTaskDelay(pdMS_TO_TICKS(COMMIT_PAUSE_MS));
+    n = orl_upload_commit(u, &cmd, p, &ack, &at);
+    size_t len;
+    ESP_RETURN_ON_ERROR(orl_request(ORL_SLOT, cmd, p, n, ack, 5, u->slot, s_reply, &len), TAG, "commit");
+    ESP_RETURN_ON_FALSE(at < len - 1 && s_reply[at] == 0, ESP_ERR_INVALID_RESPONSE, TAG,
+                        "pedal rejected capture %d for slot %d", u->kind, u->slot + 1);
+    return ESP_OK;
+}
+
+// Firmware 1.3.68 keeps settings per slot that the library doesn't carry. Whatever the slot held
+// before would stay, so they go back to what an empty slot has.
+static esp_err_t reset_extras(uint8_t slot)
+{
+    uint8_t cmd, ack, p[ORL_MAX_TO_PEDAL], blocks[3];
+    size_t n, len;
+    for (int i = 0; i < ORL_RESET_MSGS; i++) {
+        n = orl_reset_msg(slot, i, &cmd, p, &ack);
+        ESP_RETURN_ON_ERROR(orl_request(ORL_SLOT, cmd, p, n, ack, 5, slot, s_reply, NULL), TAG, "reset %02x", cmd);
+    }
+    ESP_RETURN_ON_ERROR(orl_request(ORL_READ, 0x5C, &slot, 1, 0x4E, 5, slot, s_reply, &len), TAG, "EQ cuts");
+    int found = orl_parse_eq_cuts(s_reply, len, slot, blocks);
+    ESP_RETURN_ON_FALSE(found >= 0, ESP_ERR_INVALID_RESPONSE, TAG, "EQ cuts reply");
+    for (int i = 0; i < found; i++) {
+        n = orl_clear_eq_cut(slot, blocks[i], &cmd, p, &ack);
+        ESP_RETURN_ON_ERROR(orl_request(ORL_SLOT, cmd, p, n, ack, 5, slot, s_reply, NULL), TAG, "EQ cut");
+    }
+    return ESP_OK;
+}
+
+esp_err_t orl_slot_write(uint8_t slot, const orl_slot_write_t *w)
+{
+    uint8_t cmd, ack, p[ORL_MAX_TO_PEDAL];
+    size_t n, len;
+    orl_asset_t have[ORL_KINDS];
+    ESP_RETURN_ON_ERROR(orl_slot_assets(slot, have), TAG, "slot %d", slot + 1);
+    for (int k = 1; k < ORL_KINDS; k++) {
+        if (!have[k].present || w->asset[k]) continue;
+        n = orl_clear_asset(slot, k, &cmd, p, &ack);
+        ESP_RETURN_ON_ERROR(orl_request(ORL_SLOT, cmd, p, n, ack, 5, slot, s_reply, NULL), TAG, "clear");
+    }
+    // A long IR uses the slot's Cab 2 space, so Cab 1 goes before Cab 2.
+    for (int k = 0; k < ORL_KINDS; k++) {
+        if (!w->asset[k]) continue;
+        const uint8_t *data = w->data(k, w->arg);
+        ESP_RETURN_ON_FALSE(data && orl_asset_ok(k, w->asset[k]), ESP_ERR_NOT_FOUND, TAG, "no data for capture %d", k);
+        const orl_upload_t u = { .slot = slot, .kind = k, .a = w->asset[k], .data = data };
+        esp_err_t err = upload(&u, w);
+        if (err != ESP_OK) return err;
+    }
+    for (int i = 0; i < ORL_STATE_MSGS; i++) {
+        n = orl_state_msg(w->state, slot, i, &cmd, p, &ack);
+        ESP_RETURN_ON_ERROR(orl_request(ORL_SLOT, cmd, p, n, ack, -1, 0, s_reply, &len), TAG, "settings");
+        ESP_RETURN_ON_FALSE(cmd != 0x35 || s_reply[6] == 0, ESP_ERR_INVALID_RESPONSE, TAG,
+                            "pedal rejected the settings for slot %d", slot + 1);
+    }
+    orl_status_t st;
+    orl_get_status(&st);
+    if (orl_fw(st.ping.fw) == ORL_FW_68) ESP_RETURN_ON_ERROR(reset_extras(slot), TAG, "slot %d", slot + 1);
+    // So the session knows at once that this slot can be selected.
+    return orl_request(ORL_READ, 0x01, NULL, 0, ORL_RX_PING, -1, 0, s_reply, NULL);
+}
+
+esp_err_t orl_autosave_on(bool *on)
+{
+    size_t len;
+    ESP_RETURN_ON_ERROR(orl_request(ORL_READ, 0x22, NULL, 0, 0x62, -1, 0, s_reply, &len), TAG, "auto-save");
+    ESP_RETURN_ON_FALSE(len > 6, ESP_ERR_INVALID_RESPONSE, TAG, "auto-save reply");
+    *on = s_reply[5] != 0;
+    return ESP_OK;
+}

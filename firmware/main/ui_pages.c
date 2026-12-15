@@ -1,0 +1,416 @@
+// Pages with sliders: the settings of the part being played, the master volume and EQ. And the tuner.
+#include <stdio.h>
+#include <string.h>
+
+#include "net.h"
+#include "orl_session.h"
+#include "ui_parts.h"
+
+static enum { NO_PAGE, PART, BLOCK, MASTER, WIFI } s_page;
+static lv_obj_t *s_on;                   // the panel s_page belongs to
+static int s_block;
+static bool s_unsaved;                   // what the open page shows
+static uint32_t s_where;
+static lv_obj_t *s_volume, *s_value[5], *s_info;
+
+#define VOLUME MASTER_BANDS              // row number of the volume slider
+
+static void opened(int page)
+{
+    stage_view_t v;
+    stage_view(&v);
+    s_page = page;
+    s_on = ui_open();
+    s_where = v.where;
+    s_unsaved = v.unsaved;
+}
+
+// ---- a slider with its name and value
+
+static void show_value(int row, int v)
+{
+    if (s_page == MASTER && row < MASTER_BANDS) {
+        int tenths = (int)(master_eq_db(row, v) * 10 + (master_eq_db(row, v) < 0 ? -0.5f : 0.5f));
+        if (tenths >= -1 && tenths <= 1) tenths = 0;         // "flat" is off by less than 0.1 dB
+        lv_label_set_text_fmt(s_value[row], "%s%d.%d dB", tenths < 0 ? "-" : tenths > 0 ? "+" : "", LV_ABS(tenths) / 10, LV_ABS(tenths) % 10);
+    } else {
+        lv_label_set_text_fmt(s_value[row], "%d%%", (v * 100 + 63) / 127);
+    }
+}
+
+static lv_obj_t *slider(lv_obj_t *p, int y, const char *name, int row, int value, lv_event_cb_t cb)
+{
+    lv_label_set_text(ui_label(p, &lv_font_montserrat_28, C_TEXT, LV_ALIGN_TOP_LEFT, 20, y, 150), name);
+    s_value[row] = ui_label(p, &lv_font_montserrat_28, C_SOFT, LV_ALIGN_TOP_RIGHT, -16, y, 0);
+    lv_obj_t *s = lv_slider_create(p);
+    lv_obj_set_size(s, 430, 18);
+    lv_obj_set_pos(s, 196, y + 8);
+    lv_obj_set_ext_click_area(s, 20);
+    lv_obj_set_style_bg_color(s, lv_color_hex(C_OFF), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s, lv_color_hex(C_FX), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(s, lv_color_hex(C_TEXT), LV_PART_KNOB);
+    lv_obj_set_style_pad_all(s, 12, LV_PART_KNOB);
+    lv_slider_set_range(s, 0, 127);
+    lv_slider_set_value(s, value, LV_ANIM_OFF);
+    lv_obj_add_event_cb(s, cb, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)row);
+    show_value(row, value);
+    return s;
+}
+
+// ---- keeping or undoing
+
+static void reopen(void)
+{
+    if (s_page == BLOCK) page_block(s_block);
+    else page_part();
+}
+
+static void on_keep(lv_event_t *e)
+{
+    stage_tweak_end(DATA(e));
+    reopen();
+}
+
+static void keep_items(const stage_chain_t *c)
+{
+    char t[128];
+    snprintf(t, sizeof(t), "Changes to %s in %s, not kept yet:", c->unsaved_part, c->unsaved_song);
+    ui_heading(t);
+    snprintf(t, sizeof(t), LV_SYMBOL_SAVE "  Keep for this part (%s)", c->unsaved_part);
+    ui_item(t, false, on_keep, KEEP_PART);
+    ui_item(LV_SYMBOL_SAVE "  Keep for the whole song", false, on_keep, KEEP_SONG);
+    snprintf(t, sizeof(t), LV_SYMBOL_SAVE "  Keep everywhere: %s", c->unsaved_tone);
+    ui_item(t, false, on_keep, KEEP_TONE);
+    ui_item(LV_SYMBOL_CLOSE "  Undo", false, on_keep, KEEP_NOT);
+}
+
+// ---- the part
+
+static void on_block(lv_event_t *e) { page_block(DATA(e)); }
+
+static void on_reset(lv_event_t *e)
+{
+    (void)e;
+    stage_part_reset();
+    page_part();
+}
+
+static stage_chain_t s_chain;            // screen task only
+
+void page_part(void)
+{
+    char t[96];
+    stage_chain(&s_chain);
+    snprintf(t, sizeof(t), "%s:  %s", s_chain.part, s_chain.count ? s_chain.tone : "no sound yet");
+    ui_list(s_chain.part[0] ? t : "No song");
+    opened(PART);
+    if (s_chain.unsaved) keep_items(&s_chain);
+    if (s_chain.elsewhere) return;       // one thing at a time
+    if (s_chain.unsaved) ui_heading("Settings");
+    for (int on = 1; on >= 0; on--) {    // what you hear comes first
+        for (int i = 0; i < s_chain.count; i++) {
+            const stage_fx_t *f = &s_chain.fx[i];
+            if (f->on != on) continue;
+            snprintf(t, sizeof(t), "%s%s", f->name, on ? "" : "   (off)");
+            lv_obj_t *b = ui_item(t, false, on_block, f->block);
+            if (!on) lv_obj_set_style_text_color(b, lv_color_hex(C_FAINT), 0);
+        }
+    }
+    if (s_chain.own) {
+        snprintf(t, sizeof(t), LV_SYMBOL_REFRESH "  Drop this part's own settings, back to %s", s_chain.tone);
+        ui_item(t, false, on_reset, 0);
+    }
+}
+
+static void on_param(lv_event_t *e)
+{
+    const int v = lv_slider_get_value(lv_event_get_target(e));
+    show_value(DATA(e), v);
+    stage_tweak(s_block, TWEAK_P0 + DATA(e), v);
+}
+
+static void on_switch(lv_event_t *e)
+{
+    stage_tweak(s_block, TWEAK_ON, DATA(e));
+    page_block(s_block);
+}
+
+static void on_back(lv_event_t *e)
+{
+    (void)e;
+    page_part();
+}
+
+void page_block(int block)
+{
+    stage_chain(&s_chain);
+    const stage_fx_t *f = NULL;
+    for (int i = 0; i < s_chain.count; i++) if (s_chain.fx[i].block == block) f = &s_chain.fx[i];
+    if (!f || s_chain.elsewhere) {
+        page_part();
+        return;
+    }
+    s_block = block;
+    lv_obj_t *p = ui_panel(f->name);
+    opened(BLOCK);
+    lv_obj_t *on = ui_button(p, f->on ? "ON" : "OFF", LV_ALIGN_TOP_RIGHT, -144, 6, on_switch, !f->on, NULL);
+    lv_obj_set_style_bg_color(on, lv_color_hex(f->on ? C_FX : C_OFF), 0);
+    int rows = 0;
+    for (int i = 0; i < 4; i++) {
+        const char *name = fx_param_name(f->cat, f->model, i);
+        if (!name) continue;
+        const int y = 96 + 70 * rows++;
+        if (i == 0 && f->tempo) {
+            lv_label_set_text(ui_label(p, &lv_font_montserrat_28, C_TEXT, LV_ALIGN_TOP_LEFT, 20, y, 150), name);
+            lv_label_set_text(ui_label(p, &lv_font_montserrat_28, C_SOFT, LV_ALIGN_TOP_LEFT, 196, y, 0), "follows the song's tempo");
+        } else {
+            slider(p, y, name, i, f->p[i], on_param);
+        }
+    }
+    if (!rows) lv_label_set_text(ui_label(p, &lv_font_montserrat_28, C_SOFT, LV_ALIGN_CENTER, 0, 0, 0), "Edit this one in OpenRig");
+
+    ui_button(p, LV_SYMBOL_LEFT "  Part", LV_ALIGN_BOTTOM_LEFT, 12, -10, on_back, 0, NULL);
+    static const char *const TEXT[] = { "This part", "Whole song", "Everywhere", "Undo" };
+    if (s_chain.unsaved) {
+        lv_label_set_text(ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_BOTTOM_LEFT, 146, -28, 0), "Keep for:");
+        for (int k = KEEP_PART; k <= KEEP_NOT; k++) {
+            lv_obj_t *b = ui_button(p, TEXT[k], LV_ALIGN_BOTTOM_LEFT, 240 + k * 138, -10, on_keep, k, NULL);
+            lv_obj_set_width(b, 132);
+            lv_obj_set_style_bg_color(b, lv_color_hex(k == KEEP_NOT ? C_OFF : C_PLAY), 0);
+            lv_obj_set_style_pad_hor(b, 4, 0);
+        }
+    }
+}
+
+// ---- master
+
+static void on_master(lv_event_t *e)
+{
+    const int v = lv_slider_get_value(lv_event_get_target(e));
+    show_value(DATA(e), v);
+    if (DATA(e) == VOLUME) orl_volume(v);
+    else stage_master_set(DATA(e), v);
+}
+
+static void on_flat(lv_event_t *e)
+{
+    (void)e;
+    stage_master_set(-1, 0);
+    page_master();
+}
+
+void page_master(void)
+{
+    static const char *const NAME[] = { "Bass", "Mid", "Treble", "Presence" };
+    uint8_t eq[MASTER_BANDS];
+    bool fits;
+    orl_status_t st;
+    orl_get_status(&st);
+    stage_master(eq, &fits);
+    lv_obj_t *p = ui_panel("Volume and EQ for every song");
+    opened(MASTER);
+    s_volume = slider(p, 90, "Volume", VOLUME, st.params.volume, on_master);
+    if (!st.params.known || !st.params.one_volume) {
+        lv_obj_add_state(s_volume, LV_STATE_DISABLED);
+        lv_obj_clear_flag(s_volume, LV_OBJ_FLAG_CLICKABLE);
+        lv_label_set_text(s_value[VOLUME], "-");
+    }
+    for (int i = 0; i < MASTER_BANDS; i++) slider(p, 154 + 62 * i, NAME[i], i, eq[i], on_master);
+    ui_button(p, "EQ flat", LV_ALIGN_BOTTOM_LEFT, 12, -10, on_flat, 0, NULL);
+    s_info = ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_BOTTOM_LEFT, 156, -28, 630);
+    lv_label_set_text(s_info, !st.params.known ? "No pedal connected"
+                            : !st.params.one_volume ? "Volume is set per preset in OpenRig, so there is no master volume."
+                            : !fits ? "No free effect block in this part: the EQ doesn't reach it."
+                            : "The volume is the same one as the pedal's knob.");
+}
+
+// ---- WiFi
+
+static net_info_t s_net;
+
+static void on_wifi(lv_event_t *e)
+{
+    switch (DATA(e)) {
+    case 0: net_on(false); break;
+    case 1: net_on(true); break;
+    case 2: net_use_hotspot(true); break;
+    case 3: net_use_hotspot(false); break;
+    }
+}
+
+static void qr(lv_obj_t *p, int x, const char *title, const char *data)
+{
+    lv_label_set_text(ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_TOP_LEFT, x, 84, 0), title);
+    lv_obj_t *q = lv_qrcode_create(p, 190, lv_color_black(), lv_color_white());
+    lv_qrcode_update(q, data, strlen(data));
+    lv_obj_set_style_border_color(q, lv_color_white(), 0);
+    lv_obj_set_style_border_width(q, 8, 0);
+    lv_obj_align(q, LV_ALIGN_TOP_LEFT, x, 114);
+}
+
+void page_wifi(void)
+{
+    char t[300];
+    net_get(&s_net);
+    const net_info_t *n = &s_net;
+    lv_obj_t *p = ui_panel("WiFi and web page");
+    opened(WIFI);
+    if (n->state == NET_OFF) {
+        lv_obj_t *l = ui_label(p, &lv_font_montserrat_28, C_SOFT, LV_ALIGN_TOP_LEFT, 20, 110, 760);
+        lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+        lv_label_set_text(l, "WiFi is off.\n\nTurn it on to edit songs and setlists,\nmake a backup or update this controller\n"
+                             "from a phone or a computer.");
+        ui_button(p, "Turn on", LV_ALIGN_BOTTOM_LEFT, 12, -10, on_wifi, 1, NULL);
+        return;
+    }
+    ui_button(p, "Turn off", LV_ALIGN_BOTTOM_LEFT, 12, -10, on_wifi, 0, NULL);
+    if (n->state == NET_STARTING) {
+        snprintf(t, sizeof(t), "Joining %s...", n->name);
+        lv_label_set_text(ui_label(p, &lv_font_montserrat_28, C_SOFT, LV_ALIGN_TOP_LEFT, 20, 110, 760), n->name[0] ? t : "Starting...");
+        return;
+    }
+    const bool hot = n->state == NET_HOTSPOT;
+    int x = 20;
+    if (hot) {
+        snprintf(t, sizeof(t), "WIFI:T:WPA;S:%s;P:%s;;", n->name, n->pass);
+        qr(p, x, "1. Join this WiFi", t);
+        x += 240;
+    }
+    snprintf(t, sizeof(t), "http://%s/#%s", n->ip, n->code);
+    qr(p, x, hot ? "2. Open the page" : "Open the page", t);
+    x += 240;
+    if (hot) snprintf(t, sizeof(t), "WiFi: %s\nPassword: %s\n\nPage: http://%s\nCode: %s", n->name, n->pass, n->ip, n->code);
+    else snprintf(t, sizeof(t), "On the WiFi \"%s\"\n\nPage: http://tonex.local\nor http://%s\nCode: %s", n->name, n->ip, n->code);
+    lv_obj_t *l = ui_label(p, &lv_font_montserrat_20, C_TEXT, LV_ALIGN_TOP_LEFT, x, 114, LCD_W - x - 10);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+    lv_label_set_text(l, t);
+    if (hot && n->home[0]) {
+        lv_obj_set_width(ui_button(p, "Use home WiFi", LV_ALIGN_BOTTOM_LEFT, 146, -10, on_wifi, 3, NULL), 180);
+        if (n->home_failed) {
+            snprintf(t, sizeof(t), "Could not join %s. Out of reach, or a wrong password?", n->home);
+            lv_label_set_text(ui_label(p, &lv_font_montserrat_20, C_WAIT, LV_ALIGN_TOP_LEFT, 20, 354, 760), t);
+        }
+    } else if (!hot) {
+        lv_obj_set_width(ui_button(p, "Use own hotspot", LV_ALIGN_BOTTOM_LEFT, 146, -10, on_wifi, 2, NULL), 180);
+    }
+}
+
+// ---- tuner: shows while the pedal's tuner is on, whoever started it
+
+extern const lv_img_dsc_t *const NOTE_GLYPH[7], *const NOTE_SHARP;
+#define T_HALF  360                      // pixels for 50 cents
+#define T_OK    3                        // cents
+
+static lv_obj_t *s_tuner, *s_note, *s_sharp, *s_octave, *s_cents, *s_mark;
+
+static void on_tuner_off(lv_event_t *e)
+{
+    (void)e;
+    orl_tuner(false);
+}
+
+static lv_obj_t *bar(lv_obj_t *p, int w, int h, int x, int y, uint32_t color)      // x from the middle
+{
+    lv_obj_t *o = lv_obj_create(p);
+    lv_obj_remove_style_all(o);
+    lv_obj_set_size(o, w, h);
+    lv_obj_align(o, LV_ALIGN_TOP_MID, x, y);
+    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(o, lv_color_hex(color), 0);
+    lv_obj_clear_flag(o, LV_OBJ_FLAG_CLICKABLE);
+    return o;
+}
+
+static void tuner_build(void)
+{
+    s_tuner = lv_obj_create(lv_scr_act());
+    lv_obj_remove_style_all(s_tuner);
+    lv_obj_set_size(s_tuner, LCD_W, LCD_H);
+    lv_obj_set_style_bg_opa(s_tuner, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(s_tuner, lv_color_black(), 0);
+    lv_obj_add_event_cb(s_tuner, on_tuner_off, LV_EVENT_CLICKED, NULL);
+    s_note = lv_img_create(s_tuner);
+    s_sharp = lv_img_create(s_tuner);
+    lv_img_set_src(s_sharp, NOTE_SHARP);
+    lv_obj_set_style_img_recolor_opa(s_note, LV_OPA_COVER, 0);
+    lv_obj_set_style_img_recolor_opa(s_sharp, LV_OPA_COVER, 0);
+    s_octave = ui_label(s_tuner, &lv_font_montserrat_48, C_SOFT, LV_ALIGN_TOP_MID, 150, 190, 0);
+    for (int c = -50; c <= 50; c += 10) bar(s_tuner, 3, c == 0 ? 90 : 40, c * T_HALF / 50, c == 0 ? 290 : 315, C_FAINT);
+    bar(s_tuner, 2 * T_OK * T_HALF / 50, 10, 0, 384, C_PLAY);
+    s_mark = bar(s_tuner, 18, 90, 0, 290, C_TEXT);
+    s_cents = ui_label(s_tuner, &lv_font_montserrat_28, C_SOFT, LV_ALIGN_BOTTOM_LEFT, 20, -20, 0);
+    lv_label_set_text(ui_label(s_tuner, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_BOTTOM_RIGHT, -20, -24, 0),
+                      "Press any switch to leave");
+}
+
+static void tuner_refresh(void)
+{
+    static const uint8_t LETTER[12] = { 0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6 };
+    static const uint16_t SHARP = 1 << 1 | 1 << 3 | 1 << 6 | 1 << 8 | 1 << 10;
+    static orl_tuner_t old;
+    orl_status_t st;
+    orl_get_status(&st);
+    const orl_tuner_t t = st.tuner;
+    if (t.on == (s_tuner != NULL) && (!t.on || (t.locked == old.locked && t.note == old.note && t.cents == old.cents))) return;
+    old = t;
+    if (!t.on) {
+        lv_obj_del(s_tuner);
+        s_tuner = NULL;
+        return;
+    }
+    if (!s_tuner) tuner_build();
+    lv_obj_t *const hide[] = { s_note, s_sharp, s_octave, s_mark };
+    for (int i = 0; i < 4; i++) {
+        if (t.locked) lv_obj_clear_flag(hide[i], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(hide[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    if (!t.locked) {
+        lv_label_set_text(s_cents, "Play a string");
+        return;
+    }
+    const int c = LV_CLAMP(-50, t.cents, 50), n = t.note % 12;
+    const lv_color_t color = lv_color_hex(LV_ABS(t.cents) <= T_OK ? 0x33D17A : C_TEXT);
+    const lv_img_dsc_t *g = NOTE_GLYPH[LETTER[n]];
+    lv_img_set_src(s_note, g);
+    lv_obj_align(s_note, LV_ALIGN_TOP_MID, 0, 50);
+    lv_obj_align(s_sharp, LV_ALIGN_TOP_LEFT, LCD_W / 2 + g->header.w / 2 + 12, 46);
+    lv_obj_align(s_octave, LV_ALIGN_TOP_LEFT, LCD_W / 2 + g->header.w / 2 + 16, 190);
+    if (!(SHARP >> n & 1)) lv_obj_add_flag(s_sharp, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_style_img_recolor(s_note, color, 0);
+    lv_obj_set_style_img_recolor(s_sharp, color, 0);
+    lv_obj_set_style_bg_color(s_mark, color, 0);
+    lv_obj_align(s_mark, LV_ALIGN_TOP_MID, c * T_HALF / 50, 290);
+    lv_label_set_text_fmt(s_octave, "%d", t.note / 12 - 1);
+    if (LV_ABS(t.cents) <= T_OK) lv_label_set_text(s_cents, "In tune");
+    else lv_label_set_text_fmt(s_cents, "%d cents %s", LV_ABS(t.cents), t.cents < 0 ? "flat" : "sharp");
+}
+
+// ---- keeps an open page true: the feet may change the part, and the pedal's knob the volume
+
+void pages_refresh(const stage_view_t *v)
+{
+    tuner_refresh();
+    if (s_page == NO_PAGE) return;
+    if (ui_open() != s_on) {
+        s_page = NO_PAGE;
+        return;
+    }
+    const bool touched = lv_indev_get_next(NULL) && lv_indev_get_next(NULL)->proc.state == LV_INDEV_STATE_PRESSED;
+    if (touched) return;                 // not under a finger
+    if (s_page == WIFI) {
+        net_info_t n;
+        net_get(&n);
+        if (memcmp(&n, &s_net, sizeof(n)) != 0) page_wifi();
+    } else if (s_page == MASTER) {
+        orl_status_t st;
+        orl_get_status(&st);
+        if (st.params.known && st.params.one_volume && lv_slider_get_value(s_volume) != st.params.volume) {
+            lv_slider_set_value(s_volume, st.params.volume, LV_ANIM_OFF);
+            show_value(VOLUME, st.params.volume);
+        }
+        if (v->where != s_where) page_master();
+    } else if (v->where != s_where || v->unsaved != s_unsaved) {
+        reopen();
+    }
+}

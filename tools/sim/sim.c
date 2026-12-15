@@ -1,0 +1,1236 @@
+// The controller's own code on the PC: stage.c, store.c, ui.c, orl_slots.c and the plain-C core,
+// with a fake pedal behind orl_session.h. Run through tools/sim/run.py.
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <windows.h>
+
+#include "board.h"
+#include "cJSON.h"
+#include "esp_check.h"
+#include "esp_littlefs.h"
+#include "esp_timer.h"
+#include "foot.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "lvgl.h"
+#include "net.h"
+#include "nvs.h"
+#include "orl_preset.h"
+#include "orl_session.h"
+#include "stage.h"
+#include "ui.h"
+
+int sim_errors, sim_failures;
+#define CHECK(x, ...) do { if (!(x)) { sim_failures++; printf("FAIL %s:%d: ", __func__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+const char seed[] asm("_binary_starter_json_start") = {
+#embed "starter.json"
+    , 0 };
+// starter_bin_end is its own symbol: an assembler block is the only way to place it exactly.
+asm(".section .rdata,\"dr\"\n.globl _binary_starter_bin_start\n_binary_starter_bin_start:\n"
+    ".incbin \"" STARTER_BIN "\"\n.globl _binary_starter_bin_end\n_binary_starter_bin_end:\n.byte 0\n.text\n");
+
+// ---- system
+
+int64_t esp_timer_get_time(void)
+{
+    static LARGE_INTEGER f;
+    LARGE_INTEGER t;
+    if (!f.QuadPart) QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&t);
+    return (int64_t)((double)t.QuadPart * 1e6 / (double)f.QuadPart);
+}
+const char *esp_err_to_name(esp_err_t e) { static char b[16]; sprintf(b, "error %x", e); return b; }
+int sim_rename(const char *a, const char *b) { return MoveFileExA(a, b, MOVEFILE_REPLACE_EXISTING) ? 0 : -1; }
+esp_err_t esp_vfs_littlefs_register(const esp_vfs_littlefs_conf_t *c) { (void)c; return ESP_OK; }
+
+// A mutex that reports being taken twice by one thread: on the controller that would hang it.
+typedef struct { HANDLE h; DWORD owner; } mux_t;
+SemaphoreHandle_t xSemaphoreCreateMutex(void) { mux_t *m = calloc(1, sizeof(*m)); m->h = CreateSemaphoreA(0, 1, 1, 0); return m; }
+int xSemaphoreTake(SemaphoreHandle_t s, uint32_t ms)
+{
+    mux_t *m = s;
+    if (m->owner == GetCurrentThreadId()) { printf("FAIL: deadlock\n"); exit(3); }
+    if (WaitForSingleObject(m->h, ms) != WAIT_OBJECT_0) return 0;
+    m->owner = GetCurrentThreadId();
+    return 1;
+}
+int xSemaphoreGive(SemaphoreHandle_t s) { mux_t *m = s; m->owner = 0; return ReleaseSemaphore(m->h, 1, 0); }
+
+static __thread HANDLE t_event;
+typedef struct { void (*fn)(void *); void *arg; HANDLE ev; } start_t;
+static DWORD WINAPI trampoline(void *p) { start_t s = *(start_t *)p; t_event = s.ev; s.fn(s.arg); return 0; }
+int xTaskCreatePinnedToCore(void (*fn)(void *), const char *n, int st, void *arg, int pr, TaskHandle_t *out, int c)
+{
+    (void)n; (void)st; (void)pr; (void)c;
+    start_t *s = malloc(sizeof(*s));
+    *s = (start_t){ fn, arg, CreateEventA(0, 0, 0, 0) };
+    *out = s->ev;
+    return CreateThread(0, 1 << 20, trampoline, s, 0, 0) != 0;
+}
+void xTaskNotifyGive(TaskHandle_t t) { SetEvent(t); }
+uint32_t ulTaskNotifyTake(int c, uint32_t ms) { (void)c; return WaitForSingleObject(t_event, ms) == WAIT_OBJECT_0; }
+void vTaskDelay(uint32_t ms) { Sleep(ms); }
+
+static struct { char key[8]; uint8_t v[64]; size_t n; } s_nvs[4];
+esp_err_t nvs_open(const char *ns, int m, nvs_handle_t *h) { (void)ns; (void)m; *h = 1; return ESP_OK; }
+esp_err_t nvs_commit(nvs_handle_t h) { (void)h; return ESP_OK; }
+void nvs_close(nvs_handle_t h) { (void)h; }
+esp_err_t nvs_set_blob(nvs_handle_t h, const char *k, const void *in, size_t n)
+{
+    (void)h;
+    for (int i = 0; i < 4; i++) if (!s_nvs[i].key[0] || !strcmp(s_nvs[i].key, k)) {
+        strcpy(s_nvs[i].key, k); memcpy(s_nvs[i].v, in, n); s_nvs[i].n = n; return ESP_OK;
+    }
+    return ESP_FAIL;
+}
+esp_err_t nvs_get_blob(nvs_handle_t h, const char *k, void *out, size_t *n)
+{
+    (void)h;
+    for (int i = 0; i < 4; i++) if (!strcmp(s_nvs[i].key, k)) { memcpy(out, s_nvs[i].v, s_nvs[i].n); *n = s_nvs[i].n; return ESP_OK; }
+    return ESP_ERR_NOT_FOUND;
+}
+bool board_switches_ok(void) { return true; }
+void board_download_mode(void) { CHECK(0, "update mode by accident"); }
+
+static net_info_t s_wifi = { .pass = "kd7mwp3xqa", .code = "482913" };
+void net_get(net_info_t *o) { *o = s_wifi; }
+void net_use_hotspot(bool h) { (void)h; }
+void net_on(bool on)
+{
+    s_wifi.state = on ? NET_HOTSPOT : NET_OFF;
+    strcpy(s_wifi.name, on ? "ToneX-Rig-5460" : "");
+    strcpy(s_wifi.ip, on ? "192.168.4.1" : "");
+}
+
+// ---- the pedal
+
+// x: what firmware 1.3.68 keeps per slot beyond the 1.3.60 layout (its reply bytes 268..322).
+typedef struct { bool filled; orl_state_t st; orl_asset_t a[4]; uint8_t data[4][ORL_ASSET_MAX]; char name[24]; uint8_t x[55]; } pslot_t;
+static pslot_t s_flash[16], s_ram[16];
+static orl_state_t s_live;
+static int s_active, s_old = -1, s_writes, s_selects, s_fail_next;
+static bool s_fw68;                      // the pedal runs 1.3.68 ("fw68" on the command line)
+
+// 1.3.68's extra records: as an empty slot has them, and as a preset made in OpenRig 1.5.11 might.
+enum { X_DYNEQ = 0, X_CAL = 32, X_CUTS = 41, X_DUCK = 53, X_MOTION = 54 };
+static void x_neutral(uint8_t *x)
+{
+    static const uint8_t dq[32] = { 31, 36, 64, 48, 97, 50, 61, 29, 65, 91, 64, 53, 70, 60, 49, 20,
+                                    98, 52, 64, 51, 78, 33, 44, 12, 46, 43, 64, 53, 80, 55, 57, 28 };
+    memcpy(x + X_DYNEQ, dq, 32);
+    x[X_CAL] = 0;
+    for (int k = 0; k < 4; k++) x[X_CAL + 1 + k * 2] = 1, x[X_CAL + 2 + k * 2] = 112;
+    for (int i = 0; i < 3; i++) memcpy(x + X_CUTS + i * 4, (uint8_t[]){ 0x7F, 0, 127, 0 }, 4);
+    x[X_DUCK] = x[X_MOTION] = 0;
+}
+static void x_used(uint8_t *x)
+{
+    memset(x + X_DYNEQ, 20, 32);
+    x[X_CAL] = 0x05;                     // Input Cal on and Output Norm for NAM 1
+    x[X_CAL + 2] = 30;
+    memcpy(x + X_CUTS, (uint8_t[]){ 2, 30, 100, 5, 0x7F, 0, 127, 0, 10, 0, 90, 0 }, 12);   // Drive and Filter cut
+    x[X_DUCK] = 40, x[X_MOTION] = 90;
+}
+static bool x_is_neutral(const uint8_t *x) { uint8_t n[55]; x_neutral(n); return !memcmp(x, n, 55); }
+static int64_t s_old_until;
+static orl_status_t s_status;
+static HANDLE s_pm;
+static uint8_t s_blob[ORL_ASSET_MAX + 8];
+static struct { int slot, kind; bool wide; char name[24]; } s_up;
+
+static uint16_t sounding(void)
+{
+    uint16_t m = 1u << s_active;
+    if (s_old >= 0 && esp_timer_get_time() < s_old_until) m |= 1u << s_old;
+    return s_status.link == ORL_READY ? m : 0;
+}
+uint16_t orl_sounding(void) { WaitForSingleObject(s_pm, INFINITE); uint16_t m = sounding(); ReleaseSemaphore(s_pm, 1, 0); return m; }
+void orl_get_status(orl_status_t *o)
+{
+    WaitForSingleObject(s_pm, INFINITE);
+    s_status.playing = s_active;
+    *o = s_status;
+    ReleaseSemaphore(s_pm, 1, 0);
+}
+
+static void plug(void)                   // power on: RAM is what flash holds
+{
+    WaitForSingleObject(s_pm, INFINITE);
+    memcpy(s_ram, s_flash, sizeof(s_ram));
+    s_active = 0;
+    s_old = -1;
+    s_live = s_ram[0].st;
+    memset(&s_status, 0, sizeof(s_status));
+    static uint32_t epoch;
+    s_status.epoch = ++epoch;
+    s_status.link = ORL_READY;
+    s_status.ping.fw[0] = 1, s_status.ping.fw[1] = 3, s_status.ping.fw[2] = s_fw68 ? 68 : 60;
+    s_status.ping.cpu = 81;
+    s_status.params = (orl_params_t){ true, 80, true };
+    ReleaseSemaphore(s_pm, 1, 0);
+}
+static void unplug(void) { WaitForSingleObject(s_pm, INFINITE); s_status.link = ORL_NO_PEDAL; ReleaseSemaphore(s_pm, 1, 0); }
+
+static void pedal_limits(void)
+{
+    int dual = 0, wide = 0;
+    for (int s = 0; s < 16; s++) {
+        dual += s_ram[s].filled && s_ram[s].a[1].present;
+        wide += s_ram[s].filled && (s_ram[s].a[3].present || (s_ram[s].a[2].present && s_ram[s].a[2].len == ORL_IR_LONG));
+    }
+    CHECK(dual <= 6 && wide <= 4, "%d dual, %d wide slots", dual, wide);
+}
+
+static size_t hl(const uint8_t *p) { return (size_t)p[0] << 7 | p[1]; }
+
+// Handles a command like the pedal; returns the reply length.
+static size_t pedal(uint8_t cmd, const uint8_t *p, size_t n, uint8_t *r)
+{
+    static const uint8_t H[4] = { 0xF0, 0x7D, 0x4E, 0x32 };
+    memcpy(r, H, 4);
+    size_t k = 5;
+    pslot_t *s = n && p[0] < 16 ? &s_ram[p[0]] : NULL;
+    switch (cmd) {
+    case 0x01:
+        r[4] = 0x41;
+        s_status.ping.filled = 0;
+        for (int i = 0; i < 16; i++) s_status.ping.filled |= (uint16_t)(s_ram[i].filled << i);
+        k = 23;
+        break;
+    case 0x22: r[4] = 0x62; r[k++] = 0; r[k++] = 0; break;
+    case 0x2A:
+        r[4] = 0x66;
+        for (int i = 0; i < 16; i++) strcpy(s_status.presets.name[i], s_ram[i].filled ? s_ram[i].name : "");
+        break;
+    case 0x36: r[4] = 0x76; r[k++] = 5; r[k++] = p[1]; break;
+    case 0x25:
+        r[4] = 0x63;
+        if (s->filled && s_fw68) {
+            memcpy(r + 5, s->st.b, ORL_ST_SCALARS); memcpy(r + 5 + ORL_ST_SCALARS, s->x, 55);
+            memcpy(r + 5 + ORL_ST68_SCALARS, s->st.b + ORL_ST_SCALARS, 7); r[5] = p[0]; k += ORL_STATE_LEN_68;
+        } else if (s->filled) { memcpy(r + 5, s->st.b, ORL_STATE_LEN); r[5] = p[0]; k += ORL_STATE_LEN; } else r[k++] = p[0];
+        break;
+    case 0x55:
+        r[4] = 0x1E; r[k++] = p[0];
+        for (int i = 0; i < 4; i++) {
+            orl_asset_t *a = &s->a[i];
+            r[k++] = a->present; r[k++] = a->len >> 7; r[k++] = a->len & 0x7F;
+            k += orl_pack7(a->scale, 4, r + k);
+            size_t l = strlen(a->name);
+            r[k++] = (uint8_t)l; memcpy(r + k, a->name, l); k += l;
+        }
+        break;
+    case 0x56: {
+        uint8_t raw[300];
+        size_t off = hl(p + 2), len = hl(p + 4);
+        memcpy(raw, s->data[p[1]] + off, len);
+        uint32_t c = orl_crc32(raw, len);
+        for (int i = 0; i < 4; i++) raw[len + i] = (uint8_t)(c >> 8 * i);
+        r[4] = 0x1F; r[k++] = 0; memcpy(r + k, p, 6); k += 6;
+        k += orl_pack7(raw, len + 4, r + k);
+        break;
+    }
+    case 0x13: case 0x15:
+        s_up.slot = p[0]; s_up.kind = cmd == 0x13 ? p[1] : p[1] == 2 ? 2 : p[1] + 2; s_up.wide = cmd == 0x15 && p[1] == 2;
+        memset(s_up.name, 0, 24); memcpy(s_up.name, p + 2, n - 2);
+        r[4] = cmd == 0x13 ? 0x50 : 0x55; r[k++] = p[0];
+        break;
+    case 0x11: {
+        CHECK(p[0] == s_up.slot, "chunk for the wrong slot");
+        orl_unpack7(p + 3, n - 3, s_blob + hl(p + 1));
+        return 0;
+    }
+    case 0x12: case 0x16: {
+        s = &s_ram[p[0] & 0x3F];
+        orl_asset_t *a = &s->a[s_up.kind];
+        int pre = cmd == 0x16 ? 4 : 0;
+        a->present = true;
+        a->len = cmd == 0x12 ? ORL_NAM_BYTES : s_up.wide ? ORL_IR_LONG : ORL_IR_BYTES;
+        memcpy(a->scale, s_blob, pre);
+        memcpy(a->name, s_up.name, 24);
+        memcpy(s->data[s_up.kind], s_blob + pre, a->len);
+        if (s_up.kind == 0) { s->filled = true; s->st.b[ORL_ST_NUM_BLOCKS] = 14; strcpy(s->name, s_up.name); }
+        r[4] = cmd == 0x12 ? 0x52 : 0x56; r[k++] = p[0] & 0x3F; r[k++] = cmd == 0x12 ? 0 : p[1]; r[k++] = 0;
+        pedal_limits();
+        break;
+    }
+    case 0x14: s->a[1].present = false; r[4] = 0x54; r[k++] = p[0]; r[k++] = 0; break;
+    case 0x17: s->a[2 + p[1]].present = false; r[4] = 0x57; r[k++] = p[0]; r[k++] = p[1]; break;
+    case 0x35:
+        r[4] = 0x75; r[k++] = p[0]; r[k++] = s_fail_next ? 1 : 0;
+        if (s_fail_next) { s_fail_next--; break; }
+        memcpy(s->st.b + ORL_ST_SCALARS, p + 1, 7); memcpy(s->st.b + ORL_ST_ORDER, p + 8, 14 + 84 + 14 + 9);
+        memcpy(s->st.b + ORL_ST_MICS, p + 129, 24);
+        break;
+    case 0x3B: r[4] = 0x7B; memcpy(s->st.b + ORL_ST_EQ_EXT, p + 1, 32); memcpy(s->st.b + ORL_ST_EQ_CUT, p + 33, 2); break;
+    case 0x3C: r[4] = 0x7C; memcpy(s->st.b + ORL_ST_KNOB_MAP, p + 1, 12); memcpy(s->st.b + ORL_ST_KNOB_MAIN, p + 13, 4); break;
+    case 0x3F:
+        r[4] = 0x7F; memcpy(s->st.b + ORL_ST_FX_TONE, p + 1, 5);
+        if (s_fw68) s->x[X_DUCK] = n > 6 ? p[6] : 0, s->x[X_MOTION] = n > 7 ? p[7] : 0;
+        break;
+    case 0x57: case 0x59: case 0x5B: case 0x5C:
+        if (!s_fw68) { CHECK(0, "command %02x sent to firmware 1.3.60", cmd); return 0; }
+        r[k++] = p[0];
+        if (cmd == 0x57) { r[4] = 0x4C; memcpy(s->x + X_DYNEQ, p + 1, 32); memcpy(r + k, s->x + X_DYNEQ, 32); k += 32; break; }
+        if (cmd == 0x59) { r[4] = 0x4D; memcpy(s->x + X_CAL, p + 1, 9); memcpy(r + k, s->x + X_CAL, 9); k += 9; break; }
+        if (cmd == 0x5B) {               // dsp_set_eq_cut_block for a block other than the first EQ
+            CHECK(p[1] != 5, "first EQ's cuts changed through 0x5B");
+            int at = -1, free_at = -1;
+            for (int i = 0; i < 3; i++) {
+                if (s->x[X_CUTS + i * 4] == p[1]) at = i;
+                else if (s->x[X_CUTS + i * 4] == 0x7F && free_at < 0) free_at = i;
+            }
+            bool off = p[2] == 0 && p[3] == 127 && p[4] == 0;
+            if (off && at >= 0) memcpy(s->x + X_CUTS + at * 4, (uint8_t[]){ 0x7F, 0, 127, 0 }, 4);
+            if (!off) memcpy(s->x + X_CUTS + (at >= 0 ? at : free_at >= 0 ? free_at : 2) * 4, p + 1, 4);
+        }
+        r[4] = 0x4E; memcpy(r + k, s->x + X_CUTS, 12); k += 12;
+        break;
+    case 0x4B: r[4] = 0x64; memcpy(s->st.b + ORL_ST_MTAP + p[1] * 22, p + 2, 22); break;
+    case 0x4F: r[4] = 0x73; memcpy(s_ram[p[1]].st.b + ORL_ST_TEMPO_DIV, p + 2, 14); s_writes++; break;
+    case 0x27:
+        if (!s->filled) return 0;
+        s_old = s_active; s_old_until = esp_timer_get_time() + 500000;
+        s_active = p[0]; s_live = s->st; tone_knobs_in(&s_live); s_selects++;         // as the pedal does
+        return 0;
+    case 0x26:
+        if (p[0] == 18) s_status.params.volume = p[1];
+        else if (p[0] == 30) s_status.tuner = (orl_tuner_t){ .on = p[1] >= 64 };
+        else CHECK(0, "pedal setting %d", p[0]);
+        return 0;
+    case 0x31: orl_fx(&s_live, p[0])[0] = p[1]; return 0;
+    case 0x30: orl_fx(&s_live, p[0])[2 + p[1]] = p[2]; tone_knobs_out(&s_live); return 0;
+    case 0x38: memcpy(s_live.b + ORL_ST_SPLIT, p, 9); return 0;
+    default: CHECK(0, "unexpected command %02x", cmd);
+    }
+    r[k++] = 0xF7;
+    return k;
+}
+
+static esp_err_t talk(orl_level_t level, uint8_t cmd, const uint8_t *p, size_t n, uint8_t *r, size_t *len)
+{
+    uint8_t m[ORL_MAX_TO_PEDAL], junk[ORL_MAX_FROM_PEDAL];
+    WaitForSingleObject(s_pm, INFINITE);
+    esp_err_t err = ESP_ERR_INVALID_STATE;
+    if (s_status.link == ORL_READY) {
+        size_t l = orl_msg(m, cmd, p, n);
+        bool ok = l && orl_allowed(m, l, level, sounding());
+        CHECK(ok, "command %02x not allowed (slot %d, sounding %04x)", cmd, n ? p[0] + 1 : 0, sounding());
+        size_t k = ok ? pedal(cmd, p, n, r ? r : junk) : 0;
+        if (len) *len = k;
+        err = ok ? ESP_OK : ESP_ERR_NOT_ALLOWED;
+    }
+    ReleaseSemaphore(s_pm, 1, 0);
+    return err;
+}
+esp_err_t orl_request(orl_level_t lv, uint8_t cmd, const uint8_t *p, size_t n, uint8_t ack, int at, uint8_t match, uint8_t *r, size_t *len)
+{
+    size_t k = 0;
+    esp_err_t e = talk(lv, cmd, p, n, r, &k);
+    if (e == ESP_OK) CHECK(r[4] == ack && (at < 0 || r[at] == match), "reply %02x to %02x", r[4], cmd);
+    if (len) *len = k;
+    return e;
+}
+esp_err_t orl_post(orl_level_t lv, uint8_t cmd, const uint8_t *p, size_t n) { return talk(lv, cmd, p, n, NULL, NULL); }
+esp_err_t orl_barrier(void) { uint8_t r[ORL_MAX_FROM_PEDAL]; return talk(ORL_READ, 0x36, (uint8_t[]){ 5, 101 }, 2, r, NULL); }
+esp_err_t orl_select(uint8_t slot) { return s_ram[slot].filled ? talk(ORL_LIVE, 0x27, &slot, 1, NULL, NULL) : ESP_ERR_INVALID_STATE; }
+esp_err_t orl_block_on(uint8_t b, bool on) { return talk(ORL_LIVE, 0x31, (uint8_t[]){ b, on }, 2, NULL, NULL); }
+esp_err_t orl_block_param(uint8_t b, uint8_t i, uint8_t v) { return talk(ORL_LIVE, 0x30, (uint8_t[]){ b, i, v }, 3, NULL, NULL); }
+
+esp_err_t orl_split(const uint8_t *p) { return talk(ORL_LIVE, 0x38, p, 9, NULL, NULL); }
+esp_err_t orl_volume(uint8_t v) { return talk(ORL_LIVE, 0x26, (uint8_t[]){ 18, v }, 2, NULL, NULL); }
+esp_err_t orl_tuner(bool on) { return talk(ORL_LIVE, 0x26, (uint8_t[]){ 30, on ? 127 : 0 }, 2, NULL, NULL); }
+
+// ---- screen
+
+static lv_color_t s_fb[LCD_W * LCD_H];
+static lv_point_t s_finger;
+static bool s_touching;
+static void flush(lv_disp_drv_t *d, const lv_area_t *a, lv_color_t *px)
+{
+    for (int y = a->y1; y <= a->y2; y++, px += lv_area_get_width(a)) memcpy(&s_fb[y * LCD_W + a->x1], px, lv_area_get_width(a) * 2);
+    lv_disp_flush_ready(d);
+}
+static void finger(lv_indev_drv_t *d, lv_indev_data_t *o) { (void)d; o->point = s_finger; o->state = s_touching; }
+
+static void run(int ms)
+{
+    int64_t end = esp_timer_get_time() + ms * 1000LL;
+    static int64_t last;
+    do {
+        int64_t now = esp_timer_get_time();
+        if (last) lv_tick_inc((uint32_t)(now / 1000 - last / 1000));
+        last = now;
+        lv_timer_handler();
+        Sleep(2);
+    } while (esp_timer_get_time() < end);
+}
+static void shot(const char *name)
+{
+    run(120);
+    char p[64];
+    sprintf(p, "shots/%s%s.ppm", s_fw68 ? "fw68_" : "", name);
+    FILE *f = fopen(p, "wb");
+    fprintf(f, "P6 %d %d 255\n", LCD_W, LCD_H);
+    for (int i = 0; i < LCD_W * LCD_H; i++) {
+        lv_color32_t c = { .full = lv_color_to32(s_fb[i]) };
+        fputc(c.ch.red, f); fputc(c.ch.green, f); fputc(c.ch.blue, f);
+    }
+    fclose(f);
+}
+static void touch(int x, int y) { s_finger = (lv_point_t){ x, y }; s_touching = true; run(80); s_touching = false; run(120); }
+static lv_obj_t *find_text(lv_obj_t *o, const char *text)          // the topmost label that contains it
+{
+    for (int i = (int)lv_obj_get_child_cnt(o) - 1; i >= 0; i--) {
+        lv_obj_t *f = find_text(lv_obj_get_child(o, i), text);
+        if (f) return f;
+    }
+    return lv_obj_check_type(o, &lv_label_class) && strstr(lv_label_get_text(o), text) ? o : NULL;
+}
+static void tap_on(const char *text)
+{
+    lv_obj_t *l = find_text(lv_scr_act(), text);
+    CHECK(l != NULL, "\"%s\" isn't on the screen", text);
+    if (!l) return;
+    lv_obj_scroll_to_view_recursive(l, LV_ANIM_OFF);
+    run(30);
+    lv_area_t a;
+    lv_obj_get_coords(l, &a);
+    touch(LV_MIN((a.x1 + a.x2) / 2, a.x1 + 60), (a.y1 + a.y2) / 2);
+}
+static void drag(int y, int x0, int x1)
+{
+    s_touching = true;
+    for (int i = 0; i <= 20; i++) { s_finger = (lv_point_t){ x0 + (x1 - x0) * i / 20, y }; run(i ? 15 : 60); }
+    s_touching = false;
+    run(150);
+}
+static void press(int b) { stage_button(b, true); run(30); stage_button(b, false); run(30); }
+static void nav(bool next) { ui_nav(next, true); run(60); ui_nav(next, false); run(30); }
+
+// ---- checks
+
+static uint8_t s_eq[4] = { 64, 64, 64, 42 };         // the master EQ the test asked for
+
+// What the pedal sounds like must be what the song asks for.
+static void check_sound(const char *where)
+{
+    stage_lock();
+    const song_t *s = stage_song();
+    stage_unlock();
+    stage_view_t v;
+    stage_view(&v);
+    for (int i = 0; s && i < 6; i++) {
+        if (v.box[i].type != BTN_PART || !v.box[i].on) continue;
+        CHECK(!v.box[i].wait, "%s: %s still loading", where, s->name);
+        const tone_t *t = NULL;
+        stage_lock();
+        for (int k = 0; k < lib.tones; k++) if (!strcmp(lib.tone[k].name, v.box[i].sub)) t = &lib.tone[k];
+        CHECK(t != NULL, "%s: no tone %s", where, v.box[i].sub);
+        if (t) {
+            const pslot_t *p = &s_ram[s_active];
+            if (s_fw68) CHECK(x_is_neutral(p->x), "%s: %s plays with 1.3.68 settings left in slot %d", where, t->name, s_active + 1);
+            for (int k = 0; k < 4; k++) {
+                CHECK(p->a[k].present == t->asset[k].a.present, "%s: %s capture %d", where, t->name, k);
+                if (p->a[k].present) CHECK(store_asset_hash(&p->a[k], p->data[k]) == t->asset[k].hash, "%s: %s data %d", where, t->name, k);
+            }
+            orl_state_t want;
+            want = t->st;
+            for (int k = 0; k < s->parts; k++) {
+                if (!strcmp(s->part[k].name, v.box[i].label)) tone_tweak(&want, s->part[k].tweak, s->part[k].tweaks);
+            }
+            tone_tempo(&want, &(tone_tempo_t){ v.bpm_x10, s->delay_div, v.tapped });
+            uint16_t keep = 0;
+            btn_t bt[6];
+            song_buttons(s, bt);
+            for (int k = 0; k < 6; k++) if (bt[k].type == BTN_TOGGLE || bt[k].type == BTN_HOLD) keep |= 1 << bt[k].arg;
+            CHECK(tone_master_eq(&want, s_eq, keep) >= 0, "%s: no room for the EQ", where);
+            tone_knobs_out(&want);
+            CHECK(tone_key(t, &want) == tone_key(t, &s_live), "%s: %s settings differ", where, t->name);
+        }
+        stage_unlock();
+    }
+}
+
+static void load_presets(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    for (int s; f && (s = fgetc(f)) != EOF;) {
+        pslot_t *p = &s_flash[s];
+        fread(p->name, 1, 24, f);
+        fread(p->st.b, 1, ORL_STATE_LEN, f);
+        for (int k = 0; k < 4; k++) {
+            uint8_t h[3];
+            fread(h, 1, 3, f);
+            p->a[k].present = h[0];
+            p->a[k].len = h[1] | h[2] << 8;
+            fread(p->a[k].scale, 1, 4, f);
+            fread(p->a[k].name, 1, 24, f);
+            fread(p->data[k], 1, p->a[k].len, f);
+        }
+        p->filled = true;
+        x_used(p->x);
+    }
+    if (f) fclose(f);
+    for (int s = 0; s < 16; s++) if (!s_flash[s].filled) x_neutral(s_flash[s].x);
+}
+
+// ---- the web page's editor
+
+static esp_err_t edit_send(int id, const tone_t *t, bool hear)
+{
+    char js[900];
+    int n = sprintf(js, "{\"id\":%d,\"hear\":%s,\"st\":\"", id, hear ? "true" : "false");
+    for (int i = 0; i < ORL_STATE_LEN; i++) n += sprintf(js + n, "%02x", t->st.b[i]);
+    n += sprintf(js + n, "\",\"a\":[");
+    for (int k = 0; k < 4; k++) {
+        n += sprintf(js + n, k ? ",\"" : "\"");
+        if (t->asset[k].a.present) n += sprintf(js + n, "%016llx", (unsigned long long)t->asset[k].hash);
+        n += sprintf(js + n, "\"");
+    }
+    sprintf(js + n, "]}");
+    return stage_edit_set(js);
+}
+
+static void check_edit(const char *where, const tone_t *t)
+{
+    orl_state_t want = t->st;
+    const song_t *s = stage_song();
+    tone_tempo(&want, &(tone_tempo_t){ s->bpm_x10, s->delay_div, false });
+    uint16_t keep = 0;
+    btn_t bt[6];
+    song_buttons(s, bt);
+    for (int k = 0; k < 6; k++) if (bt[k].type == BTN_TOGGLE || bt[k].type == BTN_HOLD) keep |= 1 << bt[k].arg;
+    tone_master_eq(&want, s_eq, keep);
+    tone_knobs_out(&want);
+    CHECK(tone_key(t, &want) == tone_key(t, &s_live), "%s: the edited sound isn't what plays", where);
+    for (int k = 0; k < 4; k++) {
+        const pslot_t *p = &s_ram[s_active];
+        CHECK(p->a[k].present == t->asset[k].a.present, "%s: capture %d", where, k);
+        if (p->a[k].present) CHECK(store_asset_hash(&p->a[k], p->data[k]) == t->asset[k].hash, "%s: data %d", where, k);
+    }
+}
+
+static void edit_sounds(void)
+{
+    printf("== editing a sound on the web page\n");
+    int set, pos;
+    stage_where(&set, &pos);
+    stage_goto(0, 4); run(3000);
+    press(3); run(1500);
+    check_sound("before editing");
+    const song_t *s = stage_song();
+    const tone_t *lt = lib_tone(s->part[0].tone), *dual = NULL;
+    if (!lt) lt = lib_tone(lib.role[s->part[0].role]);
+    for (int i = 0; i < lib.tones; i++) if (lib.tone[i].asset[1].a.present && lib.tone[i].id != lt->id) dual = &lib.tone[i];
+    const int id = lt->id, before = lib.tones;
+    tone_t t = *lt, other = *dual;
+    const tone_t old = t;
+    char *js = stage_edit_get(id);
+    CHECK(js && !strstr(js, "draft") && !stage_edit_get(999), "opened");
+    free(js);
+
+    int sel = s_selects;
+    CHECK(edit_send(id, &t, true) == ESP_OK && s_selects == sel, "opening isn't heard");
+    orl_fx(&t.st, 7)[3] ^= 5; orl_fx(&t.st, 3)[2] = 31; orl_fx(&t.st, 5)[4] = 90;
+    t.st.b[ORL_ST_SPLIT + 3] = 80; t.st.b[ORL_ST_SPLIT + 5] = 20;
+    CHECK(edit_send(id, &t, true) == ESP_OK && s_selects == sel, "settings change while it plays");
+    check_edit("settings", &t);
+    run(2500);
+    CHECK(s_selects == sel, "still the same");
+    tone_knobs_out(&t.st);
+    js = stage_edit_get(id);
+    CHECK(strstr(js, "draft"), "a page that comes back finds the changes");
+    free(js);
+
+    orl_fx(&t.st, 11)[0] = 1; orl_fx(&t.st, 11)[1] = FX_FILTER << 3;       // another effect, elsewhere in the chain
+    uint8_t *o = t.st.b + ORL_ST_ORDER, x = o[1]; o[1] = o[2]; o[2] = x;
+    CHECK(edit_send(id, &t, true) == ESP_OK, "type and order"); run(1000);
+    CHECK(s_selects == sel + 1, "one fade for a new effect (%d)", s_selects - sel);
+    check_edit("type and order", &t);
+    t.asset[0] = other.asset[0]; t.asset[1] = other.asset[1];
+    CHECK(edit_send(id, &t, true) == ESP_OK, "amps"); run(1000);
+    check_edit("amps", &t);
+    for (int i = 0; i < 40; i++) {                                         // an impatient hand
+        orl_fx(&t.st, i % 2 ? 9 : 6)[1] = (uint8_t)((i % 3 ? FX_DRIVE : FX_COMP) << 3 | i % 4);
+        orl_fx(&t.st, 8)[2] = (uint8_t)i;
+        CHECK(edit_send(id, &t, true) == ESP_OK, "change %d", i);
+        run(20 + rand() % 60);
+    }
+    run(1500);
+    check_edit("many changes", &t);
+    shot("26_editing");
+
+    tone_t bad = t;
+    orl_fx(&bad.st, 0)[1] = orl_fx(&bad.st, 1)[1] = orl_fx(&bad.st, 2)[1] = FX_DELAY << 3;
+    CHECK(edit_send(id, &bad, true) == ESP_ERR_INVALID_ARG, "three delays");
+    bad = t; bad.asset[0].a.present = false;
+    CHECK(edit_send(id, &bad, true) == ESP_ERR_INVALID_ARG, "no amp");
+    bad = t; bad.asset[2] = t.asset[0];
+    CHECK(edit_send(id, &bad, true) == ESP_ERR_INVALID_ARG, "an amp as a cab");
+    bad = t; bad.asset[1].hash++;
+    CHECK(edit_send(id, &bad, true) == ESP_ERR_INVALID_ARG, "an unknown capture");
+    CHECK(stage_edit_set("{oops") != ESP_OK && stage_edit_set("{\"id\":0}") != ESP_OK, "nonsense");
+    check_edit("after refusals", &t);
+
+    press(3); run(1500);
+    check_sound("a part switch brings the part back");
+    js = stage_now();
+    CHECK(strstr(js, "\"edit\":0"), "the page knows");
+    free(js);
+    CHECK(edit_send(id, &t, true) == ESP_OK, "hear it again"); run(1000);
+    check_edit("again", &t);
+    stage_step(1); run(2500);
+    check_sound("a song change too");
+    stage_step(-1); run(2500);
+    CHECK(edit_send(id, &t, true) == ESP_OK, "and again"); run(1000);
+
+    uint16_t kept = 0;
+    CHECK(stage_edit_keep(old.name, &kept) == ESP_ERR_INVALID_ARG && stage_edit_keep("", &kept) == ESP_ERR_INVALID_ARG, "names");
+    CHECK(stage_edit_keep("Edited", &kept) == ESP_OK && lib.tones == before + 1 && kept != id, "a new sound");
+    CHECK(memcmp(&lib_tone(id)->st, &old.st, sizeof(old.st)) == 0, "the old one stays");
+    check_edit("kept", &t);
+    stage_edit_end(); run(1500);
+    check_sound("closed: the part as it was");
+    CHECK(edit_send(id, &t, true) == ESP_OK, "once more"); run(1000);
+    sel = s_selects;
+    CHECK(stage_edit_keep(NULL, &kept) == ESP_OK && kept == id && lib.tones == before + 1, "overwritten");
+    stage_edit_end(); run(2500);
+    CHECK(s_selects == sel, "keeping and closing isn't heard");
+    check_sound("kept for every part");
+    CHECK(stage_saved() && stage_edit_keep(NULL, &kept) == ESP_ERR_NOT_FOUND, "written, and closed");
+
+    // The knobs the pedal keeps twice, adjusted on the touchscreen: still there after leaving the song
+    stage_tweak(3, TWEAK_P0, 25); stage_tweak(5, TWEAK_P0 + 1, 99); stage_tweak_end(KEEP_PART); run(2500);
+    for (int i = 0; i < 6; i++) { stage_step(1); run(1500); }
+    stage_goto(0, 4); run(2500);
+    CHECK(orl_fx(&s_live, 3)[2] == 25 && orl_fx(&s_live, 5)[3] == 99, "Amp Input %d, EQ Mid %d", orl_fx(&s_live, 3)[2], orl_fx(&s_live, 5)[3]);
+    check_sound("kept knobs");
+    stage_part_reset();
+    stage_goto(set, pos);
+    for (int i = 0; i < lib.tones; i++) if (!strcmp(lib.tone[i].name, "Edited")) stage_tone_delete(lib.tone[i].id);
+    run(2500);
+    CHECK(stage_saved() && lib.tones == before, "tidied up");
+}
+
+// ---- captures added on the web page
+
+static uint8_t s_put[32 + ORL_ASSET_MAX + 4];
+
+static esp_err_t put(const char *name, float scale, float lufs, size_t bytes, uint32_t seed, uint64_t *hash)
+{
+    memset(s_put, 0, sizeof(s_put));
+    strcpy((char *)s_put, name);
+    memcpy(s_put + 24, &scale, 4);
+    memcpy(s_put + 28, &lufs, 4);
+    for (size_t i = 0; i < bytes; i += 4) {
+        const float w = (float)(int)(seed * 7919 + i) / 10000;
+        memcpy(s_put + 32 + i, &w, 4);
+    }
+    return stage_capture_put(s_put, 32 + bytes, hash);
+}
+
+static const capture_t *library_has(const char *name)
+{
+    for (int i = 0; i < lib.captures; i++) if (!strcmp(lib.capture[i].x.a.name, name)) return &lib.capture[i];
+    return NULL;
+}
+
+static bool on_disk(char kind, uint64_t hash)
+{
+    char path[40];
+    struct stat st;
+    sprintf(path, "lib/%c%016llx", kind, (unsigned long long)hash);
+    return stat(path, &st) == 0;
+}
+
+static esp_err_t tone_put(const char *name, const tone_t *t, uint16_t *id)
+{
+    char js[900];
+    int n = sprintf(js, "{\"name\":\"%s\",\"st\":\"", name);
+    for (int i = 0; i < ORL_STATE_LEN; i++) n += sprintf(js + n, "%02x", t->st.b[i]);
+    n += sprintf(js + n, "\",\"a\":[");
+    for (int k = 0; k < 4; k++) {
+        n += sprintf(js + n, k ? ",\"" : "\"");
+        if (t->asset[k].a.present) n += sprintf(js + n, "%016llx", (unsigned long long)t->asset[k].hash);
+        n += sprintf(js + n, "\"");
+    }
+    sprintf(js + n, "]}");
+    return stage_tone_put(js, id);
+}
+
+static void add_captures(void)
+{
+    printf("== captures and sounds added on the web page\n");
+    uint64_t amp, cab, lng, spare, h;
+    CHECK(put("Plexi", 0, -21.5f, ORL_NAM_BYTES, 1, &amp) == ESP_OK && put("V30", 1e-5f, NAN, ORL_IR_BYTES, 2, &cab) == ESP_OK
+          && put("V30 long", 1e-5f, NAN, ORL_IR_LONG, 3, &lng) == ESP_OK && put("Spare", 0, NAN, ORL_NAM_BYTES, 4, &spare) == ESP_OK, "added");
+    CHECK(put("Plexi 2", 0, -20, ORL_NAM_BYTES, 1, &h) == ESP_OK && h == amp && lib.captures == 4 && library_has("Plexi 2"), "the same once more");
+    CHECK(put("", 0, 0, ORL_NAM_BYTES, 5, &h) && put("x", 0, 0, 100, 5, &h) && put("x", 1, 0, ORL_NAM_BYTES, 5, &h) && put("x", 0, 0, ORL_IR_BYTES, 5, &h)
+          && put("x", NAN, 0, ORL_IR_BYTES, 5, &h) && put("caf\xe9", 0, 0, ORL_NAM_BYTES, 5, &h), "nonsense");
+    memset(s_put + 32, 0xff, 4); strcpy((char *)s_put, "x");
+    CHECK(stage_capture_put(s_put, 32 + ORL_NAM_BYTES, &h) == ESP_ERR_INVALID_ARG && lib.captures == 4, "a bad number in a capture");
+    memset(s_put, 'x', 24);
+    CHECK(stage_capture_put(s_put, 32 + ORL_NAM_BYTES, &h) == ESP_ERR_INVALID_ARG, "a name without an end");
+
+    int set, pos;
+    stage_where(&set, &pos);
+    stage_goto(0, 4); run(3000);
+    const song_t *s = stage_song();
+    const tone_t *lt = lib_tone(s->part[0].tone);
+    if (!lt) lt = lib_tone(lib.role[s->part[0].role]);
+    tone_t t = *lt;
+    const int before = lib.tones;
+    const orl_asset_t is_amp = { .present = true, .len = ORL_NAM_BYTES }, is_cab = { .present = true, .len = ORL_IR_BYTES };
+    t.asset[0] = (tone_asset_t){ is_amp, amp };
+    t.asset[1].a.present = false;
+    t.asset[2] = (tone_asset_t){ is_cab, cab };
+    t.asset[3].a.present = false;
+    CHECK(edit_send(lt->id, &t, true) == ESP_OK, "a new capture in the editor"); run(1000);
+    check_edit("new capture", &t);
+    CHECK(stage_capture_delete(amp) == ESP_ERR_INVALID_STATE, "in use by the editor");
+    t.asset[2].hash = lng; t.asset[2].a.len = ORL_IR_LONG;
+    CHECK(edit_send(lt->id, &t, true) == ESP_OK, "long IR"); run(1000);
+    check_edit("long IR", &t);
+    stage_edit_end(); run(1500);
+    check_sound("back");
+
+    uint16_t id = 0, same = 0;
+    CHECK(tone_put("From OpenRig", &t, &id) == ESP_OK && lib.tones == before + 1, "a sound from a file");
+    t.asset[2].hash = cab; t.asset[2].a.len = ORL_IR_BYTES;
+    CHECK(tone_put("From OpenRig", &t, &same) == ESP_OK && same == id && lib.tones == before + 1 && lib_tone(id)->asset[2].hash == cab, "replaced");
+    CHECK(tone_put("", &t, &same) && tone_put("A name that is longer than 23", &t, &same) && stage_tone_put("{oops", &same), "bad ones");
+    tone_t bad = t;
+    bad.asset[0].hash = 12345;
+    CHECK(tone_put("Bad", &bad, &same) == ESP_ERR_INVALID_ARG && lib.tones == before + 1, "an unknown capture");
+
+    stage_lock(); stage_set_tone(0, id); stage_edited(); stage_unlock(); run(2500);
+    check_sound("a part plays the new sound");
+    const int sel = s_selects;
+    CHECK(stage_capture_rename(amp, "Marshall") == ESP_OK && !strcmp(lib_tone(id)->asset[0].a.name, "Marshall") && library_has("Marshall"), "renamed");
+    CHECK(library_has("Marshall")->lufs == -20, "still as loud");
+    CHECK(stage_capture_rename(amp, "") == ESP_ERR_INVALID_ARG && stage_capture_rename(99, "x") == ESP_ERR_NOT_FOUND, "bad names");
+    run(2500);
+    CHECK(s_selects == sel && stage_saved(), "renaming isn't heard");
+    CHECK(stage_capture_delete(amp) == ESP_ERR_INVALID_STATE && stage_capture_delete(77) == ESP_ERR_NOT_FOUND, "in use by a sound");
+    CHECK(stage_capture_delete(lng) == ESP_OK && !on_disk('c', lng) && lib.captures == 3, "deleted");
+    char *js = stage_library();
+    CHECK(strstr(js, "\"Marshall\",7484,-20,1]") && strstr(js, "\"V30\",2048,null,1]") && !strstr(js, "V30 long"), "the page's list");
+    free(js);
+    stage_lock(); stage_set_tone(0, 0); stage_edited(); stage_unlock();
+    CHECK(stage_tone_delete(id) == ESP_OK, "the sound goes, its captures stay");
+    stage_goto(set, pos); run(2500);
+    CHECK(library_has("Marshall") && on_disk('a', amp) && on_disk('c', amp), "stays");
+}
+
+static int playing_part(void)
+{
+    char *js = stage_now();
+    cJSON *o = cJSON_Parse(js);
+    const int part = cJSON_GetObjectItem(o, "part")->valueint;
+    cJSON_Delete(o);
+    free(js);
+    return part;
+}
+
+int main(int argc, char **argv)
+{
+    const bool second = argc > 1 && !strcmp(argv[1], "again");
+    s_fw68 = argc > 1 && !strcmp(argv[1], "fw68");
+    if (s_fw68) printf("== pedal firmware 1.3.68\n");
+    setvbuf(stdout, NULL, _IONBF, 0);
+    s_pm = CreateSemaphoreA(0, 1, 1, 0);
+    load_presets("presets.bin");
+    foot_load();
+    if (foot_learning()) for (int i = 0; i < SWITCHES; i++) foot_learn_press((uint8_t)i);
+    CHECK(!foot_learning() && foot_number(7) == 7, "learning");
+    CHECK(store_start() == ESP_OK && stage_start() == ESP_OK, "start");
+
+    lv_init();
+    static lv_color_t buf[LCD_W * 24];
+    static lv_disp_draw_buf_t db;
+    static lv_disp_drv_t dd;
+    static lv_indev_drv_t id;
+    lv_disp_draw_buf_init(&db, buf, NULL, LCD_W * 24);
+    lv_disp_drv_init(&dd);
+    dd.hor_res = LCD_W; dd.ver_res = LCD_H; dd.flush_cb = flush; dd.draw_buf = &db;
+    lv_disp_drv_register(&dd);
+    lv_indev_drv_init(&id);
+    id.type = LV_INDEV_TYPE_POINTER; id.read_cb = finger;
+    lv_indev_drv_register(&id);
+    ui_build();
+    stage_view_t v;
+
+    if (second) {                        // restart of the controller: everything must still be there
+        printf("== restart\n");
+        stage_lock();
+        song_t *s = stage_song();
+        CHECK(lib.tones == 8 && lib.songs == 52 && lib.sets == 1, "library: %d %d %d", lib.tones, lib.songs, lib.sets);
+        s = NULL;
+        for (int i = 0; i < lib.songs; i++) if (!strcmp(lib.song[i].name, "Can't Stop This Feeling")) s = &lib.song[i];
+        CHECK(s && s->delay_div == 2 && s->own_buttons && s->button[2].type == BTN_HOLD, "edits kept");
+        s = NULL;
+        for (int i = 0; i < lib.songs; i++) if (!strcmp(lib.song[i].name, "Are You Gonna Be My Girl")) s = &lib.song[i];
+        CHECK(s && s->part[1].tweaks == 0 && s->bpm_x10 == 1400, "edits from the page kept");
+        int own = 0;
+        for (int i = 0; i < lib.songs; i++) {
+            CHECK(strcmp(lib.song[i].name, "EDITED AFTER THE BACKUP"), "the backup was not restored");
+            for (int p = 0; p < lib.song[i].parts; p++) own += lib.song[i].part[p].tweaks;
+        }
+        for (int i = 0; i < lib.tones; i++) own += 1000 * !strcmp(lib.tone[i].name, "My Clean");
+        CHECK(own == 1000, "restored tones and settings: %d", own);
+        const capture_t *c = library_has("Marshall"), *cab = library_has("V30");
+        CHECK(lib.captures == 2 && c && cab && c->lufs == -20 && isnan(cab->lufs) && on_disk('a', c->x.hash) && on_disk('a', cab->x.hash), "captures kept");
+        CHECK(!library_has("Spare"), "one whose data is gone is dropped");
+        for (int i = 0; i < lib.tones; i++) if (!strcmp(lib.tone[i].name, "Test Lead Glide")) CHECK(orl_fx(&lib.tone[i].st, 8)[2] == 77, "tone kept");
+        stage_unlock();
+        plug();
+        run(3000);
+        check_sound("after restart");
+        shot("12_after_restart");
+        printf("%d failures, %d errors logged\n", sim_failures, sim_errors);
+        return sim_failures != 0 || sim_errors != 0;
+    }
+
+    printf("== no pedal, then first connection\n");
+    shot("01_no_pedal");
+    for (int i = 0; i < 6; i++) press(i);
+    plug();
+    run(1500);
+    shot("02_connected");
+    check_sound("first connection");
+
+    printf("== copy the presets through the touchscreen\n");
+    touch(70, 440); shot("03_menu");
+    tap_on("Update from a PC"); shot("03b_update"); tap_on("Close"); tap_on("Menu");
+    tap_on("  Sounds"); shot("04_sounds");
+    tap_on("Copy the pedal"); run(2500);
+    CHECK(lib.tones == 9, "%d tones", lib.tones);
+    stage_view(&v);
+    CHECK(strstr(v.note, "0 new, 0 updated, 5 unchanged"), "%s", v.note);
+    if (s_fw68) {                        // every preset there uses 1.3.68 settings (x_used)
+        CHECK(strstr(v.note, "5 unchanged, 5 partly copied"), "%s", v.note);
+        shot("04c_copied");
+    }
+    stage_goto(0, 7);
+    shot("05b_long_title");
+    stage_goto(0, 4);
+    press(4);
+    run(700);
+    CHECK(orl_fx(&s_live, 9)[0] == 0, "glide off");
+    stage_button(2, true); CHECK(orl_fx(&s_live, 9)[0] == 1, "glide held");
+    shot("05c_glide");
+    stage_button(2, false); CHECK(orl_fx(&s_live, 9)[0] == 0, "glide released");
+    stage_goto(0, 0);
+    run(1500);
+    check_sound("first song");
+    shot("05_stage");
+
+    printf("== every song and part of the setlist\n");
+    int worst = 0, waits = 0, parts = 0;
+    for (int pos = 0; pos < lib.set[0].count; pos++) {
+        stage_lock();
+        const song_t *s = stage_song();
+        int n = s ? s->parts : 0;
+        stage_unlock();
+        stage_view(&v);
+        if (!s) { CHECK(v.is_break, "break"); shot("06_break"); }
+        for (int i = 0; i < 6; i++) {
+            stage_view(&v);
+            if (v.box[i].type != BTN_PART) continue;
+            int64_t t = esp_timer_get_time();
+            stage_button(i, true);
+            stage_view(&v);
+            waits += v.box[i].wait;
+            while (v.box[i].wait && esp_timer_get_time() - t < 3000000) { Sleep(1); stage_view(&v); }
+            int ms = (int)((esp_timer_get_time() - t) / 1000);
+            if (ms > worst) worst = ms;
+            check_sound("setlist");
+            parts++;
+            run(40);
+        }
+        (void)n;
+        run(1200);                       // long enough to load the next song
+        if (pos + 1 < lib.set[0].count) nav(true);
+    }
+    printf("   %d parts played, %d had to wait, longest %d ms, %d presets loaded\n", parts, waits, worst, s_writes);
+    CHECK(waits == 0, "parts had to wait");
+
+    printf("== the same setlist with every song's delay at its own tempo\n");
+    stage_lock();
+    for (int i = 0; i < lib.songs; i++) lib.song[i].delay_div = 1 + i % 5;
+    stage_unlock();
+    stage_goto(0, 0);
+    run(2500);
+    int loads = s_writes;
+    worst = waits = parts = 0;
+    for (int pos = 0; pos < lib.set[0].count; pos++) {
+        for (int i = 0; i < 6; i++) {
+            stage_view(&v);
+            if (v.box[i].type != BTN_PART) continue;
+            int64_t t = esp_timer_get_time();
+            stage_button(i, true);
+            stage_view(&v);
+            waits += v.box[i].wait;
+            while (v.box[i].wait && esp_timer_get_time() - t < 3000000) { Sleep(1); stage_view(&v); }
+            int ms = (int)((esp_timer_get_time() - t) / 1000);
+            if (ms > worst) worst = ms;
+            check_sound("own tempo");
+            parts++;
+            run(40);
+        }
+        run(2500);
+        if (pos + 1 < lib.set[0].count) nav(true);
+    }
+    printf("   %d parts played, %d had to wait, longest %d ms, %d presets loaded\n", parts, waits, worst, s_writes - loads);
+    CHECK(waits == 0, "parts had to wait");
+    int64_t jump = esp_timer_get_time();
+    stage_goto(-1, 45);                  // far from this one: how long until it sounds?
+    do { Sleep(1); stage_view(&v); } while (v.box[3].wait && esp_timer_get_time() - jump < 3000000);
+    printf("   jump to a song far from this one: %d ms\n", (int)((esp_timer_get_time() - jump) / 1000));
+    check_sound("after a jump");
+    stage_lock();
+    for (int i = 0; i < lib.songs; i++) lib.song[i].delay_div = 0;
+    stage_unlock();
+
+    printf("== fast scrolling and random presses\n");
+    srand(1);
+    for (int i = 0; i < 60; i++) nav(i % 7 > 2 && i < 40);
+    for (int i = 0; i < 400; i++) {
+        int r = rand() % 10;
+        if (r < 7) { stage_button(rand() % 6, rand() % 3 != 0); run(rand() % 40); }
+        else if (r < 9) nav(rand() % 2);
+        else stage_goto(rand() % 2 - 1, rand() % 60);
+    }
+    stage_goto(0, 0);
+    run(2500);
+    press(3);
+    check_sound("after random presses");
+
+    printf("== effects, hold, tap tempo\n");
+    int off = orl_fx(&s_live, 7)[0];
+    press(1);
+    CHECK(orl_fx(&s_live, 7)[0] == !off, "delay toggles");
+    press(3);
+    CHECK(orl_fx(&s_live, 7)[0] == off, "the part comes back as programmed");
+    for (int i = 0; i < 5; i++) { stage_button(0, true); stage_button(0, false); run(499); }
+    stage_view(&v);
+    CHECK(v.tapped && abs(v.bpm_x10 - 1200) <= 30, "tapped %d", v.bpm_x10);
+    check_sound("after tapping");
+    shot("07_tapped");
+    run(2500);
+    press(4); check_sound("other part at the tapped tempo");
+    nav(true); nav(false);
+    stage_view(&v);
+    CHECK(!v.tapped && v.bpm_x10 == 1130, "tempo back to the song's");
+
+    printf("== tempo from the web page's sound editor\n");
+    CHECK(stage_tempo(905) == ESP_OK, "tempo set");
+    run(1500);
+    stage_view(&v);
+    CHECK(!v.tapped && v.bpm_x10 == 905, "set tempo %d", v.bpm_x10);
+    check_sound("at the page's tempo");
+    stage_lock(); stage_edited(); stage_unlock();
+    run(1500);
+    stage_view(&v);
+    CHECK(v.bpm_x10 == 905, "a change to the library keeps the page's tempo, got %d", v.bpm_x10);
+    press(4); check_sound("other part at the page's tempo");
+    CHECK(stage_tempo(0) == ESP_OK, "tempo back");
+    run(1500);
+    stage_view(&v);
+    CHECK(!v.tapped && v.bpm_x10 == 1130, "the song's tempo again, got %d", v.bpm_x10);
+    check_sound("back at the song's tempo");
+    CHECK(stage_tempo(905) == ESP_OK, "tempo set again");
+    nav(true); nav(false);
+    stage_view(&v);
+    CHECK(v.bpm_x10 == 1130, "another song drops the page's tempo, got %d", v.bpm_x10);
+
+    printf("== editing on the touchscreen\n");
+    run(1500);
+    touch(730, 440); shot("08_edit_mode");
+    touch(400, 170); shot("09_delay_button");          // DELAY button
+    tap_on("Dotted 1/8"); run(1500);
+    stage_lock();
+    CHECK(stage_song()->delay_div == 2, "delay follows the song, got %d", stage_song()->delay_div);
+    stage_unlock();
+    check_sound("delay at the song's tempo");
+    touch(130, 320); shot("10_part_button");
+    tap_on("Sound:"); shot("11_choose_sound");
+    tap_on("Lead Boost"); run(1500);
+    stage_lock();
+    CHECK(stage_song()->part[0].tone != 0, "part has its own sound");
+    stage_song()->own_buttons = true;
+    song_default_buttons(3, stage_song()->button);
+    stage_song()->button[2] = (btn_t){ BTN_HOLD, FX_MOD2 };
+    stage_edited();
+    stage_unlock();
+    touch(730, 440);
+    run(1500);
+    check_sound("edited part");
+    stage_button(2, true); CHECK(orl_fx(&s_live, 11)[0] == 1, "held on");
+    shot("11b_held");
+    stage_button(2, false); CHECK(orl_fx(&s_live, 11)[0] == 0, "released");
+    stage_button(2, true); stage_button(4, true); stage_button(2, false);
+    run(300);
+    CHECK(orl_fx(&s_live, 11)[0] == 0, "hold doesn't stick over a part change");
+
+    printf("== adjusting sounds\n");
+    stage_goto(0, 4);                                  // Are You Gonna Be My Girl
+    run(2500);
+    press(4);                                          // Solo: Test Lead Glide
+    run(800);
+    const int before = s_selects;
+    s_finger = (lv_point_t){ 400, 320 }; s_touching = true; run(900); s_touching = false; run(150);    // hold the box
+    shot("13_adjust_part");
+    tap_on("Analog BBD"); shot("14_adjust_delay");
+    int mix = orl_fx(&s_live, 7)[4];
+    drag(96 + 70 * 2 + 17, 196 + 430 * mix / 127, 196 + 430 * 100 / 127);
+    CHECK(abs(orl_fx(&s_live, 7)[4] - 100) < 6, "mix heard at once: %d", orl_fx(&s_live, 7)[4]);
+    CHECK(s_selects <= before + 1, "adjusting restarted the sound");
+    shot("15_adjusted");
+    stage_chain_t c;
+    stage_chain(&c);
+    CHECK(c.unsaved && !c.elsewhere && !c.own, "not kept yet");
+    const int wanted = orl_fx(&s_live, 7)[4];
+    press(3); run(700);                                // other part and back: the change must survive
+    stage_chain(&c);
+    CHECK(c.elsewhere, "belongs to the other part");
+    shot("16_elsewhere");
+    press(4); run(700);
+    CHECK(orl_fx(&s_live, 7)[4] == wanted, "unsaved change lost");
+    tap_on("Analog BBD");
+    tap_on("Undo"); run(300);
+    CHECK(orl_fx(&s_live, 7)[4] == mix, "undone");
+    stage_tweak(7, TWEAK_P0 + 2, 90);
+    stage_tweak(7, TWEAK_ON, 0);
+    CHECK(orl_fx(&s_live, 7)[0] == 0, "off at once");
+    run(200);
+    tap_on("This part"); run(2500);
+    stage_lock();
+    CHECK(stage_song()->part[1].tweaks == 2 && stage_song()->part[0].tweaks == 0, "kept for the part");
+    stage_unlock();
+    tap_on("Close");
+    press(3); run(600); press(4); run(600);
+    CHECK(orl_fx(&s_live, 7)[0] == 0 && orl_fx(&s_live, 7)[4] == 90, "kept");
+    check_sound("kept for the part");
+    stage_part_reset(); run(2500);
+    CHECK(orl_fx(&s_live, 7)[0] == 1 && orl_fx(&s_live, 7)[4] == mix, "own settings dropped");
+    check_sound("own settings dropped");
+    stage_tweak(8, TWEAK_P0, 77);
+    stage_tweak_end(KEEP_TONE); run(2500);
+    check_sound("kept in the tone");
+    stage_lock();
+    for (int i = 0; i < lib.tones; i++) if (!strcmp(lib.tone[i].name, "Test Lead Glide")) CHECK(orl_fx(&lib.tone[i].st, 8)[2] == 77, "in the tone");
+    CHECK(stage_song()->part[1].tweaks == 0, "not in the part");
+    stage_unlock();
+    stage_tweak(8, TWEAK_P0 + 2, 21);
+    stage_tweak_end(KEEP_SONG); run(2500);
+    stage_lock();
+    CHECK(stage_song()->part[1].tweaks == 1, "kept for the song");
+    stage_unlock();
+    check_sound("kept for the song");
+    // A block that lends its place to the master EQ, switched on after all
+    stage_tweak(10, TWEAK_ON, 1); run(2500);
+    CHECK(orl_fx(&s_live, 10)[0] == 1 && orl_fx(&s_live, 10)[1] >> 3 != 4, "borrowed block given back");
+    stage_tweak_end(KEEP_NOT); run(2500);
+    check_sound("undone again");
+
+    printf("== master volume and EQ\n");
+    tap_on("Menu"); shot("17_menu"); tap_on("Volume and EQ"); shot("18_master");
+    drag(90 + 17, 196 + 430 * 80 / 127, 196 + 430 * 50 / 127);
+    CHECK(abs(s_status.params.volume - 50) < 6, "volume %d", s_status.params.volume);
+    int sel = s_selects;
+    drag(154 + 17, 196 + 430 * 64 / 127, 196 + 430 * 90 / 127);
+    stage_master(s_eq, &(bool){ 0 });
+    CHECK(abs(s_eq[0] - 90) < 6, "bass %d", s_eq[0]);
+    {
+        char want[40], *js = stage_now();                // what the web page shows
+        sprintf(want, "\"eq\":[%d,64,64,42],\"eqFits\":true", s_eq[0]);
+        CHECK(js && strstr(js, want), "the page knows the EQ: %s", js);
+        free(js);
+    }
+    shot("19_master_moved");
+    check_sound("EQ while playing");
+    CHECK(s_selects == sel, "the EQ restarted the sound");
+    run(3500);
+    press(3); check_sound("EQ on the other part");
+    nav(true); check_sound("EQ on the next song");
+    run(2500);
+    nav(false);
+    WaitForSingleObject(s_pm, INFINITE); s_status.params.volume = 100; ReleaseSemaphore(s_pm, 1, 0);   // the pedal's knob
+    shot("20_master_knob");
+    tap_on("Close");
+
+    printf("== tuner\n");
+    ui_nav(true, true); run(800); ui_nav(true, false); run(100);
+    CHECK(s_status.tuner.on, "holding NEXT starts the tuner");
+    shot("21_tuner");
+    static const struct { uint8_t note; int8_t cents; } PLAY[] = { { 45, 1 }, { 54, -23 }, { 70, 38 } };
+    for (int i = 0; i < 3; i++) {
+        WaitForSingleObject(s_pm, INFINITE);
+        s_status.tuner = (orl_tuner_t){ true, true, PLAY[i].note, PLAY[i].cents };
+        ReleaseSemaphore(s_pm, 1, 0);
+        char n[16];
+        sprintf(n, "22_tuner_%d", i);
+        shot(n);
+    }
+    touch(400, 100);
+    CHECK(!s_status.tuner.on, "a touch leaves it");
+    run(100);
+    CHECK(find_text(lv_scr_act(), "In tune") == NULL, "page gone");
+
+    printf("== WiFi page, and changes from the web page\n");
+    tap_on("Menu"); tap_on("WiFi and web"); shot("23_wifi_off");
+    tap_on("Turn on"); run(200); shot("24_wifi_hotspot");
+    s_wifi.state = NET_HOME; strcpy(s_wifi.name, "Home"); strcpy(s_wifi.home, "Home"); strcpy(s_wifi.ip, "192.168.1.57");
+    shot("25_wifi_home");
+    tap_on("Turn off"); run(200); tap_on("Close");
+    stage_goto(0, 4); run(2500);
+    press(4); run(1500);
+    // The page's play buttons: one switch each, and the setlist stays chosen
+    int set_now, pos_now, all_pos = 0;
+    const uint16_t girl = stage_song()->id;
+    while (lib.song[all_pos].id != girl) all_pos++;
+    int sel3 = s_selects;
+    stage_play(-1, all_pos, 0); stage_where(&set_now, &pos_now);
+    CHECK(s_selects == sel3 + 1 && playing_part() == 0 && set_now == 0 && pos_now == 4, "another part of the same song: one switch");
+    stage_step(1); run(2500); sel3 = s_selects;
+    stage_play(-1, all_pos, 1); run(2500); stage_where(&set_now, &pos_now);
+    CHECK(s_selects == sel3 + 1 && playing_part() == 1 && set_now == 0 && pos_now == 4, "a part of another song: one switch");
+    stage_play(-1, 9999, 0); stage_play(7, 0, 0); stage_where(&set_now, &pos_now);
+    CHECK(set_now == 0 && pos_now == 4, "places that don't exist are ignored");
+    char *js = stage_library();
+    cJSON *all = cJSON_Parse(js), *l = cJSON_GetObjectItem(all, "lib"), *it;
+    uint32_t rev = (uint32_t)cJSON_GetObjectItem(all, "rev")->valueint, stale = rev - 1;
+    free(js);
+    CHECK(cJSON_GetArraySize(cJSON_GetObjectItem(all, "tones")) == 9, "tones listed");
+    js = cJSON_PrintUnformatted(l);
+    CHECK(stage_library_set(js, &stale) == ESP_ERR_INVALID_VERSION, "an old copy must be refused");
+    CHECK(stage_library_set("{\"songs\":[]}", &rev) == ESP_ERR_INVALID_ARG, "no songs");
+    CHECK(stage_library_set("{oops", &rev) == ESP_ERR_INVALID_ARG && lib.songs == 52, "no JSON");
+    const int sel2 = s_selects;
+    CHECK(stage_library_set(js, &rev) == ESP_OK && s_selects == sel2, "the same library again must not be heard");
+    free(js);
+    js = store_songs_json();
+    char *js2 = cJSON_PrintUnformatted(l);
+    CHECK(strcmp(js, js2) == 0, "nothing lost on the way through");
+    free(js); free(js2);
+    cJSON *set0 = cJSON_GetObjectItem(cJSON_GetArrayItem(cJSON_GetObjectItem(l, "sets"), 0), "songs");
+    cJSON_InsertItemInArray(set0, 0, cJSON_DetachItemFromArray(set0, 4));      // the song playing moves to the front
+    cJSON_ArrayForEach(it, cJSON_GetObjectItem(l, "songs")) {
+        if (strcmp(cJSON_GetObjectItem(it, "name")->valuestring, "Are You Gonna Be My Girl")) continue;
+        cJSON_SetNumberValue(cJSON_GetObjectItem(it, "bpm"), 140);
+    }
+    js = cJSON_PrintUnformatted(l);
+    CHECK(stage_library_set(js, &rev) == ESP_OK && s_selects == sel2, "moving the song must not restart it");
+    stage_view(&v);
+    CHECK(!strcmp(v.title, "Are You Gonna Be My Girl") && !strcmp(v.pos, "1/28") && v.bpm_x10 == 1400 && v.box[4].on, "%s %s", v.title, v.pos);
+    check_sound("new tempo from the page");
+    run(2500);
+    // Another tone for the part playing, and one tone renamed
+    uint16_t other = 0, gone = 0;
+    for (int i = 0; i < lib.tones; i++) {
+        if (!strcmp(lib.tone[i].name, "LP Vox/Match")) other = lib.tone[i].id;
+        if (!strcmp(lib.tone[i].name, "Test Ambient Delay")) gone = lib.tone[i].id;
+    }
+    cJSON_ArrayForEach(it, cJSON_GetObjectItem(l, "songs")) {
+        if (strcmp(cJSON_GetObjectItem(it, "name")->valuestring, "Are You Gonna Be My Girl")) continue;
+        cJSON *part = cJSON_GetArrayItem(cJSON_GetObjectItem(it, "parts"), 1);
+        cJSON_SetNumberValue(cJSON_GetObjectItem(part, "tone"), other);
+        cJSON_DeleteItemFromObject(part, "tweaks");
+    }
+    free(js);
+    js = cJSON_PrintUnformatted(l);
+    CHECK(stage_library_set(js, &rev) == ESP_OK, "new tone");
+    run(1500);
+    check_sound("new tone from the page");
+    free(js);
+    CHECK(stage_tone_rename(other, "Lead Boost") == ESP_ERR_INVALID_ARG && stage_tone_rename(other, "My Clean") == ESP_OK, "rename");
+    CHECK(stage_tone_delete(gone) == ESP_OK && stage_tone_delete(gone) == ESP_ERR_NOT_FOUND && lib.tones == 8, "delete");
+    run(1500);
+    check_sound("renamed");
+    run(2500);
+    CHECK(stage_saved(), "all written");
+    cJSON_Delete(all);
+
+    edit_sounds();
+    add_captures();
+
+    printf("== backup, and restoring it at the next start\n");
+    js = store_files_json();
+    all = cJSON_Parse(js);
+    free(js);
+    int tones = 0, songs = 0, caps = 0;
+    static char data[1 << 20];
+    cJSON_ArrayForEach(it, all) {
+        const char *n = cJSON_GetArrayItem(it, 0)->valuestring;
+        char from[64], to[64];
+        CHECK(store_backup_path(n, from, 64) && store_restore_path(n, to, 64), "%s", n);
+        FILE *f = fopen(from, "rb");
+        size_t k = fread(data, 1, sizeof(data), f);
+        fclose(f);
+        CHECK((int)k == cJSON_GetArrayItem(it, 1)->valueint, "size of %s", n);
+        tones += n[0] == 't';
+        songs += n[0] == 's';
+        caps += n[0] == 'c';
+        f = fopen(to, "wb");
+        fwrite(data, 1, k, f);
+        fclose(f);
+        CHECK(store_restore_check(n) == ESP_OK, "check %s", n);
+        if (n[0] == 'c') {
+            data[20] ^= 1;
+            f = fopen(to, "wb"); fwrite(data, 1, k, f); fclose(f);
+            CHECK(store_restore_check(n) != ESP_OK && on_disk('c', strtoull(n + 1, NULL, 16)), "damage found, the old one stays");
+            sim_errors--;
+            data[20] ^= 1;
+            f = fopen(to, "wb"); fwrite(data, 1, k, f); fclose(f);
+        }
+        if (n[0] == 't' && n[3] == '1') {                  // a damaged one is refused
+            data[100] ^= 1;
+            f = fopen(to, "wb"); fwrite(data, 1, k, f); fclose(f);
+            CHECK(store_restore_check(n) != ESP_OK, "damage found");
+            data[100] ^= 1;
+            f = fopen(to, "wb"); fwrite(data, 1, k, f); fclose(f);
+        }
+    }
+    sim_errors--;                                          // that refusal
+    CHECK(tones == 8 && songs == 1 && caps == 3, "%d tones, %d songs, %d captures in the backup", tones, songs, caps);
+    char path[40];
+    sprintf(path, "lib/a%016llx", (unsigned long long)library_has("Spare")->x.hash);       // as firmware 3.1 would leave it
+    CHECK(unlink(path) == 0, "spare");
+    static const char *const BAD[] = { "../x", "t1", "t01/", "a123", "songs.jsonx", "tmp", "", "aABCDEF0123456789", "c12" };
+    for (int i = 0; i < 9; i++) CHECK(!store_backup_path(BAD[i], data, 64), "accepted %s", BAD[i]);
+    cJSON_Delete(all);
+    CHECK(store_restore_ready() == ESP_OK, "ready");
+    // Edits made after the backup: the restart must undo them
+    stage_lock(); strcpy(lib.song[3].name, "EDITED AFTER THE BACKUP"); stage_edited(); stage_unlock();
+    for (int i = 0; i < lib.tones; i++) if (!strcmp(lib.tone[i].name, "My Clean")) stage_tone_delete(lib.tone[i].id);
+    run(3000);
+    CHECK(stage_saved() && lib.tones == 7, "saved");
+
+    printf("== pedal unplugged mid-song, and a refused preset\n");
+    unplug(); run(300);
+    for (int i = 0; i < 6; i++) press(i);
+    plug(); run(3000);
+    check_sound("after replugging");
+    int errors = sim_errors;
+    stage_lock();
+    for (int i = 0; i < lib.song[20].parts; i++) lib.song[20].part[i].tweak[0] = (tweak_t){ 12, 0, TWEAK_P0, 9 }, lib.song[20].part[i].tweaks = 1;
+    lib.song[20].bpm_x10 = 1410, lib.song[20].delay_div = 5;      // a sound that isn't loaded yet
+    stage_unlock();
+    s_fail_next = 1;
+    stage_goto(-1, 20); run(2500);
+    CHECK(s_fail_next == 0, "nothing was refused");
+    stage_goto(-1, 40); run(14000);
+    check_sound("after a refused preset");
+    CHECK(sim_errors > errors, "the refusal should be logged");
+    sim_errors = errors;
+    stage_goto(0, 0);
+    run(3500);                           // saved by now
+    printf("%d failures, %d errors logged\n", sim_failures, sim_errors);
+    return sim_failures != 0 || sim_errors != 0;
+}

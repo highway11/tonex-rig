@@ -1,0 +1,43 @@
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+CONFIG_FREERTOS_HZ=1000
+
+# 8 MB PSRAM. Running code from it lets the screen and USB carry on during flash writes.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y
+CONFIG_SPIRAM_RODATA=y
+
+# Must stay off. In ESP-IDF 6.0.2 that path never resets bb_eof_count, so one missed interrupt leaves
+# the driver refilling the bounce buffer on display: a streak of old pixels every 10 lines, for good.
+# With it off, the count resets every frame and the driver restarts by itself when it falls behind.
+CONFIG_LCD_RGB_RESTART_IN_VSYNC=n
+
+# The pedal's USB description is longer than the default 256 bytes
+CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE=2048
+
+# WiFi beside the screen's and the pedal's work: on the other core, its buffers in PSRAM
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_1=y
+CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU1=y
+CONFIG_LWIP_MAX_SOCKETS=12
+# Browsers send long headers
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=3072
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=5120
+
+CONFIG_LV_USE_QRCODE=y
+CONFIG_LV_COLOR_DEPTH_16=y
+CONFIG_LV_MEM_CUSTOM=y
+CONFIG_LV_MEMCPY_MEMSET_STD=y
+CONFIG_LV_FONT_MONTSERRAT_20=y
+CONFIG_LV_FONT_MONTSERRAT_28=y
+CONFIG_LV_FONT_MONTSERRAT_48=y
+# CONFIG_LV_BUILD_EXAMPLES is not set

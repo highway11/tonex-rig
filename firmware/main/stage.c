@@ -1,0 +1,1523 @@
+#include "stage.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "cJSON.h"
+#include "esp_check.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "nvs.h"
+#include "orl_session.h"
+#include "orl_slots.h"
+#include "rig_window.h"
+#include "tempo.h"
+
+static const char *TAG = "stage";
+
+#define SEC             1000000LL
+#define SETTLE_US       (1500 * 1000LL)  // don't reload the other parts while still tapping or turning a knob
+#define SAVE_AFTER_US   (2 * SEC)
+#define RETRY_US        (1 * SEC)
+#define SKIP_BAD_US     (10 * SEC)         // leave a preset that failed to load alone this long
+#define NOTE_US         (6 * SEC)
+#define MAX_NEEDS       (3 * SONG_PARTS)
+// Added to the capture name of everything we load, so that our own slots are never mistaken for
+// the pedal's presets after a restart of the controller alone.
+#define OURS            '~'
+
+typedef struct {
+    const tone_t *tone;
+    orl_state_t   st;
+} need_ref_t;
+
+typedef struct {                 // a preset found on the pedal
+    bool     there;
+    unsigned extras;             // ORL_EXTRA_*: newer OpenRig settings that copying leaves out
+    tone_t   t;                  // id 0
+    uint8_t *data[ORL_KINDS];
+} found_t;
+
+static SemaphoreHandle_t s_mux;          // guards everything here and `lib`
+static TaskHandle_t s_loader;
+
+// Where we are
+static int s_set = -1, s_pos, s_part;
+static uint16_t s_bpm;
+static bool s_tapped;
+static bool s_bpm_set;                   // the web page's sound editor set s_bpm: heard like the song's own tempo
+static tempo_tap_t s_tap;
+static int64_t s_beat;                   // a moment a beat fell on
+static int64_t s_load_after;
+
+// What is sounding
+static bool s_pending;                   // s_part isn't playing yet: still loading
+static uint64_t s_pending_key;
+static bool s_live_ok;                   // s_live is what the pedal plays
+static orl_state_t s_programmed, s_live; // as stored, and with the player's changes
+static uint64_t s_live_base;             // what of it can't be changed while it plays
+static bool s_held[SONG_BUTTONS];
+
+// Tweaks not kept yet, for one part of one song
+static uint16_t s_tw_song;               // 0 = none
+static uint8_t s_tw_part, s_tweaks;
+static tweak_t s_tweak[TWEAKS_MAX];
+static uint8_t s_master[MASTER_BANDS];
+
+// The sound open in the web page's editor. While heard it plays instead of the part we are on.
+static struct { bool open, heard; tone_t t; } s_edit;
+static int s_eq_block = -1;              // where the master EQ sits in the part playing
+
+// The pedal's slots
+static win_t s_slot[WIN_SLOTS];
+static orl_state_t *s_slot_st;           // what we loaded in each
+static uint32_t s_clock;
+static bool s_writable;                  // connected, snapshot taken, firmware known
+static found_t *s_found;
+
+// Loader
+static win_t s_need[MAX_NEEDS];
+static need_ref_t *s_ref;
+static uint64_t s_bad_key;
+static int64_t s_bad_until;
+static bool s_copy, s_dirty, s_moved, s_master_dirty;
+static int64_t s_dirty_at, s_moved_at, s_master_at;
+static bool s_tone_dirty[MAX_TONES];     // by place in lib.tone
+static uint16_t s_tone_gone[MAX_TONES];  // ids whose files have to go
+static int s_gone;
+static bool s_saving;
+static uint32_t s_rev = 1;
+static char s_warn[96], s_note[96];      // lasting / for a few seconds
+static int64_t s_note_until;
+
+static void lock(void) { xSemaphoreTake(s_mux, portMAX_DELAY); }
+static void unlock(void) { xSemaphoreGive(s_mux); }
+void stage_lock(void) { lock(); }
+void stage_unlock(void) { unlock(); }
+static void wake(void) { if (s_loader) xTaskNotifyGive(s_loader); }
+
+#define NOTE(...) do { snprintf(s_note, sizeof(s_note), __VA_ARGS__); s_note_until = esp_timer_get_time() + NOTE_US; } while (0)
+
+// ---- songs (all locked)
+
+static int set_count(void) { return s_set < 0 ? lib.songs : lib.set[s_set].count; }
+
+static song_t *song_at(int pos)
+{
+    if (pos < 0 || pos >= set_count()) return NULL;
+    return s_set < 0 ? &lib.song[pos] : lib_song(lib.set[s_set].song[pos]);
+}
+
+static song_t *neighbour(int step)       // the nearest song that way, past any break
+{
+    for (int p = s_pos + step; p >= 0 && p < set_count(); p += step) {
+        song_t *s = song_at(p);
+        if (s) return s;
+    }
+    return NULL;
+}
+
+song_t *stage_song(void) { return song_at(s_pos); }
+
+static const tone_t *part_tone(const part_t *p)
+{
+    const tone_t *t = lib_tone(p->tone);
+    if (!t) t = lib_tone(lib.role[p->role]);
+    return t ? t : lib_tone(lib.role[ROLE_CLEAN]);
+}
+
+static tone_tempo_t tempo_of(const song_t *s, bool current)
+{
+    return (tone_tempo_t){ current ? s_bpm : s->bpm_x10, s->delay_div, current && s_tapped };
+}
+
+static uint16_t switched(const song_t *s)        // effect categories on this song's buttons, as bits
+{
+    btn_t b[SONG_BUTTONS];
+    uint16_t m = 0;
+    song_buttons(s, b);
+    for (int i = 0; i < SONG_BUTTONS; i++) {
+        if (b[i].type == BTN_TOGGLE || b[i].type == BTN_HOLD) m |= (uint16_t)(1u << (b[i].arg & 15));
+    }
+    return m;
+}
+
+static const tone_t *tweaked(const song_t *s, int part, orl_state_t *out)        // before tempo and master EQ
+{
+    const part_t *p = &s->part[part];
+    if (s_edit.heard && part == s_part && s == stage_song()) {
+        *out = s_edit.t.st;
+        return &s_edit.t;
+    }
+    const tone_t *t = part_tone(p);
+    if (!t) return NULL;
+    *out = t->st;
+    tone_tweak(out, p->tweak, p->tweaks);
+    if (s->id == s_tw_song && part == s_tw_part) tone_tweak(out, s_tweak, s_tweaks);
+    return t;
+}
+
+static const tone_t *resolve(const song_t *s, int part, bool current, orl_state_t *out)
+{
+    const tone_t *t = tweaked(s, part, out);
+    if (t) {
+        const tone_tempo_t tempo = tempo_of(s, current);
+        tone_tempo(out, &tempo);
+        const int eq = tone_master_eq(out, s_master, switched(s));
+        if (current && part == s_part) s_eq_block = eq;
+        tone_knobs_out(out);
+    }
+    return t;
+}
+
+// ---- playing (locked)
+
+// Changes what is playing to `want`, which must have the same base. Leaves alone what the player
+// switched with a button, unless that is what changed.
+static void sync_live(const orl_state_t *want)
+{
+    for (int b = 0; b < ORL_BLOCKS; b++) {
+        const uint8_t *w = orl_fx_c(want, b);
+        uint8_t *was = orl_fx(&s_programmed, b), *live = orl_fx(&s_live, b);
+        for (int i = 0; i < 4; i++) {
+            if (was[2 + i] == w[2 + i]) continue;
+            was[2 + i] = live[2 + i] = w[2 + i];
+            orl_block_param(b, i, w[2 + i]);
+        }
+        if (was[0] != w[0]) {
+            was[0] = live[0] = w[0];
+            orl_block_on(b, w[0]);
+        }
+    }
+    const uint8_t *split = want->b + ORL_ST_SPLIT;
+    if (memcmp(s_programmed.b + ORL_ST_SPLIT, split, 9) != 0) {
+        memcpy(s_programmed.b + ORL_ST_SPLIT, split, 9);
+        memcpy(s_live.b + ORL_ST_SPLIT, split, 9);
+        orl_split(split);
+    }
+}
+
+static void play(int part)
+{
+    const song_t *s = stage_song();
+    memset(s_held, 0, sizeof(s_held));
+    s_pending = false;
+    if (!s || part >= s->parts) return;
+    s_part = part;
+
+    orl_state_t st;
+    const tone_t *t = resolve(s, part, true, &st);
+    if (!t) return;
+    uint64_t key = tone_key(t, &st);
+    int slot = win_find(s_slot, key);
+    if (slot < 0) slot = win_find_base(s_slot, tone_base(t, &st));       // the rest can be changed live
+    if (!s_writable || slot < 0 || orl_select(slot) != ESP_OK) {
+        s_pending = true;
+        s_pending_key = key;
+        wake();
+        return;
+    }
+    s_programmed = s_live = s_slot_st[slot];
+    s_live_ok = true;
+    s_live_base = tone_base(t, &s_live);
+    sync_live(&st);
+    wake();                              // other slots may have become more useful
+}
+
+// After a change to settings: brings the part that is playing up to date without restarting it.
+static void update_live(void)
+{
+    const song_t *s = stage_song();
+    orl_state_t st;
+    s_load_after = esp_timer_get_time() + SETTLE_US;
+    if (!s) return;
+    if (s_pending || !s_live_ok) {       // still loading: it is this we want now
+        play(s_part);
+        return;
+    }
+    const tone_t *t = resolve(s, s_part, true, &st);
+    if (!t) return;
+    if (tone_base(t, &st) == s_live_base) sync_live(&st);
+    else play(s_part);                   // other captures, or the chain itself changed
+}
+
+static void start_song(int part)
+{
+    const song_t *s = stage_song();
+    s_edit.heard = false;
+    s_tapped = s_bpm_set = false;
+    s_tap.n = 0;
+    s_bpm = s ? s->bpm_x10 : 0;
+    s_beat = esp_timer_get_time();
+    s_load_after = 0;
+    s_part = s && part > 0 && part < s->parts ? part : 0;
+    s_moved = true;
+    s_moved_at = s_beat;
+    play(s_part);
+    wake();
+}
+
+void stage_step(int by)
+{
+    lock();
+    int p = s_pos + by;
+    if (p >= 0 && p < set_count()) {
+        s_pos = p;
+        start_song(0);
+    }
+    unlock();
+}
+
+void stage_goto(int set, int pos)
+{
+    lock();
+    if (set >= -1 && set < lib.sets) {
+        s_set = set;
+        s_pos = pos >= 0 && pos < set_count() ? pos : 0;
+        start_song(0);
+    }
+    unlock();
+}
+
+void stage_where(int *set, int *pos)
+{
+    lock();
+    *set = s_set;
+    *pos = s_pos;
+    unlock();
+}
+
+static void tap(void)
+{
+    int64_t now = esp_timer_get_time();
+    uint16_t bpm = tempo_tap(&s_tap, (uint32_t)(now / 1000));
+    s_beat = now;
+    const song_t *s = stage_song();
+    if (!bpm || !s) return;
+    s_bpm = bpm;
+    s_tapped = true;
+    s_bpm_set = false;
+    update_live();
+}
+
+esp_err_t stage_tempo(uint16_t bpm_x10)
+{
+    esp_err_t err = ESP_ERR_NOT_FOUND;
+    lock();
+    const song_t *s = stage_song();
+    if (s) {
+        s_tapped = false;
+        s_tap.n = 0;
+        s_bpm_set = bpm_x10 != 0;
+        s_bpm = bpm_x10 ? bpm_x10 : s->bpm_x10;
+        s_beat = esp_timer_get_time();
+        update_live();
+        err = ESP_OK;
+    }
+    unlock();
+    return err;
+}
+
+// How many blocks run this kind of effect, and whether one is on. `model` gets one of them,
+// preferably one that is on.
+static int effect(const orl_state_t *st, uint8_t cat, bool *on, uint8_t *model)
+{
+    int n = 0;
+    *on = false;
+    for (int b = 0; b < ORL_BLOCKS; b++) {
+        const uint8_t *fx = orl_fx_c(st, b);
+        if (b == s_eq_block || tone_category(b, fx[1]) != cat) continue;
+        if (n++ == 0 || (fx[0] && !*on)) *model = fx[1] & 7;
+        if (fx[0]) *on = true;
+    }
+    return n;
+}
+
+static void set_effect(uint8_t cat, bool on)
+{
+    for (int b = 0; b < ORL_BLOCKS; b++) {
+        uint8_t *fx = orl_fx(&s_live, b);
+        if (b == s_eq_block || tone_category(b, fx[1]) != cat) continue;
+        fx[0] = on;
+        orl_block_on(b, on);
+    }
+}
+
+void stage_button(int box, bool down)
+{
+    lock();
+    const song_t *s = stage_song();
+    if (s && box >= 0 && box < SONG_BUTTONS) {
+        btn_t b[SONG_BUTTONS];
+        bool on;
+        uint8_t model;
+        song_buttons(s, b);
+        const uint8_t arg = b[box].arg;
+        switch (b[box].type) {
+        case BTN_PART:
+            if (down) {
+                s_edit.heard = false;
+                play(arg);
+            }
+            break;
+        case BTN_TAP:
+            if (down) tap();
+            break;
+        case BTN_TOGGLE:
+            if (down && s_live_ok && !s_pending && effect(&s_live, arg, &on, &model)) set_effect(arg, !on);
+            break;
+        case BTN_HOLD:
+            // s_held is cleared by a part change, which already restored the effect.
+            if (s_live_ok && down != s_held[box] && effect(&s_programmed, arg, &on, &model)) {
+                s_held[box] = down;
+                set_effect(arg, down ? !on : on);
+            }
+            break;
+        default:
+            break;
+        }
+    }
+    unlock();
+}
+
+static void changed(void)
+{
+    s_rev++;
+    s_dirty = true;
+    s_dirty_at = esp_timer_get_time();
+}
+
+void stage_edited(void)
+{
+    const song_t *s = stage_song();
+    changed();
+    s_edit.heard = false;
+    if (s) {
+        if (!s_tapped && !s_bpm_set) s_bpm = s->bpm_x10;
+        play(s_part < s->parts ? s_part : 0);        // hear the change straight away
+    }
+    wake();
+}
+
+// ---- tweaks
+
+static void block_name(const tone_t *t, stage_fx_t *f)
+{
+    if (f->block == 3 || f->block == 4 || f->block >= 12) {
+        const bool amp = f->block < 12;
+        const int kind = amp ? f->block - 3 : f->block - 10;
+        f->cat = amp ? FX_AMP : FX_CAB;
+        snprintf(f->name, sizeof(f->name), "%s %d: %.23s", amp ? "Amp" : "Cab", kind % 2 + 1,
+                 f->model == 0 && t->asset[kind].a.present ? t->asset[kind].a.name : fx_model_name(f->cat, f->model));
+    } else {
+        f->cat = tone_category(f->block, f->model);
+        f->model &= 7;
+        snprintf(f->name, sizeof(f->name), "%s: %s", fx_category_name(f->cat), fx_model_name(f->cat, f->model));
+    }
+}
+
+void stage_chain(stage_chain_t *o)
+{
+    memset(o, 0, sizeof(*o));
+    lock();
+    const song_t *s = stage_song();
+    orl_state_t st;
+    const tone_t *t = s ? tweaked(s, s_part, &st) : NULL;
+    if (s) snprintf(o->part, sizeof(o->part), "%s", s->part[s_part].name);
+    if (t) {
+        const tone_tempo_t tempo = tempo_of(s, true);
+        snprintf(o->tone, sizeof(o->tone), "%s", t->name);
+        o->own = s->part[s_part].tweaks > 0;
+        for (int i = 0; i < ORL_BLOCKS; i++) {
+            const int b = st.b[ORL_ST_ORDER + i];
+            if (b >= ORL_BLOCKS) continue;
+            const uint8_t *fx = orl_fx_c(&st, b);
+            // An amp or cab without a capture does nothing
+            const int kind = b == 3 || b == 4 ? b - 3 : b >= 12 ? b - 10 : -1;
+            if (kind >= 0 && fx[1] == 0 && !t->asset[kind].a.present) continue;
+            stage_fx_t *f = &o->fx[o->count++];
+            *f = (stage_fx_t){ .block = b, .model = fx[1], .on = fx[0], .tempo = tone_follows_tempo(&st, b, &tempo) };
+            memcpy(f->p, fx + 2, 4);
+            block_name(t, f);
+        }
+    }
+    const song_t *u = lib_song(s_tw_song);
+    if (u && s_tw_part < u->parts) {
+        const tone_t *ut = part_tone(&u->part[s_tw_part]);
+        o->unsaved = true;
+        o->elsewhere = u != s || s_tw_part != s_part;
+        snprintf(o->unsaved_part, sizeof(o->unsaved_part), "%s", u->part[s_tw_part].name);
+        snprintf(o->unsaved_song, sizeof(o->unsaved_song), "%s", u->name);
+        snprintf(o->unsaved_tone, sizeof(o->unsaved_tone), "%s", ut ? ut->name : "?");
+    }
+    unlock();
+}
+
+int stage_box_block(int box)
+{
+    int at = -1;
+    lock();
+    const song_t *s = stage_song();
+    orl_state_t st;
+    btn_t b[SONG_BUTTONS];
+    if (s && tweaked(s, s_part, &st)) {
+        song_buttons(s, b);
+        for (int k = 0; k < ORL_BLOCKS && (b[box].type == BTN_TOGGLE || b[box].type == BTN_HOLD); k++) {
+            const uint8_t *fx = orl_fx_c(&st, k);
+            if (tone_category(k, fx[1]) == b[box].arg && (at < 0 || (fx[0] && !orl_fx_c(&st, at)[0]))) at = k;
+        }
+    }
+    unlock();
+    return at;
+}
+
+static void tweaks_gone(void)
+{
+    s_tw_song = 0;
+    s_tweaks = 0;
+}
+
+void stage_tweak(int block, int field, uint8_t value)
+{
+    lock();
+    const song_t *s = stage_song();
+    orl_state_t st;
+    if (s_edit.heard) NOTE("%s is open on the web page: change it there", s_edit.t.name);
+    const bool ours = s && !s_edit.heard && (s_tw_song == 0 || (s_tw_song == s->id && s_tw_part == s_part));
+    if (ours && block >= 0 && block < ORL_BLOCKS && tweaked(s, s_part, &st)) {
+        if (tweak_put(s_tweak, &s_tweaks, (tweak_t){ block, orl_fx_c(&st, block)[1], field, value })) {
+            s_tw_song = s->id;
+            s_tw_part = s_part;
+            // Asked for on or off by name: also when a button had switched it already
+            if (field == TWEAK_ON && s_live_ok && !s_pending && orl_fx(&s_live, block)[0] != value
+                && orl_fx(&s_live, block)[1] == orl_fx_c(&st, block)[1]) {
+                orl_fx(&s_live, block)[0] = orl_fx(&s_programmed, block)[0] = value;
+                orl_block_on(block, value);
+            }
+            update_live();
+        }
+    }
+    unlock();
+}
+
+void stage_set_tone(int part, uint16_t tone)
+{
+    song_t *s = stage_song();
+    if (!s || part < 0 || part >= s->parts) return;
+    s->part[part].tone = tone;
+    s->part[part].tweaks = 0;
+    if (s_tw_song == s->id && s_tw_part == part) tweaks_gone();
+}
+
+static void edited(void)                 // `lib` changed, and the player hears it already or soon will
+{
+    changed();
+    update_live();
+    wake();
+}
+
+void stage_tweak_end(keep_t how)
+{
+    lock();
+    song_t *s = lib_song(s_tw_song);
+    if (s && s_tw_part < s->parts) {
+        part_t *mine = &s->part[s_tw_part];
+        tone_t *t = (tone_t *)part_tone(mine);
+        bool full = false;
+        for (int i = 0; i < s_tweaks && how != KEEP_NOT; i++) {
+            const tweak_t w = s_tweak[i];
+            if (how == KEEP_TONE && t) {
+                tone_tweak(&t->st, &w, 1);
+                tone_knobs_out(&t->st);
+                s_tone_dirty[t - lib.tone] = true;
+                tweak_drop(mine->tweak, &mine->tweaks, w.block, w.field);
+            }
+            for (int p = 0; p < s->parts && how != KEEP_TONE; p++) {
+                part_t *o = &s->part[p];
+                const tone_t *ot = part_tone(o);
+                // Whole song: every part with the same effect in the same place
+                if (o == mine || (how == KEEP_SONG && ot && orl_fx_c(&ot->st, w.block)[1] == w.model)) {
+                    full |= !tweak_put(o->tweak, &o->tweaks, w);
+                }
+            }
+        }
+        if (full) NOTE("A part has too many settings of its own: some were not kept");
+        else if (how != KEEP_NOT) NOTE("Kept for %s", how == KEEP_PART ? mine->name : how == KEEP_SONG ? "the whole song" : t ? t->name : "");
+    }
+    tweaks_gone();
+    if (how == KEEP_NOT) update_live();
+    else edited();
+    unlock();
+}
+
+void stage_part_reset(void)
+{
+    lock();
+    song_t *s = stage_song();
+    if (s && s_part < s->parts) {
+        s->part[s_part].tweaks = 0;
+        edited();
+    }
+    unlock();
+}
+
+void stage_master(uint8_t eq[MASTER_BANDS], bool *fits)
+{
+    lock();
+    const song_t *s = stage_song();
+    orl_state_t st;
+    memcpy(eq, s_master, MASTER_BANDS);
+    *fits = !s || !tweaked(s, s_part, &st) || tone_master_eq(&st, s_master, switched(s)) >= 0;
+    unlock();
+}
+
+void stage_master_set(int band, uint8_t value)
+{
+    lock();
+    if (band < 0) memcpy(s_master, MASTER_FLAT, sizeof(s_master));
+    else if (band < MASTER_BANDS && value <= 127) s_master[band] = value;
+    s_master_dirty = true;
+    s_master_at = esp_timer_get_time();
+    update_live();
+    unlock();
+}
+
+// ---- for the web page
+
+static void add_hash(cJSON *a, const tone_asset_t *x)
+{
+    char h[17] = "";
+    if (x->a.present) snprintf(h, sizeof(h), "%016llx", (unsigned long long)x->hash);
+    cJSON_AddItemToArray(a, cJSON_CreateString(h));
+}
+
+static capture_t *added(uint64_t hash)
+{
+    for (int i = 0; i < lib.captures; i++) if (lib.capture[i].x.hash == hash) return &lib.capture[i];
+    return NULL;
+}
+
+// Its name and size, from where it was added or from any tone that uses it
+static const tone_asset_t *capture(uint64_t hash)
+{
+    const capture_t *c = added(hash);
+    if (c) return &c->x;
+    for (int i = 0; i <= lib.tones; i++) {
+        const tone_t *t = i < lib.tones ? &lib.tone[i] : &s_edit.t;
+        for (int k = 0; k < ORL_KINDS; k++) if (t->asset[k].a.present && t->asset[k].hash == hash) return &t->asset[k];
+    }
+    return NULL;
+}
+
+static void add_capture(cJSON *list, const tone_asset_t *x, float lufs, bool kept)
+{
+    cJSON *c = cJSON_CreateArray();
+    add_hash(c, x);
+    cJSON_AddItemToArray(c, cJSON_CreateString(x->a.name));
+    cJSON_AddItemToArray(c, cJSON_CreateNumber(x->a.len));
+    cJSON_AddItemToArray(c, isfinite(lufs) ? cJSON_CreateNumber(lufs) : cJSON_CreateNull());
+    cJSON_AddItemToArray(c, cJSON_CreateNumber(kept));
+    cJSON_AddItemToArray(list, c);
+}
+
+static cJSON *captures_json(void)        // [[hash, name, bytes, loudness, whether it stays without a tone], ...]
+{
+    cJSON *list = cJSON_CreateArray();
+    for (int i = 0; i < lib.captures; i++) add_capture(list, &lib.capture[i].x, lib.capture[i].lufs, true);
+    for (int i = 0; i < lib.tones; i++) {
+        for (int k = 0; k < ORL_KINDS; k++) {
+            const tone_asset_t *x = &lib.tone[i].asset[k];
+            if (x->a.present && capture(x->hash) == x) add_capture(list, x, NAN, false);         // once each
+        }
+    }
+    return list;
+}
+
+char *stage_library(void)
+{
+    lock();
+    cJSON *root = cJSON_CreateObject(), *a = cJSON_AddArrayToObject(root, "tones");
+    cJSON_AddNumberToObject(root, "rev", s_rev);
+    for (int i = 0; i < lib.tones; i++) {
+        cJSON *t = cJSON_CreateObject();
+        cJSON_AddItemToArray(a, t);
+        cJSON_AddNumberToObject(t, "id", lib.tone[i].id);
+        cJSON_AddStringToObject(t, "name", lib.tone[i].name);
+        cJSON *h = cJSON_AddArrayToObject(t, "a");
+        for (int k = 0; k < ORL_KINDS; k++) add_hash(h, &lib.tone[i].asset[k]);
+    }
+    cJSON_AddItemToObject(root, "captures", captures_json());
+    char *songs = store_songs_json();
+    unlock();
+    cJSON_AddRawToObject(root, "lib", songs ? songs : "null");
+    char *out = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    free(songs);
+    return out;
+}
+
+esp_err_t stage_library_set(const char *json, uint32_t *rev)
+{
+    esp_err_t err = ESP_OK;
+    lock();
+    const song_t *s = stage_song();
+    const uint16_t id = s ? s->id : 0;
+    if (*rev != s_rev) {
+        err = ESP_ERR_INVALID_VERSION;
+    } else if (!store_replace_songs(json)) {
+        err = ESP_ERR_INVALID_ARG;
+    } else {
+        // Stay on the song that is playing, wherever it went. Nothing restarts unless it has to.
+        if (s_set >= lib.sets) s_set = -1;
+        s = stage_song();
+        for (int p = 0; id && (!s || s->id != id) && p < set_count(); p++) {
+            const song_t *o = song_at(p);
+            if (o && o->id == id) s_pos = p, s = o;
+        }
+        if (s_pos >= set_count()) s_pos = 0;
+        s = stage_song();
+        if ((s ? s->id : 0) != id) start_song(0);
+        else if (s && !s_tapped && !s_bpm_set) s_bpm = s->bpm_x10;
+        if (s && s_part >= s->parts) play(0);
+        const song_t *u = lib_song(s_tw_song);
+        if (!u || s_tw_part >= u->parts) tweaks_gone();
+        edited();
+    }
+    *rev = s_rev;
+    unlock();
+    return err;
+}
+
+char *stage_now(void)
+{
+    stage_view_t v;
+    uint8_t eq[MASTER_BANDS];
+    bool fits;
+    stage_view(&v);
+    stage_master(eq, &fits);
+    cJSON *o = cJSON_CreateObject();
+    lock();
+    const song_t *s = stage_song();
+    cJSON_AddNumberToObject(o, "rev", s_rev);
+    cJSON_AddNumberToObject(o, "set", s_set);
+    cJSON_AddNumberToObject(o, "pos", s_pos);
+    cJSON_AddNumberToObject(o, "song", s ? s->id : 0);
+    cJSON_AddNumberToObject(o, "part", s_part);
+    cJSON_AddNumberToObject(o, "bpm", s_bpm / 10.0);
+    cJSON_AddStringToObject(o, "tempo", s_tapped ? "tapped" : s_bpm_set ? "set" : "song");
+    cJSON_AddNumberToObject(o, "edit", s_edit.heard ? s_edit.t.id : 0);
+    unlock();
+    orl_status_t link;
+    orl_get_status(&link);
+    cJSON_AddNumberToObject(o, "cpu", link.link == ORL_READY ? link.ping.cpu : 0);
+    cJSON_AddStringToObject(o, "note", v.note);
+    cJSON_AddItemToObject(o, "eq", cJSON_CreateIntArray((const int[]){ eq[0], eq[1], eq[2], eq[3] }, MASTER_BANDS));
+    cJSON_AddBoolToObject(o, "eqFits", fits);
+    char *out = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
+    return out;
+}
+
+// Goes straight to the part: a second switch while the pedal still makes the first one pops.
+void stage_play(int set, int pos, int part)
+{
+    lock();
+    if (set < 0 && s_set >= 0 && pos >= 0 && pos < lib.songs) {      // stay in the setlist if it has this song
+        for (int p = 0; p < set_count() && set < 0; p++) {
+            if (lib.set[s_set].song[p] == lib.song[pos].id) set = s_set, pos = p;
+        }
+    }
+    if (set >= -1 && set < lib.sets && pos >= 0 && pos < (set < 0 ? lib.songs : lib.set[set].count)) {
+        const song_t *was = stage_song();
+        s_set = set;
+        s_pos = pos;
+        if (was && was == stage_song() && part >= 0) {
+            s_moved = true;
+            s_moved_at = esp_timer_get_time();
+            s_edit.heard = false;
+            play(part);
+        } else {
+            start_song(part);
+        }
+    }
+    unlock();
+}
+
+// ---- the web page's sound editor. A sound is its settings as hex, and its captures by hash.
+
+static cJSON *sound_json(const tone_t *t)
+{
+    char hex[ORL_STATE_LEN * 2 + 1];
+    for (int i = 0; i < ORL_STATE_LEN; i++) snprintf(hex + i * 2, 3, "%02x", t->st.b[i]);
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "st", hex);
+    cJSON *a = cJSON_AddArrayToObject(o, "a");
+    for (int k = 0; k < ORL_KINDS; k++) add_hash(a, &t->asset[k]);
+    return o;
+}
+
+char *stage_edit_get(uint16_t id)
+{
+    char *out = NULL;
+    lock();
+    const tone_t *t = lib_tone(id);
+    if (t) {
+        cJSON *o = sound_json(t);
+        cJSON_AddStringToObject(o, "name", t->name);
+        if (s_edit.open && s_edit.t.id == id) cJSON_AddItemToObject(o, "draft", sound_json(&s_edit.t));
+        out = cJSON_PrintUnformatted(o);
+        cJSON_Delete(o);
+    }
+    unlock();
+    return out;
+}
+
+static bool sound_from(const cJSON *j, tone_t *t)        // locked
+{
+    const char *hex = cJSON_GetStringValue(cJSON_GetObjectItem(j, "st"));
+    const cJSON *a = cJSON_GetObjectItem(j, "a");
+    if (!hex || strlen(hex) != ORL_STATE_LEN * 2 || strspn(hex, "0123456789abcdef") != ORL_STATE_LEN * 2) return false;
+    for (int i = 0; i < ORL_STATE_LEN; i++) {
+        const char two[3] = { hex[i * 2], hex[i * 2 + 1], 0 };
+        t->st.b[i] = (uint8_t)strtoul(two, NULL, 16);
+    }
+    for (int k = 0; k < ORL_KINDS; k++) {
+        const char *h = cJSON_GetStringValue(cJSON_GetArrayItem(a, k));
+        memset(&t->asset[k], 0, sizeof(t->asset[k]));
+        if (!h || !h[0]) continue;
+        const tone_asset_t *x = capture(strtoull(h, NULL, 16));
+        if (!x || !orl_asset_ok(k, &x->a)) return false;
+        t->asset[k] = *x;
+    }
+    // The pedal can't empty Amp 1, and a long IR in Cab 1 takes Cab 2's place
+    if (!t->asset[0].a.present || (t->asset[2].a.len == ORL_IR_LONG && t->asset[3].a.present)) return false;
+    tone_knobs_out(&t->st);
+    return tone_ok(&t->st);
+}
+
+esp_err_t stage_edit_set(const char *json)
+{
+    esp_err_t err = ESP_ERR_INVALID_ARG;
+    static tone_t t;                                     // only used locked
+    cJSON *j = cJSON_Parse(json);
+    const int id = cJSON_IsNumber(cJSON_GetObjectItem(j, "id")) ? cJSON_GetObjectItem(j, "id")->valueint : 0;
+    lock();
+    const tone_t *was = lib_tone((uint16_t)id);
+    if (!was) {
+        err = ESP_ERR_NOT_FOUND;
+    } else if (sound_from(j, &t)) {
+        t.id = was->id;
+        memcpy(t.name, was->name, sizeof(t.name));
+        s_edit.t = t;
+        s_edit.open = true;
+        s_edit.heard = stage_song() && cJSON_IsTrue(cJSON_GetObjectItem(j, "hear"));
+        update_live();
+        err = ESP_OK;
+    }
+    unlock();
+    cJSON_Delete(j);
+    return err;
+}
+
+static uint16_t next_id(void)            // 0 = no room for another tone
+{
+    uint16_t next = 1;
+    for (int i = 0; i < lib.tones; i++) if (lib.tone[i].id >= next) next = lib.tone[i].id + 1;
+    for (int i = 0; i < s_gone; i++) if (s_tone_gone[i] >= next) next = s_tone_gone[i] + 1;
+    return lib.tones == MAX_TONES || next > 999 ? 0 : next;
+}
+
+static tone_t *tone_named(const char *name)
+{
+    for (int i = 0; i < lib.tones; i++) if (strcmp(lib.tone[i].name, name) == 0) return &lib.tone[i];
+    return NULL;
+}
+
+esp_err_t stage_edit_keep(const char *name, uint16_t *id)
+{
+    esp_err_t err = ESP_OK;
+    lock();
+    tone_t *t = lib_tone(s_edit.t.id);
+    if (!s_edit.open || !t) {
+        err = ESP_ERR_NOT_FOUND;
+    } else if (name) {
+        const uint16_t next = next_id();
+        if (!name[0] || tone_named(name)) err = ESP_ERR_INVALID_ARG;
+        else if (!next) err = ESP_ERR_NO_MEM;
+        if (err == ESP_OK) {
+            s_edit.t.id = next;
+            snprintf(s_edit.t.name, sizeof(s_edit.t.name), "%s", name);
+            t = &lib.tone[lib.tones++];
+        }
+    } else {
+        memcpy(s_edit.t.name, t->name, sizeof(t->name));         // it may have been renamed meanwhile
+    }
+    if (err == ESP_OK) {
+        *t = s_edit.t;
+        s_tone_dirty[t - lib.tone] = true;
+        *id = t->id;
+        edited();
+    }
+    unlock();
+    return err;
+}
+
+void stage_edit_end(void)
+{
+    lock();
+    const bool heard = s_edit.heard;
+    s_edit.open = s_edit.heard = false;
+    if (heard) update_live();
+    unlock();
+}
+
+bool stage_saved(void)
+{
+    lock();
+    const bool ok = !s_dirty && !s_moved && !s_master_dirty && !s_saving;
+    unlock();
+    return ok;
+}
+
+esp_err_t stage_tone_put(const char *json, uint16_t *id)
+{
+    esp_err_t err = ESP_ERR_INVALID_ARG;
+    static tone_t t;                                     // only used locked
+    cJSON *j = cJSON_Parse(json);
+    const char *name = cJSON_GetStringValue(cJSON_GetObjectItem(j, "name"));
+    lock();
+    memset(&t, 0, sizeof(t));
+    if (name && name[0] && strlen(name) < sizeof(t.name) && sound_from(j, &t)) {
+        strcpy(t.name, name);
+        tone_t *to = tone_named(name);
+        t.id = to ? to->id : next_id();
+        if (!t.id) {
+            err = ESP_ERR_NO_MEM;
+        } else {
+            if (!to) to = &lib.tone[lib.tones++];
+            else if (s_edit.t.id == t.id) s_edit.open = s_edit.heard = false;
+            *to = t;
+            s_tone_dirty[to - lib.tone] = true;
+            *id = t.id;
+            edited();
+            err = ESP_OK;
+        }
+    }
+    unlock();
+    cJSON_Delete(j);
+    return err;
+}
+
+// ---- captures
+
+// Also where tones have copied the name. Locked.
+static void name_capture(uint64_t hash, const char *name)
+{
+    for (int i = 0; i <= lib.tones; i++) {
+        tone_t *t = i < lib.tones ? &lib.tone[i] : &s_edit.t;
+        for (int k = 0; k < ORL_KINDS; k++) {
+            tone_asset_t *x = &t->asset[k];
+            if (!x->a.present || x->hash != hash || strcmp(x->a.name, name) == 0) continue;
+            snprintf(x->a.name, sizeof(x->a.name), "%s", name);
+            if (i < lib.tones) s_tone_dirty[i] = true;
+        }
+    }
+}
+
+static esp_err_t keep_capture(const capture_t *c, const uint8_t *data)
+{
+    lock();
+    const bool room = added(c->x.hash) || lib.captures < MAX_CAPTURES;
+    unlock();
+    if (!room) return ESP_ERR_NO_MEM;
+    if (store_write_capture(c, data) != ESP_OK) return ESP_FAIL;
+    lock();
+    capture_t *to = added(c->x.hash);
+    if (!to) to = &lib.capture[lib.captures++];
+    *to = *c;
+    name_capture(c->x.hash, c->x.a.name);
+    changed();
+    unlock();
+    return ESP_OK;
+}
+
+static bool good_name(const char *s)
+{
+    size_t n = 0;
+    while (n < ORL_NAME_MAX && s[n] >= ' ' && s[n] <= '~') n++;
+    return n > 0 && n < ORL_NAME_MAX && s[n] == 0;
+}
+
+esp_err_t stage_capture_put(const uint8_t *d, size_t n, uint64_t *hash)
+{
+    enum { SCALE = ORL_NAME_MAX, LUFS = SCALE + 4, DATA = LUFS + 4 };
+    capture_t c;
+    float scale;
+    memset(&c, 0, sizeof(c));                            // the gaps too: it goes to a file
+    if (n <= DATA || !good_name((const char *)d)) return ESP_ERR_INVALID_ARG;
+    const bool amp = n - DATA == ORL_NAM_BYTES;
+    memcpy(c.x.a.name, d, ORL_NAME_MAX);
+    memcpy(c.x.a.scale, d + SCALE, 4);
+    memcpy(&scale, d + SCALE, 4);
+    memcpy(&c.lufs, d + LUFS, 4);
+    c.x.a.present = true;
+    c.x.a.len = (uint16_t)(n - DATA);
+    if (n - DATA > ORL_ASSET_MAX || !orl_asset_ok(amp ? 0 : 2, &c.x.a)) return ESP_ERR_INVALID_ARG;
+    if (amp ? scale != 0 : !(isfinite(scale) && scale > 0)) return ESP_ERR_INVALID_ARG;
+    for (size_t i = DATA; amp && i < n; i += 4) {        // one bad number and the pedal would go silent or howl
+        float w;
+        memcpy(&w, d + i, 4);
+        if (!isfinite(w)) return ESP_ERR_INVALID_ARG;
+    }
+    c.x.hash = *hash = store_asset_hash(&c.x.a, d + DATA);
+    return keep_capture(&c, d + DATA);
+}
+
+esp_err_t stage_capture_rename(uint64_t hash, const char *name)
+{
+    capture_t c;
+    memset(&c, 0, sizeof(c));
+    c.lufs = NAN;
+    if (!good_name(name)) return ESP_ERR_INVALID_ARG;
+    lock();
+    const capture_t *a = added(hash);
+    const tone_asset_t *x = capture(hash);
+    if (a) c = *a;
+    else if (x) c.x = *x;                                // known from a tone only: from now on it stays by itself
+    unlock();
+    if (!x) return ESP_ERR_NOT_FOUND;
+    memset(c.x.a.name, 0, sizeof(c.x.a.name));
+    strcpy(c.x.a.name, name);
+    return keep_capture(&c, NULL);
+}
+
+esp_err_t stage_capture_delete(uint64_t hash)
+{
+    esp_err_t err = ESP_OK;
+    lock();
+    capture_t *c = added(hash);
+    if (!c) err = ESP_ERR_NOT_FOUND;
+    for (int i = 0; i <= lib.tones; i++) {
+        const tone_t *t = i < lib.tones ? &lib.tone[i] : &s_edit.t;
+        if (i == lib.tones && !s_edit.open) break;
+        for (int k = 0; k < ORL_KINDS; k++) if (t->asset[k].a.present && t->asset[k].hash == hash) err = ESP_ERR_INVALID_STATE;
+    }
+    if (err == ESP_OK) {
+        memmove(c, c + 1, (size_t)(&lib.capture[--lib.captures] - c) * sizeof(*c));
+        changed();
+    }
+    unlock();
+    if (err == ESP_OK) store_delete_capture(hash);
+    return err;
+}
+
+esp_err_t stage_tone_rename(uint16_t id, const char *name)
+{
+    lock();
+    tone_t *t = lib_tone(id);
+    bool taken = !name[0];
+    for (int i = 0; i < lib.tones; i++) taken |= lib.tone[i].id != id && strcmp(lib.tone[i].name, name) == 0;
+    if (t && !taken) {
+        snprintf(t->name, sizeof(t->name), "%s", name);
+        s_tone_dirty[t - lib.tone] = true;
+        changed();
+    }
+    unlock();
+    return !t ? ESP_ERR_NOT_FOUND : taken ? ESP_ERR_INVALID_ARG : ESP_OK;
+}
+
+esp_err_t stage_tone_delete(uint16_t id)
+{
+    lock();
+    tone_t *t = lib_tone(id);
+    if (t && s_gone < MAX_TONES) {
+        const int at = (int)(t - lib.tone), after = lib.tones - at - 1;
+        memmove(t, t + 1, after * sizeof(*t));
+        memmove(&s_tone_dirty[at], &s_tone_dirty[at + 1], after * sizeof(s_tone_dirty[0]));
+        s_tone_dirty[--lib.tones] = false;
+        s_tone_gone[s_gone++] = id;
+        for (int i = 0; i < lib.songs; i++) {
+            for (int p = 0; p < lib.song[i].parts; p++) {
+                part_t *o = &lib.song[i].part[p];
+                if (o->tone == id) o->tone = 0, o->tweaks = 0;
+            }
+        }
+        for (int r = 0; r < ROLES; r++) if (lib.role[r] == id) lib.role[r] = 0;
+        if (s_edit.t.id == id) s_edit.open = s_edit.heard = false;
+        edited();
+    }
+    unlock();
+    return t ? ESP_OK : ESP_ERR_NOT_FOUND;
+}
+
+void stage_copy_presets(void)
+{
+    lock();
+    s_copy = true;
+    unlock();
+    wake();
+}
+
+// ---- what the screen shows
+
+static void view_box(const song_t *s, btn_t b, stage_box_t *o)
+{
+    o->type = b.type;
+    bool on = false;
+    uint8_t model = 0;
+    switch (b.type) {
+    case BTN_PART:
+        if (b.arg >= s->parts) {
+            o->dim = true;
+            break;
+        }
+        snprintf(o->label, sizeof(o->label), "%s", s->part[b.arg].name);
+        const tone_t *t = part_tone(&s->part[b.arg]);
+        snprintf(o->sub, sizeof(o->sub), "%s", t ? t->name : "no sound yet");
+        o->on = b.arg == s_part;
+        o->wait = o->on && s_pending;
+        break;
+    case BTN_TAP:
+        strcpy(o->label, "TAP");
+        snprintf(o->sub, sizeof(o->sub), "%d BPM%s", (s_bpm + 5) / 10, s_tapped ? "  tapped" : s_bpm_set ? "  from the page" : "");
+        break;
+    case BTN_TOGGLE:
+    case BTN_HOLD:
+        // Delay and Reverb are known by their kind; for the others the model says more.
+        if (!s_live_ok || !effect(&s_live, b.arg, &on, &model)) {
+            snprintf(o->label, sizeof(o->label), "%s", fx_category_name(b.arg));
+            o->dim = true;
+            break;
+        }
+        bool kind = b.arg == FX_DELAY || b.arg == FX_REVERB;
+        snprintf(o->label, sizeof(o->label), "%s", kind ? fx_category_name(b.arg) : fx_model_name(b.arg, model));
+        snprintf(o->sub, sizeof(o->sub), "%s%s", on ? "ON" : "off", b.type == BTN_HOLD ? "  (hold)" : "");
+        o->on = on;
+        break;
+    default:
+        o->dim = true;
+        break;
+    }
+}
+
+void stage_view(stage_view_t *v)
+{
+    memset(v, 0, sizeof(*v));
+    orl_status_t link;
+    orl_get_status(&link);
+    const int64_t now = esp_timer_get_time();
+    lock();
+    const song_t *s = stage_song(), *nx = neighbour(1);
+    int total = 0, at = 0;
+    for (int i = 0; i < set_count(); i++) {
+        if (!song_at(i)) continue;
+        total++;
+        if (i <= s_pos) at++;
+    }
+    if (s) {
+        btn_t b[SONG_BUTTONS];
+        song_buttons(s, b);
+        snprintf(v->title, sizeof(v->title), "%s", s->name);
+        snprintf(v->pos, sizeof(v->pos), "%d/%d", at, total);
+        v->bpm_x10 = s_bpm;
+        v->tapped = s_tapped;
+        v->where = (uint32_t)s->id << 8 | (uint32_t)s_part;
+        v->beat = s_bpm && (now - s_beat) % (600 * SEC / s_bpm) < 90000;
+        for (int i = 0; i < SONG_BUTTONS; i++) view_box(s, b[i], &v->box[i]);
+        if (nx) snprintf(v->next, sizeof(v->next), "%s%s", song_at(s_pos + 1) ? "Next: " : "Break, then: ", nx->name);
+        else strcpy(v->next, "Last song");
+    } else {
+        v->is_break = true;
+        strcpy(v->title, "BREAK");
+        if (nx) snprintf(v->next, sizeof(v->next), "Next: %s", nx->name);
+        for (int i = 0; i < SONG_BUTTONS; i++) v->box[i].dim = true;
+    }
+
+    v->unsaved = s_tw_song != 0;
+
+    const char *note = "";
+    char buf[96];
+    const song_t *u = lib_song(s_tw_song);
+    if (link.link == ORL_NO_PEDAL) note = "No pedal connected";
+    else if (link.link == ORL_CONNECTING) note = "Connecting to the pedal...";
+    else if (now < s_note_until) note = s_note;
+    else if (s_warn[0]) note = s_warn;
+    else if (!s_writable) note = "Reading the pedal's presets...";
+    else if (s_edit.heard) {
+        snprintf(buf, sizeof(buf), "Editing %s on the web page. CPU %d%%", s_edit.t.name, link.ping.cpu);
+        note = buf;
+    } else if (lib.tones == 0) note = "No sounds yet: Menu > Sounds > Copy the pedal's presets";
+    else if (u && s_tw_part < u->parts) {
+        snprintf(buf, sizeof(buf), "Changes not kept yet: %s, %s", u->part[s_tw_part].name, u->name);
+        note = buf;
+    } else {
+        snprintf(buf, sizeof(buf), "Pedal CPU %d%%", link.ping.cpu);
+        note = buf;
+    }
+    snprintf(v->note, sizeof(v->note), "%s", note);
+    unlock();
+}
+
+// ---- loader task: the only one that waits for the pedal or writes files
+
+static int add_song(const song_t *s, bool current, int n)
+{
+    for (int i = 0; s && i < s->parts && n < MAX_NEEDS; i++) {
+        int part = current ? (s_part + i) % s->parts : i;           // the chosen part first
+        const tone_t *t = resolve(s, part, current, &s_ref[n].st);
+        if (!t) continue;
+        s_ref[n].tone = t;
+        const tone_asset_t *a = t->asset;
+        s_need[n] = (win_t){
+            .key = tone_key(t, &s_ref[n].st),
+            .base = tone_base(t, &s_ref[n].st),
+            .dual = a[1].a.present,
+            .wide = a[3].a.present || (a[2].a.present && a[2].a.len == ORL_IR_LONG),
+        };
+        n++;
+    }
+    return n;
+}
+
+typedef struct {
+    tone_t      tone;
+    orl_state_t st;
+    uint64_t    key;
+    uint8_t    *buf;
+} job_t;
+static job_t *s_job;
+
+static const uint8_t *job_data(int kind, void *arg)
+{
+    job_t *j = arg;
+    return store_asset(&j->tone.asset[kind], j->buf) == ESP_OK ? j->buf : NULL;
+}
+
+static bool job_stop(void *arg)          // something more urgent came up
+{
+    job_t *j = arg;
+    lock();
+    bool stop = s_pending && s_pending_key != j->key;
+    unlock();
+    return stop;
+}
+
+// Loads one preset. Returns false when there is nothing to do.
+static bool load_one(void)
+{
+    int i, slot;
+    uint16_t sounding = orl_sounding();
+    lock();
+    if (!s_pending && esp_timer_get_time() < s_load_after) {
+        unlock();
+        return false;
+    }
+    int n = add_song(stage_song(), true, 0);
+    n = add_song(neighbour(1), false, n);
+    n = add_song(neighbour(-1), false, n);
+    s_clock++;
+    for (int k = 0; k < n; k++) {
+        if (s_need[k].key == s_bad_key && esp_timer_get_time() < s_bad_until) s_need[k].key = 0;
+        int at = win_find(s_slot, s_need[k].key);
+        if (at >= 0) s_slot[at].used = s_clock;
+    }
+    if (!sounding || !win_next(s_slot, s_need, n, sounding, &i, &slot)) {
+        unlock();
+        return false;
+    }
+    const win_t want = s_need[i];
+    s_job->tone = *s_ref[i].tone;
+    s_job->st = s_ref[i].st;
+    s_job->key = want.key;
+    s_slot[slot].key = s_slot[slot].base = 0;       // can't be chosen while we write it
+    s_slot[slot].dual |= want.dual;
+    s_slot[slot].wide |= want.wide;
+    unlock();
+
+    orl_slot_write_t w = { .state = &s_job->st, .data = job_data, .stop = job_stop, .arg = s_job };
+    orl_asset_t named = s_job->tone.asset[0].a;
+    size_t len = strnlen(named.name, 22);
+    named.name[len] = OURS;
+    named.name[len + 1] = 0;
+    for (int k = 0; k < ORL_KINDS; k++) {
+        if (s_job->tone.asset[k].a.present) w.asset[k] = k == 0 ? &named : &s_job->tone.asset[k].a;
+    }
+    int64_t t0 = esp_timer_get_time();
+    esp_err_t err = orl_slot_write(slot, &w);
+    if (err == ESP_ERR_NOT_FINISHED) return true;
+
+    lock();
+    if (err == ESP_OK) {
+        s_slot[slot] = want;
+        s_slot[slot].used = s_clock;
+        s_slot_st[slot] = s_job->st;
+        if (s_pending && s_pending_key == want.key) play(s_part);
+    } else {
+        s_bad_key = want.key;
+        s_bad_until = esp_timer_get_time() + SKIP_BAD_US;
+        NOTE("Loading \"%s\" failed, trying again soon", s_job->tone.name);
+    }
+    unlock();
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "Slot %d: %s, %d ms", slot + 1, s_job->tone.name, (int)((esp_timer_get_time() - t0) / 1000));
+    } else {
+        ESP_LOGE(TAG, "Slot %d: %s", slot + 1, esp_err_to_name(err));
+    }
+    return true;
+}
+
+static void forget_found(void)
+{
+    for (int s = 0; s < ORL_SLOTS; s++) {
+        for (int k = 0; k < ORL_KINDS; k++) free(s_found[s].data[k]);
+        memset(&s_found[s], 0, sizeof(s_found[s]));
+    }
+}
+
+// Right after connecting, before we overwrite anything: what is in the slots, with all captures.
+static esp_err_t look_at_pedal(void)
+{
+    static uint8_t reply[ORL_MAX_FROM_PEDAL];
+    orl_status_t st;
+    orl_get_status(&st);
+    const uint8_t *fw = st.ping.fw;
+    if (orl_fw(fw) == ORL_FW_UNKNOWN) {                  // a new version may store presets differently
+        lock();
+        snprintf(s_warn, sizeof(s_warn), "OpenRig firmware %d.%d.%d isn't tested with this controller: songs are off",
+                 fw[0], fw[1], fw[2]);
+        unlock();
+        return ESP_OK;
+    }
+    ESP_RETURN_ON_ERROR(orl_request(ORL_READ, 0x2A, NULL, 0, ORL_RX_PRESETS, -1, 0, reply, NULL), TAG, "names");
+    orl_get_status(&st);
+    bool autosave = false;
+    ESP_RETURN_ON_ERROR(orl_autosave_on(&autosave), TAG, "auto-save");
+
+    win_t slot[WIN_SLOTS] = { 0 };
+    forget_found();
+    for (int s = 0; s < ORL_SLOTS; s++) {
+        found_t *f = &s_found[s];
+        orl_slot_kind_t kind;
+        orl_asset_t a[ORL_KINDS];
+        ESP_RETURN_ON_ERROR(orl_slot_state(s, &kind, &f->t.st, &f->extras), TAG, "slot %d", s + 1);
+        ESP_RETURN_ON_FALSE(kind != ORL_SLOT_UNKNOWN_LAYOUT, ESP_ERR_NOT_SUPPORTED, TAG, "unknown preset layout");
+        if (kind == ORL_SLOT_EMPTY) continue;
+        ESP_RETURN_ON_ERROR(orl_slot_assets(s, a), TAG, "slot %d", s + 1);
+        slot[s].dual = a[1].present;
+        slot[s].wide = a[3].present || (a[2].present && a[2].len == ORL_IR_LONG);
+        size_t len = strlen(a[0].name);
+        if (!a[0].present || (len && a[0].name[len - 1] == OURS)) continue;
+
+        bool ok = true;
+        for (int k = 0; k < ORL_KINDS && ok; k++) {
+            if (!a[k].present) continue;
+            ok = orl_asset_ok(k, &a[k]) && (f->data[k] = heap_caps_malloc(a[k].len, MALLOC_CAP_SPIRAM)) != NULL;
+            if (!ok) break;
+            ESP_RETURN_ON_ERROR(orl_slot_data(s, k, a[k].len, f->data[k]), TAG, "slot %d", s + 1);
+            f->t.asset[k].a = a[k];
+            f->t.asset[k].hash = store_asset_hash(&a[k], f->data[k]);
+        }
+        bool twin = false;               // two presets with one name: tell them apart by slot
+        for (int o = 0; o < s; o++) twin |= strcmp(st.presets.name[o], st.presets.name[s]) == 0;
+        if (twin) snprintf(f->t.name, sizeof(f->t.name), "%.18s (%d)", st.presets.name[s], s + 1);
+        else snprintf(f->t.name, sizeof(f->t.name), "%.23s", st.presets.name[s]);
+        tone_knobs_in(&f->t.st);
+        f->there = ok;
+    }
+
+    lock();
+    memcpy(s_slot, slot, sizeof(s_slot));
+    s_writable = true;
+    strcpy(s_warn, autosave ? "Auto-save is ON in the pedal: turn it off in OpenRig" : "");
+    s_live_ok = false;
+    play(s_part);
+    unlock();
+    return ESP_OK;
+}
+
+static void copy_presets(void)
+{
+    int added = 0, changed = 0, same = 0, failed = 0, partly = 0;
+    for (int s = 0; s < ORL_SLOTS; s++) {
+        found_t *f = &s_found[s];
+        if (!f->there) continue;
+        partly += f->extras != 0;
+        lock();
+        tone_t *old = NULL;
+        uint16_t next = 1;
+        for (int i = 0; i < lib.tones; i++) {
+            if (strcmp(lib.tone[i].name, f->t.name) == 0) old = &lib.tone[i];
+            if (lib.tone[i].id >= next) next = lib.tone[i].id + 1;
+        }
+        for (int i = 0; i < s_gone; i++) if (s_tone_gone[i] >= next) next = s_tone_gone[i] + 1;
+        bool is_same = old && tone_key(old, &old->st) == tone_key(&f->t, &f->t.st);
+        bool room = old || lib.tones < MAX_TONES;
+        f->t.id = old ? old->id : next;
+        unlock();
+        if (is_same) {
+            same++;
+        } else if (!room || store_write_tone(&f->t, f->data) != ESP_OK) {
+            failed++;
+        } else {
+            lock();
+            if (old) {
+                *old = f->t;             // same id: every part using it follows
+                s_tone_dirty[old - lib.tone] = false;
+            }
+            else lib.tone[lib.tones++] = f->t;
+            role_t r = role_guess(f->t.name);
+            if (!lib_tone(lib.role[r])) lib.role[r] = f->t.id;
+            if (old) changed++;
+            else added++;
+            unlock();
+        }
+    }
+    lock();
+    if (failed) NOTE("%d sounds could not be saved", failed);
+    else if (added + changed + same == 0) NOTE("No presets found. Power the pedal off and on, then try again");
+    else if (partly) NOTE("Sounds: %d new, %d updated, %d unchanged, %d partly copied",     // newer OpenRig settings left out
+                          (uint8_t)added, (uint8_t)changed, (uint8_t)same, (uint8_t)partly);      // at most 16 each
+    else NOTE("Sounds: %d new, %d updated, %d unchanged", added, changed, same);
+    if (added + changed) stage_edited();
+    unlock();
+}
+
+static void save_tones(void)             // those changed with "everywhere"
+{
+    static tone_t t;
+    for (int i = 0; i < MAX_TONES; i++) {
+        lock();
+        const bool due = i < lib.tones && s_tone_dirty[i];
+        if (due) t = lib.tone[i];
+        s_tone_dirty[i] = false;
+        unlock();
+        uint8_t *const none[ORL_KINDS] = { 0 };          // its captures are stored already
+        if (due && store_write_tone(&t, none) != ESP_OK) {
+            lock();
+            NOTE("Could not save %s", t.name);
+            unlock();
+        }
+    }
+}
+
+static void save_blob(const char *key, const void *d, size_t n)
+{
+    nvs_handle_t h;
+    if (nvs_open("rig", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_blob(h, key, d, n);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+static void save_if_due(void)
+{
+    int64_t now = esp_timer_get_time();
+    char *json = NULL;
+    int at[2] = { 0 };
+    lock();
+    if (s_dirty && now - s_dirty_at > SAVE_AFTER_US) {
+        s_dirty = false;
+        json = store_songs_json();
+    }
+    bool moved = s_moved && now - s_moved_at > SAVE_AFTER_US;
+    if (moved) {
+        s_moved = false;
+        at[0] = s_set;
+        at[1] = s_pos;
+    }
+    const bool master = s_master_dirty && now - s_master_at > SAVE_AFTER_US;
+    uint8_t eq[MASTER_BANDS];
+    memcpy(eq, s_master, sizeof(eq));
+    if (master) s_master_dirty = false;
+    s_saving = json || moved || master;
+    unlock();
+    if (json) {
+        uint16_t gone[MAX_TONES];
+        lock();
+        const int n = s_gone;
+        memcpy(gone, s_tone_gone, sizeof(gone));
+        s_gone = 0;
+        unlock();
+        for (int i = 0; i < n; i++) store_delete_tone(gone[i]);      // here, where tones are written too
+        save_tones();
+        esp_err_t err = store_write_songs(json);
+        free(json);
+        if (err != ESP_OK) {
+            lock();
+            NOTE("Could not save the changes");
+            unlock();
+        }
+    }
+    if (moved) save_blob("at", at, sizeof(at));        // to carry on here after a restart
+    if (master) save_blob("master", eq, sizeof(eq));
+    s_saving = false;
+}
+
+static void loader_task(void *arg)
+{
+    (void)arg;
+    uint32_t epoch = 0;
+    bool ready = false;
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50));
+        save_if_due();
+        orl_status_t st;
+        orl_get_status(&st);
+        if (st.link != ORL_READY || st.epoch != epoch) {
+            lock();
+            s_writable = s_live_ok = false;
+            unlock();
+            ready = false;
+        }
+        if (st.link != ORL_READY) continue;
+        if (!ready) {
+            epoch = st.epoch;
+            if (look_at_pedal() != ESP_OK) {
+                vTaskDelay(pdMS_TO_TICKS(RETRY_US / 1000));
+                continue;
+            }
+            ready = true;
+        }
+        lock();
+        bool copy = s_copy, writable = s_writable;
+        s_copy = false;
+        unlock();
+        if (copy) copy_presets();
+        while (writable && load_one()) {
+            orl_get_status(&st);
+            if (st.link != ORL_READY || st.epoch != epoch) break;
+        }
+    }
+}
+
+esp_err_t stage_start(void)
+{
+    s_mux = xSemaphoreCreateMutex();
+    s_slot_st = heap_caps_calloc(WIN_SLOTS, sizeof(*s_slot_st), MALLOC_CAP_SPIRAM);
+    s_found = heap_caps_calloc(ORL_SLOTS, sizeof(*s_found), MALLOC_CAP_SPIRAM);
+    s_ref = heap_caps_calloc(MAX_NEEDS, sizeof(*s_ref), MALLOC_CAP_SPIRAM);
+    s_job = heap_caps_calloc(1, sizeof(*s_job), MALLOC_CAP_SPIRAM);
+    if (s_job) s_job->buf = heap_caps_malloc(ORL_ASSET_MAX, MALLOC_CAP_SPIRAM);
+    ESP_RETURN_ON_FALSE(s_mux && s_slot_st && s_found && s_ref && s_job && s_job->buf, ESP_ERR_NO_MEM, TAG, "memory");
+
+    memcpy(s_master, MASTER_FLAT, sizeof(s_master));
+    int at[2] = { lib.sets ? 0 : -1, 0 };
+    size_t n = sizeof(at);
+    nvs_handle_t h;
+    if (nvs_open("rig", NVS_READONLY, &h) == ESP_OK) {
+        nvs_get_blob(h, "at", at, &n);
+        uint8_t eq[MASTER_BANDS];
+        n = sizeof(eq);
+        if (nvs_get_blob(h, "master", eq, &n) == ESP_OK && n == sizeof(eq)) memcpy(s_master, eq, sizeof(eq));
+        nvs_close(h);
+    }
+    stage_goto(at[0], at[1]);
+    // Below the session and the switches: a button press always gets in between.
+    return xTaskCreatePinnedToCore(loader_task, "loader", 8192, NULL, 4, &s_loader, 0) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
+}

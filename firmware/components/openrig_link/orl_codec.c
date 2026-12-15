@@ -1,0 +1,211 @@
+#include "orl_codec.h"
+
+#include <string.h>
+
+static const uint8_t HEADER[4] = { 0xF0, 0x7D, 0x4E, 0x32 };
+
+size_t orl_msg(uint8_t *out, uint8_t cmd, const uint8_t *payload, size_t n)
+{
+    if (n + 6 > ORL_MAX_TO_PEDAL || cmd > 0x7F) return 0;
+    memcpy(out, HEADER, 4);
+    out[4] = cmd;
+    for (size_t i = 0; i < n; i++) {
+        if (payload[i] > 0x7F) return 0;
+        out[5 + i] = payload[i];
+    }
+    out[5 + n] = 0xF7;
+    return n + 6;
+}
+
+size_t orl_pack7(const uint8_t *raw, size_t n, uint8_t *out)
+{
+    size_t o = 0;
+    for (size_t i = 0; i < n; i += 7) {
+        size_t grp = (n - i < 7) ? n - i : 7, msbs = o++;
+        out[msbs] = 0;
+        for (size_t k = 0; k < grp; k++) {
+            if (raw[i + k] & 0x80) out[msbs] |= (uint8_t)(1u << k);
+            out[o++] = raw[i + k] & 0x7F;
+        }
+    }
+    return o;
+}
+
+size_t orl_unpack7(const uint8_t *in, size_t n, uint8_t *out)
+{
+    size_t o = 0;
+    for (size_t i = 0; i < n; i += 8) {
+        for (size_t k = 0; k < 7 && i + 1 + k < n; k++) {
+            out[o++] = (uint8_t)(in[i + 1 + k] | (((in[i] >> k) & 1u) << 7));
+        }
+    }
+    return o;
+}
+
+static bool one_of(uint8_t v, const uint8_t *list, size_t n)
+{
+    return memchr(list, v, n) != NULL;
+}
+#define ONE_OF(v, ...) one_of((v), (const uint8_t[]){ __VA_ARGS__ }, sizeof((uint8_t[]){ __VA_ARGS__ }))
+
+bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint16_t sounding)
+{
+    if (len < 6 || len > ORL_MAX_TO_PEDAL || memcmp(m, HEADER, 4) != 0 || m[len - 1] != 0xF7) return false;
+    for (size_t i = 1; i < len - 1; i++) {
+        if (m[i] > 0x7F) return false;
+    }
+    const uint8_t cmd = m[4], *p = m + 5;
+    const size_t n = len - 6;
+
+    // Reads
+    if (ONE_OF(cmd, 0x01, 0x19, 0x22, 0x25, 0x28, 0x2A, 0x2C, 0x2D, 0x33, 0x4C, 0x55, 0x56)) return true;
+    if (cmd == 0x5C) return n == 1;                  // 1.3.68: which EQ blocks have their own cuts
+    if (cmd == 0x36) return n == 2 && p[0] == 5;     // the other sub-commands write flash
+    // 0x02 (audio counters) is harmless to flash but stalls the audio for 12 ms: not here.
+
+    // Changes to the sound being played
+    if (ONE_OF(cmd, 0x18, 0x27, 0x30, 0x31)) return level >= ORL_LIVE;
+    if (cmd == 0x38) return level >= ORL_LIVE && n == 9;                               // split, without the lanes
+    if (cmd == 0x26) return level >= ORL_LIVE && n == 2 && ONE_OF(p[0], 18, 23, 30);   // others persist
+
+    // Slot writes
+    if (level < ORL_SLOT || n == 0) return false;
+    uint8_t slot;
+    if ((cmd == 0x57 && n != 33) || (cmd == 0x59 && n != 10) || (cmd == 0x5B && n != 5)) return false;
+    if (ONE_OF(cmd, 0x10, 0x11, 0x13, 0x14, 0x15, 0x17, 0x35, 0x3B, 0x3C, 0x3F, 0x4B, 0x57, 0x59, 0x5B)) {
+        slot = p[0];                                 // 0x7F would be the live preset: refused below
+    } else if (cmd == 0x12 || cmd == 0x16) {
+        if (!(p[0] & 0x40)) return false;            // commits must be silent
+        slot = p[0] & 0x3F;
+    } else if (cmd == 0x4F) {
+        if (n != 2 + ORL_BLOCKS || p[0] != 3) return false;   // ops 0 and 1 write flash later
+        slot = p[1];
+    } else {
+        return false;
+    }
+    return slot < ORL_SLOTS && sounding != 0 && !(sounding & (1u << slot));
+}
+
+orl_fw_t orl_fw(const uint8_t fw[3])
+{
+    if (fw[0] != 1 || fw[1] != 3) return ORL_FW_UNKNOWN;
+    return fw[2] == 60 ? ORL_FW_60 : fw[2] == 68 ? ORL_FW_68 : ORL_FW_UNKNOWN;
+}
+
+bool orl_parse_ping(const uint8_t *m, size_t len, orl_ping_t *out)
+{
+    if (len != 24 || m[4] != ORL_RX_PING || m[8] >= ORL_SLOTS) return false;
+    out->fw[0] = m[5];
+    out->fw[1] = m[6];
+    out->fw[2] = m[21];
+    out->active = m[8];
+    out->cpu = m[9];
+    out->filled = (uint16_t)(m[10] | (m[11] << 7) | (m[12] << 14));
+    out->installed = m[22] == 1;
+    return true;
+}
+
+bool orl_parse_presets(const uint8_t *m, size_t len, orl_presets_t *out)
+{
+    if (len < 8 || m[4] != ORL_RX_PRESETS || m[5] >= ORL_SLOTS || m[6] != ORL_SLOTS) return false;
+    memset(out, 0, sizeof(*out));
+    out->active = m[5];
+    size_t i = 7, end = len - 1;
+    for (int s = 0; s < ORL_SLOTS; s++) {
+        if (i + 2 > end) return false;
+        uint8_t flags = m[i], n = m[i + 1];
+        i += 2;
+        if (i + n > end) return false;
+        if (flags & 1) {
+            size_t keep = n < ORL_NAME_MAX ? n : ORL_NAME_MAX;
+            memcpy(out->name[s], m + i, keep);
+            if (keep == 0) strcpy(out->name[s], "?");   // filled, but unnamed
+        }
+        i += n;
+    }
+    return i == end;
+}
+
+size_t orl_usb_pack(const uint8_t *m, size_t len, uint8_t *out, size_t max)
+{
+    size_t o = 0;
+    for (size_t i = 0; i < len; i += 3, o += 4) {
+        size_t left = len - i, n = left < 3 ? left : 3;
+        if (o + 4 > max) return 0;
+        out[o] = left > 3 ? 0x04 : (uint8_t)(0x04 + n);   // 5/6/7 = ends with 1/2/3 bytes
+        out[o + 1] = m[i];
+        out[o + 2] = n > 1 ? m[i + 1] : 0;
+        out[o + 3] = n > 2 ? m[i + 2] : 0;
+    }
+    return o;
+}
+
+void orl_usb_unpack(orl_rx_t *rx, const uint8_t *data, size_t n, orl_on_msg_t cb, void *arg)
+{
+    for (size_t i = 0; i + 4 <= n; i += 4) {
+        uint8_t cin = data[i] & 0x0F;
+        size_t k = cin == 0x04 || cin == 0x07 ? 3 : cin == 0x06 ? 2 : cin == 0x05 ? 1 : 0;
+        for (size_t j = 0; j < k; j++) {
+            uint8_t b = data[i + 1 + j];
+            if (b == 0xF0) {
+                rx->len = 0;
+                rx->open = true;
+            }
+            if (!rx->open) continue;
+            if (rx->len >= sizeof(rx->buf)) {     // too long to be ours: drop the whole message
+                rx->open = false;
+                continue;
+            }
+            rx->buf[rx->len++] = b;
+            if (b == 0xF7) {
+                rx->open = false;
+                if (rx->len >= 6 && memcmp(rx->buf, HEADER, 4) == 0) cb(rx->buf, rx->len, arg);
+            }
+        }
+    }
+}
+
+bool orl_parse_params(const uint8_t *m, size_t len, orl_params_t *io)
+{
+    const uint8_t *v;
+    int first, n;
+    if (len == 8 && m[4] == ORL_RX_PARAM) first = m[5], n = 1, v = m + 6;
+    else if (len >= 8 && m[4] == ORL_RX_PARAMS && len == (size_t)m[6] + 8) first = m[5], n = m[6], v = m + 7;
+    else return false;
+    for (int i = 0; i < n; i++) {
+        if (first + i == ORL_P_VOLUME) io->volume = v[i];
+        else if (first + i == ORL_P_ONE_VOLUME) io->one_volume = v[i] >= 64;
+    }
+    if (m[4] == ORL_RX_PARAMS) io->known = true;
+    return true;
+}
+
+bool orl_parse_meters(const uint8_t *m, size_t len, orl_meters_t *io)
+{
+    // in, out, 3 x 10 for compressors, 3 for loops, 14 blocks, limiter (send_meters_sysex in main.c),
+    // and since 1.3.61 four Dynamic EQ bands
+    if ((len != 56 && len != 60) || m[4] != ORL_RX_METERS) return false;
+    uint8_t *v = io->v[io->n++ % ORL_METER_KEPT];
+    memcpy(v, m + 5, 2);
+    memcpy(v + 2, m + 40, ORL_BLOCKS + 1);
+    return true;
+}
+
+void orl_meters_since(const orl_meters_t *in, uint32_t since, uint8_t out[ORL_METERS])
+{
+    uint32_t count = since > in->n ? 3 : in->n - since;
+    if (count > ORL_METER_KEPT) count = ORL_METER_KEPT;
+    if (count > in->n) count = in->n;
+    memset(out, 0, ORL_METERS);
+    for (uint32_t i = in->n - count; i < in->n; i++) {
+        const uint8_t *v = in->v[i % ORL_METER_KEPT];
+        for (int k = 0; k < ORL_METERS; k++) if (v[k] > out[k]) out[k] = v[k];
+    }
+}
+
+bool orl_parse_tuner(const uint8_t *m, size_t len, orl_tuner_t *out)
+{
+    if (len != 10 || m[4] != ORL_RX_TUNER) return false;
+    *out = (orl_tuner_t){ .on = m[5], .locked = m[8], .note = m[6], .cents = (int8_t)(m[7] - 64) };
+    return true;
+}

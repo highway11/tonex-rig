@@ -1,0 +1,347 @@
+// The Sounds page on a wide window with a mouse: every sound on the left, the chain as tiles, the
+// settings of the chosen tile under it. The editing itself is in editor.js, phones keep that layout.
+//
+// A sound that is left with unsaved changes stays here as a draft, in this browser only, until it
+// is saved or its changes are discarded.
+'use strict';
+const WIDE = matchMedia('(min-width: 1100px) and (hover: hover) and (pointer: fine)');
+const desk = () => WIDE.matches;
+WIDE.addEventListener('change', () => { if (lib && !paused) redraw(); });
+
+const HUE = {1: '#e0b040', 2: '#e0b040', 3: '#ff8550', 13: '#ff8550', 4: '#5fcf80', 5: '#e58fd0', 6: '#6aa5ff', 7: '#6aa5ff', 8: '#c5a3ff',
+  9: '#45d0c5', 10: '#b794ff', 11: '#d8b08a', 12: '#8fd3ff', 14: '#ff9d9d', 32: '#ff7373', 33: '#d0a980'};
+const UNDO_KEPT = 30;
+let shown = 3;                               // the tile whose settings are open: a block, 'mix' or 'master'. Stays between sounds
+
+// ---- drafts: {s: the changed sound, base: what was saved then, name, undo, own, from, part}
+
+let drafts = {};
+function readDrafts() { try { drafts = JSON.parse(localStorage.getItem('drafts')) || {}; } catch { drafts = {}; } }
+readDrafts();
+addEventListener('storage', e => { if (e.key === 'drafts') { readDrafts(); markSide(); } });       // another tab
+addEventListener('pagehide', stash);
+function writeDrafts() {
+  try { localStorage.setItem('drafts', JSON.stringify(drafts)); } catch { toast('This browser has no room to keep the unsaved changes'); }
+}
+function dropDraft(id) {
+  if (!drafts[id]) return;
+  delete drafts[id];
+  writeDrafts();
+}
+function stash() {                           // keeps the open sound's changes, if it has any
+  if (!ed || !desk()) return;
+  const s = snapshot();
+  if (same(ed.saved, s) || (ed.start && same(ed.start, s))) return dropDraft(ed.id);
+  drafts[ed.id] = {s, base: ed.saved, name: tone(ed.id)?.name, undo: ed.undo.slice(-UNDO_KEPT), own: ed.own, from: ed.from,
+    part: ed.from && song(ed.from.song)?.parts[ed.from.part]?.name};
+  writeDrafts();
+}
+function renameDraft(id, name) {
+  if (!drafts[id]) return;
+  drafts[id].name = name;
+  writeDrafts();
+}
+function pruneDrafts() {                     // after loading the library
+  for (const id of Object.keys(drafts)) if (!tone(+id)) dropDraft(id);
+}
+function draftOf(id, saved) {
+  const d = drafts[id], changed = d && !same(d.base, saved);
+  if (!d) return null;
+  if (changed && d.name !== tone(id)?.name) { dropDraft(id); return null; }        // another sound got this number
+  if (d.s.a.some(x => x && !caps.some(c => c[0] === x))) {
+    dropDraft(id);
+    toast('The unsaved changes to this sound used a capture that is gone, so they were dropped', 8000);
+    return null;
+  }
+  if (changed) toast('This sound was also changed somewhere else. You see your unsaved version.', 8000);
+  const p = d.from && song(d.from.song)?.parts[d.from.part];
+  if (!p || p.name !== d.part || partSound(p) !== id) d.from = undefined;          // that part is no longer what it was
+  return d;
+}
+const draftUses = hash => Object.values(drafts).some(d => d.s.a.includes(hash));
+
+// ---- the sounds on the left
+
+let seek = '', sideList, wanted = 0;         // wanted: being opened
+const isChanged = id => ed?.id === id ? !same(ed.saved, snapshot()) : !!drafts[id];
+const partsText = n => n ? `Used by ${n} ${n === 1 ? 'part' : 'parts'}` : 'Not used by any part';
+function fillSide() {
+  sideList.replaceChildren(...tones.filter(t => lower(t.name).includes(lower(seek))).map(t =>
+    h('li', {'data-tone': t.id}, h('button', {type: 'button', onclick: () => choose(t.id)}, h('span', {}, t.name), h('i', {title: 'Unsaved changes'}),
+      h('small', {title: partsText(usedBy(t.id))}, usedBy(t.id))))));
+  markSide();
+}
+function markSide() {
+  for (const li of sideList?.children || []) {
+    const id = +li.dataset.tone, here = id === (wanted || (editing() ? ed.id : 0)), changed = isChanged(id);
+    li.classList.toggle('here', here);
+    li.classList.toggle('on', editing() && ed.id === id && ed.hear);
+    li.classList.toggle('changed', changed);
+    li.firstChild.setAttribute('aria-label', `${tone(id)?.name}. ${partsText(usedBy(id))}${changed ? '. Unsaved changes' : ''}`);
+    if (here) li.firstChild.setAttribute('aria-current', 'true'); else li.firstChild.removeAttribute('aria-current');
+  }
+}
+function choose(id) {
+  if (wanted || !editing() || ed.id !== id) return openEditor(id);
+  if (!ed.hear) { ed.hear = true; send(); render(); }
+}
+function side() {
+  const box = h('input', {type: 'search', placeholder: `Search ${tones.length} sounds`, value: seek, 'aria-label': 'Search sounds',
+    oninput: () => { seek = box.value; fillSide(); }});
+  sideList = h('ul', {className: 'names'});
+  fillSide();
+  return h('aside', {}, box, h('div', {className: 'cols'}, h('span', {}, 'Sound'), h('span', {}, 'Parts')), sideList, btn('Files and all sounds', () => show({tab: 'sounds'})));
+}
+
+let stepTimer;
+addEventListener('keydown', e => {           // up and down: the next sound
+  if (!desk() || paused || covered || e.ctrlKey || e.altKey || e.metaKey || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
+  if (!(editing() || view.tab === 'sounds') || document.activeElement.matches('input:not([type=search]),select')) return;
+  const rows = [...sideList.children], at = rows.findIndex(r => r.classList.contains('here'));
+  const row = rows[at < 0 ? 0 : at + (e.key === 'ArrowUp' ? -1 : 1)];
+  e.preventDefault();
+  if (!row) return;
+  wanted = +row.dataset.tone;
+  markSide();
+  row.scrollIntoView({block: 'nearest'});
+  clearTimeout(stepTimer);
+  stepTimer = setTimeout(choose, e.repeat ? 200 : 0, wanted);          // held down: only where it stops
+});
+
+// ---- the master EQ: on every sound, kept by the controller. `now.eq` is what it has
+
+const BANDS = ['Bass', 'Mid', 'Treble', 'Presence'], FLAT = [64, 64, 64, 42];
+let master = null, masterEdits = 0, seenEq = '';                        // master: ours, until the controller has it
+const todo = new Map();                                                 // band -> its newest value, -1 = all flat
+function bandDb(i, v) {                      // master_eq_db in rig_tone.c
+  const n = v / 127, d = 20 * Math.log10(i === 3 ? 0.5 + n * 1.5 : n <= 0.5 ? 0.25 + n * 1.5 : 1 + (n - 0.5) * 3);
+  return Math.abs(d) < 0.15 ? '0.0 dB' : (d > 0 ? '+' : '') + d.toFixed(1) + ' dB';
+}
+const masterEq = () => master || now.eq;
+function masterState() {
+  const eq = masterEq();
+  return !eq ? '...' : eq.join() === FLAT.join() ? 'Flat' : now.eqFits ? 'On' : 'No room here';
+}
+async function setMaster(band, value) {
+  master ||= [...now.eq];
+  if (band < 0) { master = [...FLAT]; todo.clear(); } else master[band] = value;
+  if ($('#master')) $('#master').textContent = masterState();
+  masterEdits++;
+  const first = !todo.size && !setMaster.busy;
+  todo.set(band, value);
+  if (!first) return;
+  setMaster.busy = true;
+  try {
+    while (todo.size) {
+      const [b, v] = todo.entries().next().value;
+      todo.delete(b);
+      await api('POST', `master?band=${b}&value=${v}`);
+    }
+    now.eq = master;
+    seenEq = JSON.stringify([now.eq, now.eqFits]);
+  } catch (e) {
+    todo.clear();
+    if (e.status !== 401) { toast('The master EQ was not changed: ' + e.message); seenEq = ''; }
+  }
+  setMaster.busy = false;
+  masterEdits++;
+  master = null;
+}
+function deskNow() {                         // after each look at the controller: its touchscreen changes the EQ too
+  const eq = JSON.stringify([now.eq, now.eqFits]);
+  if (!desk() || !editing() || master || eq === seenEq || pressed || (typing() && document.activeElement.type !== 'range')) return;
+  seenEq = eq;
+  render();
+}
+function masterPanel() {
+  const eq = masterEq();
+  return h('div', {className: 'panel', style: '--hue:#5fcf80'},
+    h('div', {className: 'row'}, h('h2', {className: 'grow'}, h('b', {}, 'Every sound'), 'Master EQ'),
+      btn('Flat', () => { setMaster(-1, 0); render(); }, '', 'Make the master EQ flat', !eq)),
+    h('p', {}, 'The same EQ as on the controller\'s screen. It works on all sounds, isn\'t part of this one, and is saved by itself.'),
+    eq && !now.eqFits && h('p', {className: 'warn'}, 'This sound has no free effect block, or uses the EQ\'s low or high cut, so the master EQ doesn\'t reach it.'),
+    eq && h('div', {className: 'knobs'}, BANDS.map((t, i) => range(t, eq[i], v => bandDb(i, v), v => setMaster(i, v)))));
+}
+
+// ---- level meters. What the pedal sends is in steps of 0.5 dB: 127 = 0 dB or more, 0 = -63.5 dB or less.
+// Places: guitar in, pedal out, after each of the 14 blocks, and what the pedal's output limiter takes off.
+
+const IN = 0, OUT = 1, AFTER = 2, LIMITER = 16, TOP = 127, FALL = 80, KEEP_MS = 2000, METER_MS = 100;       // FALL: steps per second
+// The output is rounded off from 0.45 dB below the top, see limit_clean in OpenRig's dsp.c
+const tooHot = i => i < AFTER ? TOP - 1 : TOP;
+let metersOn = localStorage.getItem('meters') !== 'off';
+let meterAt = -1, meterOf = 0, levels, held;                            // held: [highest, until when]
+function noLevels() { levels = Array(17).fill(0); held = levels.map(() => [0, 0]); }
+noLevels();
+const levelText = v => v ? ((v - TOP) / 2).toFixed(1) + ' dB' : '-';
+const meter = i => metersOn && h('div', {className: 'meter', 'data-m': i}, h('i'));
+const meterNumber = i => metersOn && h('small', {className: 'num', 'data-n': i});
+function drawMeters() {
+  for (const e of main.querySelectorAll('[data-m]')) {
+    const i = +e.dataset.m;
+    e.firstChild.style.transform = `scaleX(${1 - Math.max(0, levels[i] - 19) / (TOP - 19)})`;           // it covers the part above the level; 19 = -54 dB
+    e.classList.toggle('hot', held[i][0] >= tooHot(i));
+  }
+  for (const e of main.querySelectorAll('[data-n]')) {
+    const i = +e.dataset.n, v = held[i][0], hot = v >= tooHot(i);
+    e.textContent = i === OUT && hot ? 'CLIPPING' : i === OUT && held[LIMITER][0] ? levelText(v) + ', limited' : i === IN && hot ? 'TOO HOT' : levelText(v);
+    e.classList.toggle('hot', hot);
+  }
+}
+let meterTime = 0;
+function takeLevels(v) {
+  const t = performance.now(), fall = FALL * Math.min(1, (t - meterTime) / 1000);
+  meterTime = t;
+  for (let i = 0; i < 17; i++) {
+    levels[i] = Math.max(v[i], levels[i] - fall);
+    if (v[i] >= held[i][0] || t > held[i][1]) held[i] = [v[i], t + KEEP_MS];
+  }
+  drawMeters();
+}
+async function watchLevels() {               // only while they can be seen, and this is the sound that plays
+  const run = metersOn && key && lib && !covered && !document.hidden && desk() && editing() && ed.hear && !wanted, t = performance.now();
+  let wait = 200;
+  if (run) {
+    try {
+      const of = ed.id, m = await api('GET', 'meters?since=' + (meterAt < 0 ? 4294967295 : meterAt));
+      meterAt = m.n;
+      if (ed?.id === of) takeLevels(m.v);
+      wait = Math.max(20, METER_MS - (performance.now() - t));
+    } catch { wait = 2000; }
+  } else if (levels.some(x => x)) { noLevels(); drawMeters(); meterAt = -1; }
+  setTimeout(watchLevels, wait);
+}
+const meterSwitch = () => btn(metersOn ? 'Meters: on' : 'Meters: off', () => {
+  metersOn = !metersOn;
+  localStorage.setItem('meters', metersOn ? 'on' : 'off');
+  render();
+}, '', 'Level meters');
+
+// ---- the chain
+
+const chosenTile = () => shown === 'mix' && !split()[0] ? 3 : shown;
+function pick(x) { shown = x; render(); }
+function fixed(id, kind, name, hue, end) {   // a tile that stays where it is; `id`: what it opens, if anything
+  return h(id ? 'button' : 'div', {className: 'node fixed' + (end ? ' end' : '') + (id && chosenTile() === id ? ' here' : ''), style: '--hue:' + hue,
+    ...id && {type: 'button', onclick: () => pick(id)}}, h('b', {}, kind), name, id ? '' : [meterNumber(end ? OUT : IN), meter(end ? OUT : IN)]);
+}
+function tile(b) {
+  const [kind, name] = blockTitle(b), on = !!fx(b)[0] && !empty(b);
+  return h('div', {className: 'node tile' + (on ? '' : ' off') + (chosenTile() === b ? ' here' : ''), 'data-block': b, style: '--hue:' + HUE[catOf(b, fx(b)[1])]},
+    h('button', {type: 'button', className: 'face', title: name, onclick: () => pick(b)}, h('b', {}, kind), h('span', {}, name)),
+    onOff(b, on ? 'led lit' : 'led', ''), on && meter(AFTER + b));
+}
+const onOff = (b, cls, text) => {
+  const on = !!fx(b)[0] && !empty(b);
+  return btn(text, () => change(() => { fx(b)[0] = on ? 0 : 1; }), cls, `${on ? 'Turn off' : 'Turn on'} ${blockTitle(b).join(' ')}`, empty(b) || (b === 13 && noCab2()));
+};
+
+function flow() {
+  const two = !!split()[0], lane = (n, name, kids) => h('div', {className: 'lane l' + n, 'data-lane': n}, two && h('b', {}, name), h('div', {className: 'nodes'}, kids));
+  const tiles = n => order().filter(b => n < 0 || ed.st[AT.lane + b] === n).map(tile);
+  const input = fixed('', 'Input', 'Guitar', '#8fa3b5'), eq = fixed('master', 'Master EQ', h('span', {id: 'master'}, masterState()), '#5fcf80', true);
+  const out = fixed('', 'Output', 'Pedal', '#8fa3b5', true);
+  out.classList.add('out');
+  const box = h('div', {className: 'flow'}, two ? [
+    lane(0, 'Before', [input, ...tiles(0), fixed('mix', 'Split', split()[1] ? 'Lows / highs' : 'A + B', '#45d0c5', true)]),
+    h('div', {className: 'fork'}, lane(1, 'Path A', tiles(1)), lane(2, 'Path B', tiles(2))),
+    lane(3, 'After', [fixed('mix', 'Mixer', 'A + B', '#e0b040'), ...tiles(3), eq, out])] : lane(-1, '', [input, ...tiles(-1), eq, out]));
+  dragTiles(box, two);
+  return box;
+}
+
+function dragTiles(box, two) {
+  box.addEventListener('pointerdown', e => {
+    const t = e.target.closest('.tile');
+    if (!t || e.button || e.target.closest('.led')) return;
+    let moving = false;
+    const was = [...box.querySelectorAll('.tile')].map(x => x.dataset.block + x.closest('.lane').dataset.lane).join();
+    const step = m => {
+      if (!moving && Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) < 6) return;
+      moving = paused = true;
+      t.classList.add('drag');
+      const far = l => { const r = l.getBoundingClientRect(); return Math.max(r.top - m.clientY, m.clientY - r.bottom, 0); };
+      const lane = [...box.querySelectorAll('.lane')].reduce((a, l) => far(l) < far(a) ? l : a);
+      const others = [...lane.querySelectorAll('.tile')].filter(x => x !== t), rects = others.map(x => x.getBoundingClientRect());
+      const y = rects.length && Math.min(Math.max(m.clientY, rects[0].top + 1), rects.at(-1).bottom - 1);
+      const at = rects.findIndex(r => y < r.top || (y <= r.bottom && m.clientX < r.left + r.width / 2));
+      const row = lane.querySelector('.nodes'), before = others[at] || row.querySelector('.end');
+      if (t.parentNode !== row || t.nextElementSibling !== before) row.insertBefore(t, before);
+      if (m.clientY < 80) scrollBy(0, -12);
+      if (m.clientY > innerHeight - 40) scrollBy(0, 12);
+    };
+    const end = () => {
+      removeEventListener('pointermove', step);
+      removeEventListener('pointerup', end);
+      removeEventListener('pointercancel', end);
+      if (!moving) return;
+      const stop = c => { c.stopPropagation(); c.preventDefault(); };                // the click that ends a drag
+      addEventListener('click', stop, true);
+      setTimeout(() => removeEventListener('click', stop, true));
+      paused = false;
+      t.classList.remove('drag');
+      const now = [...box.querySelectorAll('.tile')];
+      if (now.map(x => x.dataset.block + x.closest('.lane').dataset.lane).join() === was) return;
+      shown = +t.dataset.block;
+      change(() => {
+        ed.st.set(now.map(x => +x.dataset.block), AT.order);
+        if (two) for (const x of now) ed.st[AT.lane + +x.dataset.block] = +x.closest('.lane').dataset.lane;
+      });
+    };
+    addEventListener('pointermove', step);
+    addEventListener('pointerup', end);
+    addEventListener('pointercancel', end);
+  });
+}
+
+// ---- the page
+
+function detail() {
+  const x = chosenTile();
+  if (x === 'master') return masterPanel();
+  if (x === 'mix') {
+    return h('div', {className: 'panel', style: '--hue:#e0b040'}, h('h2', {}, h('b', {}, 'Two paths'), 'Mixer'), h('div', {className: 'knobs'}, pathSettings()));
+  }
+  const [kind, name] = blockTitle(x), on = !!fx(x)[0] && !empty(x);
+  return h('div', {className: 'panel', style: '--hue:' + HUE[catOf(x, fx(x)[1])]},
+    h('div', {className: 'row'}, h('h2', {className: 'grow'}, h('b', {}, kind), name), onOff(x, on ? 'go' : '', on ? 'ON' : 'off')),
+    on && metersOn && h('div', {className: 'level'}, 'Level after this block', meter(AFTER + x), meterNumber(AFTER + x)),
+    h('div', {className: 'knobs'}, settings(x)));
+}
+
+function soundTitle(t) {                     // with a pencil to rename it
+  const name = h('h1', {}, t ? t.name : '?'), box = h('div', {className: 'row title'}, name);
+  const back = () => box.replaceChildren(name, pen);
+  const pen = btn('✎', () => {
+    let done = false;
+    const end = save => {                    // taking the field away makes it lose the focus too
+      if (done) return;
+      done = true;
+      const now = plain(i.value).trim();
+      back();
+      if (save && now && now !== t.name) toneChange('POST', t, now);
+    };
+    const i = h('input', {value: t.name, maxLength: MAX.part, autocomplete: 'off', 'aria-label': 'Name of the sound', onblur: () => end(true),
+      onkeydown: e => { if (e.key === 'Enter') end(true); if (e.key === 'Escape') end(false); }});
+    box.replaceChildren(i);
+    i.focus();
+    i.select();
+  }, 'icon', 'Rename this sound', !t);
+  back();
+  return box;
+}
+
+function viewDesk() {
+  const t = tone(ed.id), from = ed.from, s = from && song(from.song);
+  if (meterOf !== ed.id) { meterOf = ed.id; noLevels(); }
+  barBox = h('div', {className: 'tools'});
+  bar();
+  return [
+    h('div', {className: 'row'},
+      s && btn('← ' + s.name, () => show({tab: 'songs', id: from.song, back: from.back}), '', 'Back'),
+      h('div', {className: 'grow'}, soundTitle(t), s && h('span', {className: 'small'}, `${s.parts[from.part]?.name}, ${s.name}`)), tempoRow()),
+    barBox,
+    ed.own && h('p', {}, 'Includes the settings this part had of its own.'),
+    h('div', {className: 'row paths'}, pathsPicker(), h('span', {className: 'small'}, 'Drag a tile to move it, click it for its settings'), h('span', {className: 'grow'}), meterSwitch()),
+    flow(), detail()];
+}

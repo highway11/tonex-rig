@@ -1,0 +1,142 @@
+# What the pedal actually does (phase 0)
+
+Measured 2026-12-13 on a real ToneX One, OpenRig v1.4.96 (pedal firmware 1.3.60) running from
+RAM, with a dual-amp preset playing (80% CPU) unless noted. "Missing samples" come from the
+pedal's own output-underrun counter.
+
+> **Correction, same day: the dropout results below are not proof of clean audio.** The user was
+> playing during the tests and heard many glitches. The counter misses the likeliest kind: when
+> the output buffer runs low "e.g. after a SysEx upload", the firmware inserts 1 ms of silence
+> (`codec_write_48` in `codec.c`) without counting it, and `codec_read_48` skips input the same
+> way. Some of what was heard came from the tests themselves (about 130 counter reads at ~12 ms
+> of silence each, and constant part changes). How much loading adds is **unknown** until it is
+> heard, or recorded from the pedal's analog output.
+>
+> **Later the same day: passed by ear.** The user played through `play.py` and reported everything
+> smooth, no glitching, apart from the pitch glide sometimes. See the listening test below.
+
+## Results
+
+| Question | Result |
+|---|---|
+| Read a preset and its captures | 6 presets in 0.3 s, all checksums good |
+| Write a preset to another slot and read it back | Bit-identical, including EQ bands, 4-tap, mics, split, beat divisions, short/long/dual IRs |
+| Are the other slots and the playing sound touched? | No, byte-identical afterwards |
+| Time to load a preset | ~75 ms with one amp capture, ~140 ms with two |
+| Time to load a 6-part song | ~0.5 s, worst 0.58 s |
+| Dropouts from loading | None counted over 540 preset loads, but the counter misses padded silence (see above) |
+| Dropouts from part and song changes, also while loading non-stop | None counted (same caveat) |
+| Dropouts from live type changes, effect on/off, sweeps, master EQ | None counted (same caveat) |
+| Highest CPU seen | 87% (dual amp + delay + reverb + master EQ + glide) |
+
+The counter only sees missing audio. A click from an abrupt change in sound needs ears, or a
+recording: see "Still open".
+
+## Listening test (the user, 2026-12-13)
+
+Everything in `play.py` smooth, no glitches, except the Pitch Glide "sometimes a bit glitchy".
+
+From the source, the glide is most likely the effect's own limit, not CPU: `pitch_voice_step` in
+`fx.c` re-joins short pieces of the signal, two joins per 1024 samples of drift (about 94 a second
+at +12 semitones), looking for one best match within 6 ms. Single notes match well, chords often
+have no good match. CPU is not ruled out: each search is a short extra load. To tell them apart,
+compare single notes with chords, and part 4 (about 46% CPU) with part 2 (about 80%).
+
+## Rules for the controller firmware
+
+1. **Pause ~10 ms before every capture commit (`0x12`).** Straight after the chunks, the commit
+   can cost about 0.2 ms of counted audio. With a 5 ms pause: none in 480 captures. Uncounted
+   1 ms gaps may remain, here and while sending chunks at full speed. Slower pacing is untested.
+2. **Protect the old slot as well as the new one for 0.5 s after a part change.** The old one is
+   still sounding. A `PING` reply can also be older than the last part change, so treat both the
+   reported and the requested slot as playing.
+3. **Never use `0x02` (audio counters) while someone plays.** It stalls the pedal for ~12 ms.
+4. **Load in slices of a few ms** so a footswitch press never waits for an upload.
+5. **Sync with `36 05 <token>` (token 100-127), not `PING`.** That is what OpenRig does.
+6. **At most 6 of the 16 slots can have a second amp capture.** Two slots using the same one still
+   count as two. Loading a 7th silently removes Amp 2 from another slot, so count before loading:
+   current song first, then as many parts of the next song as fit.
+   Cab 2 IRs and long IRs have the same rule with a limit of 4.
+7. **Any save on the pedal writes all 16 slots to flash**, temporary ones included. Auto-save is
+   paused only while we keep pinging. If the controller disconnects mid-gig and someone turns a
+   knob with auto-save on, the temporary songs overwrite the stored presets. So: keep auto-save
+   off, and keep an OpenRig backup.
+8. An empty slot that has been written can't be made empty again without a flash command. A
+   power-cycle does it.
+9. Uploading a capture to amp 1 also renames the slot.
+10. The per-slot "type memory" (`0x19`/`0x1A`: settings remembered for effect types a block had
+    before) is not carried by the state commands. It only matters for live type changes (`0x18`),
+    where a block may come back with settings from an earlier song. Send all four settings after
+    a live type change, or write the memory too.
+
+## Settings the pedal keeps twice (from the source)
+
+`dsp_sync_legacy_knobs_to_fx` in `dsp.c`: Amp 1's Input and the first three settings of block 5 also exist
+as "gain, bass, mid, treble" in the preset, and after every preset change those win over the block's own
+values. So both must be written alike (`tone_knobs_out`). Until 3.1, changes to them made on the
+touchscreen were heard, kept, and lost again when the part was loaded anew.
+
+## Dual-amp presets switch differently (from the source, not yet timed)
+
+`nam_plan.h`: the pedal has two amp engines. The gapless change (the new amp warms up while the old
+sound plays on) needs a free engine, so it does not apply when the new preset plays two captures.
+
+| Change to | What happens |
+|---|---|
+| A preset playing one capture, with an engine free | Old sound continues, then 8 ms out, 10 ms in |
+| Two captures, the same pair as now, in the same amp blocks | No reload: 8 ms out, set-up, 10 ms in |
+| Two captures, at least one different | 8 ms out, silent reload plus 8 ms hold, 10 ms in, with engines that are not warmed up. The source describes a muffled thump for this case |
+
+So songs should use one amp pair for all their parts, varying effects, levels and amp on/off, and
+change pairs between songs. An amp that is loaded but off costs no reload when it comes back on.
+
+**In the starting library this happens on every change between Clean and the rest:** "LP Vox/Match"
+(and the Test Trem sounds) plays two captures, all others play one other capture. Changes among Drive,
+Lead and Ambient, or between Clean and the Trem sounds, keep their amps and are plain fades.
+
+A second `0x27` while the pedal is still putting the last preset in place also takes the third row,
+whatever the presets. The web page's play buttons did that until 3.0.2.
+
+## Still open
+
+- 2026-12-13, the user: slightly more pop on part changes with WiFi on than off. The controller sends
+  the same messages either way. Suspect electrical noise from the radio, or a comparison of different
+  sounds. To tell: the same two parts with the same capture, WiFi on and off.
+
+- Length of the gap when changing to a different amp pair.
+
+- Pitch Glide: effect limit or CPU (see the listening test).
+- Master EQ: `64 64 64 42` raised no complaint by ear; not measured.
+- Power-cycle test with the firmware installed (phase 0, step 7). In RAM mode nothing can reach
+  flash, so the test means nothing yet.
+
+## OpenRig v1.5.11 (pedal firmware 1.3.68), checked 2026-12-14
+
+From the source (`reference/openrig-v1.5.11`, compared with v1.4.96), then on the pedal the same day
+from RAM (Step 1): `probe.py roundtrip` passed (every copy identical, including the 1.3.68 records
+and the controller's reset; loads ~90 ms with one capture, ~155 ms with two; CPU 85% with the
+dual-amp preset playing, was ~80%), and the user found `play.py` clean. Then installed with Step 3.
+
+**Unchanged:** every command the controller sends and its reply, except the two below; capture
+and IR formats and their conversion (the web page still makes the same bytes); `fx_curves.h`,
+`tempo.h`, `nam_plan.h`, `ptype.c`; amp and cab lists.
+
+**Changed, and what the controller does about it (3.5):**
+
+| Change | Effect on us | 3.5 |
+|---|---|---|
+| Stored-preset reply (`0x63`) is 55 bytes longer: Dynamic EQ (32), NAM calibration (9), extra EQ cuts (12), delay ducking, freeze motion, all before the 7 scalars | 3.4 refuses it: "isn't tested with this controller: songs are off" | Reads both layouts into the 1.3.60 layout the library keeps |
+| Three new per-slot records (`0x57` Dynamic EQ, `0x59` NAM calibration, `0x5B` per-block EQ cuts). Our slot writes don't touch them, and only clearing a slot (`0x4D`, writes flash) resets them | A part would play with whatever the slot's previous preset had: up to +-24 dB of NAM level, cuts on our master EQ | After every slot write: neutral Dynamic EQ and NAM calibration, and clears each EQ cut `0x5C` reports. RAM only |
+| `0x3F` takes two optional bytes (ducking, freeze motion) | None: with our 5 settings both go to their defaults on a slot that isn't playing | Unchanged |
+| Meters (`0x42`) 56 -> 60 bytes (Dynamic EQ bands) | 3.4 drops every meter message | Takes both |
+| Effect category 15, Dynamic EQ | 3.4: the web editor fails on it, the controller files it as the block's default type (tempo could write delay times into it) | Shown by name, not offered; its bands aren't kept |
+| Delay Feedback/Mix range wider, new delays start at ~370 ms | Existing delays come out slightly stronger | Listen to delay-heavy parts |
+| Each extra EQ block gets its own cuts instead of sharing the first EQ's | Our master EQ no longer picks up a part's EQ cuts | Better than before |
+| `#58`: no pop leaving a preset with two NAMs in a Y-split | May fix the Clean (two amps) to one-amp pops | Listen |
+
+Not kept yet (presets using them are copied without, and say so): Dynamic EQ bands, NAM Input
+Cal and Output mode, cuts of a second EQ, delay ducking, freeze motion.
+
+**Vetting on the pedal** (plan, "Keeping up with OpenRig"): with 3.5 on the controller and the
+pedal on the PC, OpenRig v1.5.11 Step 1 (RAM only), then `probe.py info`, `probe.py roundtrip`
+and `play.py` (they handle both versions). If good, Step 3, then the controller.

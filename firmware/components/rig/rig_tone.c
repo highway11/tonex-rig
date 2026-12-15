@@ -1,0 +1,190 @@
+#include "rig_tone.h"
+
+#include <math.h>
+#include <string.h>
+
+#include "openrig/tempo.h"
+
+const char *const TONE_DIV_NAME[TONE_DIVS] = { "As set in the sound", "1/4", "Dotted 1/8", "1/8", "1/8 triplet", "1/2" };
+
+uint8_t tone_category(int block, uint8_t model)
+{
+    static const uint8_t DEFAULT[ORL_BLOCKS] = { 1, 2, 3, 0, 0, 4, 6, 9, 10, 8, 5, 7, 0, 0 };   // fx.h
+    uint8_t def = DEFAULT[block], cat = model >> 3 & 0x0F;
+    if (def == 0) return 0;
+    return cat >= 1 && cat <= 15 ? cat : def;            // 15: Dynamic EQ (OpenRig 1.5, pedal 1.3.61)
+}
+
+static uint8_t tempo_kind(uint8_t cat)
+{
+    return cat == FX_DELAY ? TEMPO_KIND_DELAY : cat == FX_MOD1 ? TEMPO_KIND_MOD
+         : cat == FX_MOD2 ? TEMPO_KIND_MOD2 : TEMPO_KIND_NONE;
+}
+
+static tweak_t *tweak_find(tweak_t *list, int n, int block, int field)
+{
+    for (int i = 0; i < n; i++) if (list[i].block == block && list[i].field == field) return &list[i];
+    return NULL;
+}
+
+bool tweak_put(tweak_t *list, uint8_t *n, tweak_t t)
+{
+    if (t.block >= ORL_BLOCKS || t.field > TWEAK_P0 + 3 || t.value > 127) return false;
+    tweak_t *at = tweak_find(list, *n, t.block, t.field);
+    if (!at) {
+        if (*n == TWEAKS_MAX) return false;
+        at = &list[(*n)++];
+    }
+    *at = t;
+    return true;
+}
+
+void tweak_drop(tweak_t *list, uint8_t *n, int block, int field)
+{
+    tweak_t *at = tweak_find(list, *n, block, field);
+    if (at) *at = list[--*n];
+}
+
+void tone_tweak(orl_state_t *st, const tweak_t *list, int n)
+{
+    for (int i = 0; i < n; i++) {
+        uint8_t *fx = orl_fx(st, list[i].block);
+        if (fx[1] != list[i].model) continue;
+        if (list[i].field == TWEAK_ON) fx[0] = list[i].value != 0;
+        else fx[1 + list[i].field] = list[i].value;
+    }
+}
+
+static uint8_t division(const orl_state_t *st, int b, const tone_tempo_t *tempo)
+{
+    uint8_t kind = tempo_kind(tone_category(b, orl_fx_c(st, b)[1])), d = tempo_div_valid(st->b[ORL_ST_TEMPO_DIV + b]);
+    if (kind == TEMPO_KIND_NONE) return TEMPO_FREE;
+    if (kind == TEMPO_KIND_DELAY) {
+        if (tempo->delay_div) return tempo_div_valid(tempo->delay_div);
+        if (d == TEMPO_FREE && tempo->tapped) return TEMPO_QUARTER;
+    }
+    return d;
+}
+
+bool tone_follows_tempo(const orl_state_t *st, int block, const tone_tempo_t *tempo)
+{
+    return division(st, block, tempo) != TEMPO_FREE;
+}
+
+void tone_tempo(orl_state_t *st, const tone_tempo_t *tempo)
+{
+    for (int b = 0; b < ORL_BLOCKS; b++) {
+        uint8_t *fx = orl_fx(st, b), d = division(st, b, tempo);
+        if (d != TEMPO_FREE) fx[2] = tempo_block_p0(tempo_kind(tone_category(b, fx[1])), fx[1] & 7, 1, d, tempo->bpm_x10);
+        st->b[ORL_ST_TEMPO_DIV + b] = TEMPO_FREE;
+    }
+}
+
+// Equal bands pass the signal unchanged (fx_process_eq in fx.c); Presence does so at 42.
+const uint8_t MASTER_FLAT[MASTER_BANDS] = { 64, 64, 64, 42 };
+
+float master_eq_db(int band, uint8_t value)
+{
+    float n = value / 127.0f;
+    float gain = band == 3 ? 0.5f + n * 1.5f : n <= 0.5f ? 0.25f + n * 1.5f : 1.0f + (n - 0.5f) * 3.0f;
+    return 20.0f * log10f(gain);
+}
+
+static bool on_a_knob(const orl_state_t *st, int block)      // the pedal's own knobs: { block, setting } pairs
+{
+    for (int i = 0; i < 12; i += 2) if (st->b[ORL_ST_KNOB_MAP + i] == block) return true;
+    for (int i = 0; i < 4; i += 2) if (st->b[ORL_ST_KNOB_MAIN + i] == block) return true;
+    return false;
+}
+
+int tone_master_eq(orl_state_t *st, const uint8_t eq[MASTER_BANDS], uint16_t keep)
+{
+    // Least missed first. Block 5 last: the pedal's Bass, Mid and Treble knobs write to it.
+    static const uint8_t TRY[] = { 10, 11, 6, 1, 9, 0, 2, 8, 7, 5 };
+    // The low and high cut belong to every EQ in the preset: ours would apply them once more.
+    if (st->b[ORL_ST_EQ_CUT] != 0 || st->b[ORL_ST_EQ_CUT + 1] != 127) return -1;
+    for (size_t i = 0; i < sizeof(TRY); i++) {
+        const int b = TRY[i];
+        uint8_t *fx = orl_fx(st, b), *order = st->b + ORL_ST_ORDER;
+        if (fx[0] || keep >> tone_category(b, fx[1]) & 1 || on_a_knob(st, b)) continue;
+        uint8_t *at = memchr(order, b, ORL_BLOCKS);
+        if (!at) continue;
+        memmove(at, at + 1, order + ORL_BLOCKS - 1 - at);
+        order[ORL_BLOCKS - 1] = b;
+        fx[0] = memcmp(eq, MASTER_FLAT, MASTER_BANDS) != 0;
+        fx[1] = FX_EQ << 3;
+        memcpy(fx + 2, eq, MASTER_BANDS);
+        st->b[ORL_ST_LANES + b] = 3;                         // after the two amp paths merge
+        st->b[ORL_ST_TEMPO_DIV + b] = 0;
+        return b;
+    }
+    return -1;
+}
+
+void tone_knobs_in(orl_state_t *st)
+{
+    const uint8_t *k = st->b + ORL_ST_SCALARS;       // gain, bass, mid, treble
+    orl_fx(st, 3)[2] = k[0];
+    memcpy(orl_fx(st, 5) + 2, k + 1, 3);
+}
+
+void tone_knobs_out(orl_state_t *st)
+{
+    uint8_t *k = st->b + ORL_ST_SCALARS;
+    k[0] = orl_fx(st, 3)[2];
+    memcpy(k + 1, orl_fx(st, 5) + 2, 3);
+}
+
+bool tone_ok(const orl_state_t *st)
+{
+    uint8_t n[FX_CATS] = { 0 }, rotary = 0;
+    uint16_t seen = 0;
+    for (int i = ORL_ST_ORDER; i < ORL_STATE_LEN; i++) if (st->b[i] > 127) return false;
+    for (int b = 0; b < ORL_BLOCKS; b++) {
+        const uint8_t *fx = orl_fx_c(st, b), at = st->b[ORL_ST_ORDER + b];
+        const uint8_t cat = tone_category(b, fx[1]);
+        if (at >= ORL_BLOCKS || fx[0] > 1 || st->b[ORL_ST_LANES + b] > 3) return false;
+        seen |= (uint16_t)(1u << at);
+        if (cat == 0 ? fx[1] > 16 : fx_model_name(cat, fx[1] & 7)[0] == '?') return false;
+        n[cat]++;
+        rotary += cat == FX_MOD2 && (fx[1] & 7) == 5;
+    }
+    return seen == (1u << ORL_BLOCKS) - 1 && n[FX_DELAY] <= 2 && n[FX_REVERB] <= 2 && n[FX_PITCH] <= 2 && n[FX_MOD1] <= 2
+        && n[FX_FREEZE] <= 1 && n[FX_FEEDBACK] <= 1 && n[FX_ACOUSTIC] <= 1 && rotary <= 2;
+}
+
+uint64_t tone_hash(uint64_t h, const void *d, size_t n)
+{
+    const uint8_t *p = d;
+    while (n--) h = (h ^ *p++) * 0x100000001B3ull;
+    return h;
+}
+
+uint64_t tone_key(const tone_t *t, const orl_state_t *s)
+{
+    // Skip the slot number, "capture loaded" flags and the pedal's BPM: they are not the sound.
+    uint64_t h = tone_hash(TONE_HASH_START, s->b + ORL_ST_ORDER, 125 - ORL_ST_ORDER);
+    h = tone_hash(h, s->b + ORL_ST_MICS, 197 - ORL_ST_MICS);
+    h = tone_hash(h, s->b + ORL_ST_KNOB_MAIN, 9);
+    h = tone_hash(h, s->b + ORL_ST_MTAP, 266 - ORL_ST_MTAP);
+    h = tone_hash(h, s->b + ORL_ST_SCALARS, 7);
+    for (int k = 0; k < ORL_KINDS; k++) {
+        uint64_t a = t->asset[k].a.present ? t->asset[k].hash : 0;
+        h = tone_hash(h, &a, sizeof(a));
+    }
+    return h ? h : 1;
+}
+
+uint64_t tone_base(const tone_t *t, const orl_state_t *s)
+{
+    orl_state_t x = *s;
+    for (int b = 0; b < ORL_BLOCKS; b++) {
+        uint8_t *fx = orl_fx(&x, b);
+        fx[0] = 0;
+        memset(fx + 2, 0, 4);
+    }
+    memset(x.b + ORL_ST_SCALARS, 0, 4);                  // copies of block settings
+    memset(x.b + ORL_ST_SPLIT + 2, 0, 5);                // crossover, levels, pans; not 7, the phase
+    x.b[ORL_ST_SPLIT + 8] = 0;                           // blend
+    return tone_key(t, &x);
+}

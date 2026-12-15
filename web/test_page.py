@@ -1,0 +1,875 @@
+"""Uses the page in a real browser (Edge) against web/dev.py.
+
+tools/probe/.venv/Scripts/python.exe -m pytest -q web      pictures: web/out
+"""
+import base64
+import json
+import struct
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+from playwright.sync_api import expect, sync_playwright
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import dev  # noqa: E402
+
+OUT = HERE / "out"
+OUT.mkdir(exist_ok=True)
+expect.set_options(timeout=5000)
+
+
+@pytest.fixture(scope="session")
+def browser():
+    with sync_playwright() as p:
+        b = p.chromium.launch(channel="msedge")
+        yield b
+        b.close()
+
+
+@pytest.fixture
+def page(browser):
+    server = dev.serve(0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, accept_downloads=True)
+    pg = ctx.new_page()
+    pg.url0 = f"http://localhost:{server.server_port}/"
+    errors = []
+    pg.on("pageerror", lambda e: errors.append(str(e)))
+    pg.on("console", lambda m: errors.append(m.text) if m.type == "error" and "Failed to load resource" not in m.text else None)
+    pg.accept = lambda d: d.accept()
+    pg.on("dialog", pg.accept)
+    pg.goto(pg.url0 + "#123456")
+    expect(pg.get_by_role("button", name="Songs")).to_be_visible()
+    yield pg
+    assert errors == []
+    ctx.close()
+    server.shutdown()
+
+
+def saved(page):
+    expect(page.locator("#now span").nth(1)).to_have_text("Saved")
+
+
+def song(name):
+    return next(s for s in dev.S["lib"]["songs"] if s["name"] == name)
+
+
+def open_song(page, name):
+    page.get_by_role("button", name="Songs", exact=True).click()
+    page.get_by_role("searchbox").fill(name)
+    page.get_by_role("button", name=name, exact=True).click()
+
+
+def test_code(page):
+    assert page.url == page.url0                       # the code doesn't stay in the address
+    page.evaluate("localStorage.clear()")
+    page.goto(page.url0)
+    page.get_by_label("Code").fill("111111")
+    page.get_by_role("button", name="Connect").click()
+    expect(page.get_by_text("That isn't the code")).to_be_visible()
+    page.screenshot(path=OUT / "code.png")
+    page.get_by_label("Code").fill("123456")
+    page.get_by_role("button", name="Connect").click()
+    expect(page.get_by_role("searchbox")).to_be_visible()
+
+
+def test_edit_song(page):
+    page.screenshot(path=OUT / "songs.png")
+    open_song(page, "Are You Gonna Be My Girl")
+    page.screenshot(path=OUT / "song.png", full_page=True)
+    page.get_by_label("Tempo").fill("209.5")
+    page.get_by_label("Delay time").select_option("Dotted 1/8")
+    page.get_by_label("Name of the part").nth(1).fill("Solo – café")
+    page.get_by_role("button", name="Add a part").click()          # right from the field: the click must count
+    saved(page)
+    s = song("Are You Gonna Be My Girl")
+    assert (s["bpm"], s["delay"]) == (209.5, 2) and [p["name"] for p in s["parts"]] == ["Main Sound", "Solo - cafe", "Part 3"]
+    # its buttons: tap, delay, glide, part 1, part 2, nothing. Moving and removing parts takes them along.
+    assert s["buttons"] == [2, 0, 3, 9, 4, 8, 1, 0, 1, 1, 0, 0]
+    page.get_by_label("Bottom right").select_option("Part 3")
+    page.get_by_role("button", name="Move Part 3 up").click()
+    saved(page)
+    s = song("Are You Gonna Be My Girl")
+    assert s["buttons"][6:] == [1, 0, 1, 2, 1, 1] and s["parts"][1]["name"] == "Part 3"
+    page.get_by_role("button", name="Remove Main Sound").click()
+    saved(page)
+    assert song("Are You Gonna Be My Girl")["buttons"][6:] == [0, 0, 1, 1, 1, 0]
+    page.get_by_role("button", name="Standard layout").click()
+    saved(page)
+    assert "buttons" not in song("Are You Gonna Be My Girl")
+    page.get_by_label("Sound of Part 3", exact=True).select_option("Lead Boost")
+    saved(page)
+    s = song("Are You Gonna Be My Girl")
+    assert next(t["name"] for t in dev.S["tones"] if t["id"] == s["parts"][0]["tone"]) == "Lead Boost"
+
+
+def test_new_duplicate_delete(page):
+    page.get_by_role("button", name="New song").click()
+    page.get_by_label("Name of the song").fill("Aaa")
+    page.get_by_label("Tempo").click()
+    page.get_by_role("button", name="Duplicate").click()
+    saved(page)
+    assert song("Aaa (copy)")["id"] != song("Aaa")["id"]
+    page.get_by_role("button", name="Play", exact=True).click()
+    expect(page.locator("#now span").first).to_contain_text("Playing: Aaa (copy), Main")
+    before = song("Can't Stop This Feeling")["id"]
+    assert before in dev.S["lib"]["sets"][0]["songs"]
+    open_song(page, "Can't Stop This Feeling")
+    page.get_by_role("button", name="Delete", exact=True).click()
+    saved(page)
+    assert before not in dev.S["lib"]["sets"][0]["songs"] and all(s["id"] != before for s in dev.S["lib"]["songs"])
+
+
+def test_setlist(page):
+    page.get_by_role("button", name="Setlists").click()
+    page.get_by_role("button", name=dev.S["lib"]["sets"][0]["name"]).click()
+    page.screenshot(path=OUT / "setlist.png")
+    was = list(dev.S["lib"]["sets"][0]["songs"])
+    grip = page.locator(".grip")
+    a, b = grip.nth(0).bounding_box(), grip.nth(3).bounding_box()
+    page.mouse.move(a["x"] + 5, a["y"] + 15)
+    page.mouse.down()
+    for i in range(1, 11):
+        page.mouse.move(a["x"] + 5, a["y"] + 15 + (b["y"] + 10 - a["y"]) * i / 10)
+    page.mouse.up()
+    saved(page)
+    assert dev.S["lib"]["sets"][0]["songs"] == was[1:4] + was[:1] + was[4:]
+    page.get_by_label("Add a song").select_option(index=1)
+    page.get_by_role("button", name="Add a break").click()
+    page.get_by_role("button", name="Duplicate").click()
+    saved(page)
+    sets = dev.S["lib"]["sets"]
+    assert len(sets) == 2 and len(sets[0]["songs"]) == len(was) + 2 and sets[1]["songs"] == sets[0]["songs"]
+    page.get_by_role("button", name="Delete", exact=True).click()
+    saved(page)
+    assert len(dev.S["lib"]["sets"]) == 1
+
+
+def test_changed_on_the_controller(page):
+    open_song(page, "Jolene")
+    page.evaluate("document.activeElement.blur()")
+    song("Jolene")["bpm"] = 99
+    dev.S["rev"] += 1
+    expect(page.get_by_label("Tempo")).to_have_value("99")         # followed
+    page.evaluate("paused = true")
+    song("Jolene")["bpm"] = 98
+    dev.S["rev"] += 1
+    page.get_by_label("Tempo").fill("150")
+    page.get_by_label("Delay time").focus()
+    expect(page.get_by_text("also changed on the controller")).to_be_visible()
+    assert song("Jolene")["bpm"] == 98                             # not overwritten
+    expect(page.get_by_label("Tempo")).to_have_value("98")
+
+
+def test_sounds(page):
+    page.get_by_role("button", name="Sounds").click()
+    page.screenshot(path=OUT / "sounds.png", full_page=True)
+    f = page.get_by_label("Name of the sound").nth(1)
+    f.fill("Solo sound")
+    f.press("Enter")
+    expect(page.get_by_role("button", name="Delete Solo sound")).to_be_visible()
+    f = page.get_by_label("Name of the sound").nth(0)
+    f.fill("Solo sound")
+    f.press("Enter")
+    expect(page.get_by_text("Another sound has that name")).to_be_visible()
+    page.get_by_role("button", name="Delete Solo sound").click()
+    expect(page.get_by_role("button", name="Delete Solo sound")).to_have_count(0)
+    page.get_by_label("Sound for Lead").select_option("Test Lead Glide")
+    saved(page)
+    assert dev.S["lib"]["roles"][2] == next(t["id"] for t in dev.S["tones"] if t["name"] == "Test Lead Glide")
+
+
+def test_backup_restore(page, tmp_path):
+    page.get_by_role("button", name="More").click()
+    expect(page.get_by_text("build aaaaaaaa")).to_be_visible()
+    page.screenshot(path=OUT / "more.png", full_page=True)
+    with page.expect_download(timeout=15000) as d:
+        page.get_by_role("button", name="Save a backup").click()
+    path = tmp_path / d.value.suggested_filename
+    d.value.save_as(path)
+    assert set(json.loads(path.read_text())["files"]) == set(dev.files())
+    page.get_by_role("button", name="OK").click()
+    good = json.dumps(dev.S["lib"])
+    song("Jolene")["name"] = "Changed since"
+    dev.S["rev"] += 1
+    page.get_by_role("button", name="More").click()
+    with page.expect_file_chooser() as c:
+        page.get_by_role("button", name="Restore one").click()
+    c.value.set_files(path)
+    expect(page.get_by_text("Restored.")).to_be_visible(timeout=30000)
+    assert json.dumps(dev.S["lib"]) == good and dev.S["restored"]["a0123456789abcdef"] == dev.files()["a0123456789abcdef"]
+
+
+@pytest.mark.parametrize("bad", [False, True])
+def test_update(page, tmp_path, bad):
+    dev.S["bad_update"] = bad
+    img = bytearray(200000)
+    img[0] = 0xE9
+    img[48:51], img[80:89], img[176:180] = b"9.9", b"tonex_rig", bytes.fromhex("12ab34cd")
+    good, other = tmp_path / "tonex_rig.bin", tmp_path / "other.bin"
+    good.write_bytes(img)
+    other.write_bytes(bytes(200000))
+
+    def choose(f):
+        with page.expect_file_chooser() as c:
+            page.get_by_role("button", name="Choose an update").click()
+        c.value.set_files(f)
+    page.get_by_role("button", name="More").click()
+    choose(other)
+    expect(page.get_by_text("isn't an update for this controller")).to_be_visible()
+    choose(good)
+    expect(page.get_by_text("went back to the old one" if bad else "build 12ab34cd is installed")).to_be_visible(timeout=30000)
+
+
+def test_wifi(page):
+    page.get_by_role("button", name="More").click()
+    page.get_by_role("button", name="Look for networks").click()
+    page.get_by_role("button", name='It\'s a "test" <b>').click()
+    page.get_by_label("Password").fill("secret123")
+    page.get_by_role("button", name="Save and join").click()
+    expect(page.get_by_text("Joining")).to_be_visible()
+    assert dev.S["home"] == 'It\'s a "test" <b>'
+
+
+# ---- the sound editor
+
+def tone(name):
+    return next(t for t in dev.S["tones"] if t["name"] == name)
+
+
+def heard(page):                                   # what the controller was last told to play
+    while page.evaluate("sending || again"):
+        page.wait_for_timeout(20)
+    return bytes.fromhex(dev.S["edit"]["st"])
+
+
+def block(page, b):
+    return page.locator(f'li[data-block="{b}"]')
+
+
+def drag(page, b, to):
+    a, z = block(page, b).locator(".grip").bounding_box(), to.bounding_box()
+    page.mouse.move(a["x"] + 8, a["y"] + 12)
+    page.mouse.down()
+    for i in range(1, 11):
+        page.mouse.move(a["x"] + 8, a["y"] + 12 + (z["y"] + z["height"] - 4 - a["y"] - 12) * i / 10)
+    page.mouse.up()
+
+
+def open_sound(page, name):
+    page.get_by_role("button", name="Sounds", exact=True).click()
+    page.get_by_role("button", name="Edit " + name, exact=True).click()
+    expect(page.get_by_role("heading", name=name)).to_be_visible()
+
+
+def test_sound_settings(page):
+    open_sound(page, "Lead Boost")
+    old = bytes.fromhex(tone("Lead Boost")["st"])
+    assert heard(page) == old and dev.S["edit"]["hear"]
+    page.screenshot(path=OUT / "editor.png", full_page=True)
+    block(page, 7).locator(".name").click()                        # the delay
+    page.screenshot(path=OUT / "editor_block.png")
+    s = page.get_by_role("slider", name="Feedback")
+    s.fill(str(old[18 + 42 + 3] + 3))
+    st = heard(page)
+    assert st[18 + 42 + 3] == old[18 + 42 + 3] + 3 and st[:60] == old[:60] and tone("Lead Boost")["st"] == old.hex()
+    page.get_by_label("Kind of effect").select_option("Reverb")    # two are the limit, and one is there
+    st = heard(page)
+    assert (st[60 + 1], st[60 + 2]) == (10 << 3, 62)
+    block(page, 11).locator(".name").click()
+    page.get_by_label("Kind of effect").select_option("Reverb")
+    expect(page.get_by_text("can't run more than 2")).to_be_visible()
+    assert heard(page) == st
+    page.get_by_role("button", name="Undo").click()
+    page.get_by_role("button", name="Turn off Reverb", exact=False).click()
+    assert heard(page)[18 + 48] == 0
+    page.get_by_role("button", name="Undo").click()
+    page.get_by_role("button", name="Undo").click()                # the slider
+    assert heard(page) == old
+    expect(page.get_by_role("button", name="Save", exact=True)).to_be_disabled()
+
+
+def test_sound_tempo(page):                                        # the song playing: Can't Stop This Feeling, 113 BPM
+    open_sound(page, "Lead Boost")
+    field = page.get_by_label("Tempo (BPM)")
+    expect(field).to_have_value("113")
+    expect(page.locator(".tempo .small")).to_have_text("the song's")
+    field.fill("90.5")
+    field.press("Tab")
+    expect(page.get_by_role("button", name="Back to the song's tempo")).to_be_visible()
+    assert dev.S["tempo"] == (5, 90.5)
+    expect(page.locator(".tempo .small")).to_have_text("for now")
+    page.screenshot(path=OUT / "editor_tempo.png")
+    page.get_by_role("button", name="Back to the song's tempo").click()
+    expect(field).to_have_value("113")
+    assert dev.S["tempo"] is None
+    field.fill("500")
+    field.press("Tab")
+    expect(page.get_by_text("between 20 and 400")).to_be_visible()
+    expect(field).to_have_value("113")
+    assert dev.S["tempo"] is None
+    for _ in range(5):                                             # 0.5 s apart: about 120
+        page.get_by_role("button", name="Tap the tempo").click()
+        page.wait_for_timeout(500)
+    assert 100 <= dev.S["tempo"][1] <= 125
+    page.get_by_role("button", name="Make it the tempo of Can't Stop This Feeling").click()
+    expect(page.get_by_role("button", name="Back to the song's tempo")).to_have_count(0)
+    saved(page)
+    assert 100 <= song("Can't Stop This Feeling")["bpm"] <= 125 and dev.S["tempo"] is None
+
+
+def test_sound_order_and_paths(page):
+    open_sound(page, "Ambient Stereo")
+    old = heard(page)
+    assert old[116] == 0 and list(old[4:18])[:3] == [0, 1, 9]
+    drag(page, 0, block(page, 9))
+    assert list(heard(page)[4:18])[:3] == [1, 9, 0] and heard(page)[102:116] == old[102:116]
+    page.get_by_label("Paths").select_option("Two paths, each with the full sound")
+    expect(page.get_by_text("Path B", exact=True)).to_be_visible()
+    page.screenshot(path=OUT / "editor_paths.png", full_page=True)
+    drag(page, 0, page.locator('li[data-lane="2"]'))
+    st = heard(page)
+    assert st[116] == 1 and st[102] == 2
+    page.get_by_role("button", name="Pan A left and B right").click()
+    assert list(heard(page)[121:123]) == [12, 115]
+    expect(page.get_by_role("slider", name="B pan")).to_have_value("115")
+    page.get_by_role("button", name="Centre both").click()
+    assert list(heard(page)[121:123]) == [64, 64]
+    page.get_by_role("button", name="Undo").click()
+    assert list(heard(page)[121:123]) == [12, 115]
+    page.locator(".card", has=page.get_by_label("Paths")).screenshot(path=OUT / "editor_mixer.png")
+    page.get_by_role("slider", name="B pan").fill("127")
+    page.get_by_label("Paths").select_option("Two paths: lows to A, highs to B")
+    st = heard(page)
+    assert (st[116], st[117], st[122]) == (1, 1, 127)
+
+
+def test_sound_amps_and_cabs(page):
+    open_sound(page, "Lead Boost")
+    vox = tone("LP Vox/Match")["a"]
+    block(page, 4).locator(".name").click()
+    page.get_by_label("Type").select_option(dev.S["captures"][vox[1]][1])
+    st = heard(page)
+    assert dev.S["edit"]["a"][1] == vox[1] and st[42] == 1 and st[43] == 0
+    page.get_by_label("Type").select_option("Roland JC-120 Jazz Chorus (Pristine Solid-State)")
+    st = heard(page)
+    assert dev.S["edit"]["a"][1] == "" and list(st[42:48]) == [1, 3, 40, 48, 72, 64]
+    page.get_by_label("Type").select_option("None")
+    assert heard(page)[42] == 0
+    block(page, 13).locator(".name").click()
+    assert "Long cab" not in page.get_by_label("Type").inner_text()
+    page.get_by_label("Type").select_option("Short cab")
+    heard(page)
+    block(page, 12).locator(".name").click()
+    page.get_by_label("Type").select_option("Long cab")
+    heard(page)
+    assert dev.S["edit"]["a"][2:] == ["1111111111111111", ""]
+
+
+def test_sound_for_one_part(page):
+    open_song(page, "Jolene")
+    p = song("Jolene")["parts"][0]
+    trem = tone("Test Tremolo")
+    p["tweaks"] = [11, bytes.fromhex(trem["st"])[18 + 67], 2, 99]
+    dev.S["rev"] += 1
+    expect(page.get_by_text("Has settings of its own")).to_be_visible()
+    page.evaluate("document.activeElement.blur()")
+    page.get_by_role("button", name="Edit the sound of Trem").click()
+    expect(page.get_by_text("Includes the settings")).to_be_visible()
+    assert heard(page)[18 + 66 + 3] == 99
+    page.remove_listener("dialog", page.accept)
+    page.once("dialog", lambda d: d.accept("Jolene Trem"))
+    page.get_by_role("button", name="Save for this part only").click()
+    expect(page.get_by_role("heading", name="Jolene Trem")).to_be_visible()
+    saved(page)
+    p = song("Jolene")["parts"][0]
+    assert p["tone"] == tone("Jolene Trem")["id"] and "tweaks" not in p and tone("Test Tremolo") == trem
+    assert bytes.fromhex(tone("Jolene Trem")["st"])[18 + 66 + 3] == 99
+    page.get_by_role("button", name="Back").click()                # nothing unsaved: no question asked
+    expect(page.get_by_label("Name of the song")).to_have_value("Jolene")
+    page.wait_for_timeout(200)
+    assert dev.S["edit"] is None
+
+
+def test_sound_save_compare_and_leave(page):
+    open_sound(page, "Lead Boost")
+    old = tone("Lead Boost")["st"]
+    block(page, 2).locator(".top button").last.click()             # drive off
+    page.get_by_role("button", name="Compare").click()
+    assert heard(page).hex() == old
+    page.get_by_role("button", name="Compare").click()
+    assert heard(page)[18 + 12] == 0
+    dev.S["edit"]["hear"] = False                                  # a footswitch was pressed
+    page.get_by_role("button", name="Hear it").click()
+    assert heard(page)[18 + 12] == 0 and dev.S["edit"]["hear"]
+    page.remove_listener("dialog", page.accept)
+    page.once("dialog", lambda d: d.dismiss())
+    page.get_by_role("button", name="Songs", exact=True).click()
+    expect(page.get_by_role("heading", name="Lead Boost")).to_be_visible()
+    page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.get_by_text("Saved", exact=True).last).to_be_visible()
+    page.get_by_role("button", name="Songs", exact=True).click()
+    expect(page.get_by_role("searchbox")).to_be_visible()
+    assert bytes.fromhex(tone("Lead Boost")["st"])[18 + 12] == 0
+
+
+# ---- adding files
+
+def starter_weights(name):                         # (hash, bytes) of the amp 1 capture of a starter sound
+    raw, at = (dev.LIB / "starter.bin").read_bytes(), 0
+    while raw[at + 1:at + 25].rstrip(b"\0").decode() != name:
+        at += 300
+        for _ in range(4):
+            at += 31 + struct.unpack("<H", raw[at + 1:at + 3])[0]
+    data = raw[at + 331:at + 331 + 7484]
+    return dev.fnv(bytes(4), data), data
+
+
+DILATIONS = [1, 3, 7, 17, 41, 101, 239] * 2 + [1, 13] + [1, 3, 7, 17, 41, 101, 239]
+
+
+def nam(data, **layer):                            # as TONE3000 writes it: in a container, after the big model
+    small = {"architecture": "WaveNet", "sample_rate": 48000, "weights": list(struct.unpack("<1871f", data)),
+             "config": {"layers": [{"input_size": 1, "channels": 3, "bottleneck": 3, "dilations": DILATIONS,
+                                    "kernel_sizes": [6] * 14 + [15] * 2 + [6] * 7, "head": {"kernel_size": 16},
+                                    "head1x1": {"active": False}, "layer1x1": {"active": True},
+                                    "activation": [{"type": "LeakyReLU", "negative_slope": 0.01}] * 23, "gating_mode": ["none"] * 23,
+                                    **layer}]}}
+    big = {"architecture": "WaveNet", "weights": [0.0] * 100, "config": {"layers": [{"channels": 8}]}}
+    return json.dumps({"architecture": "SlimmableContainer", "metadata": {"name": "Nice Amp", "loudness": -21.5},
+                       "config": {"submodels": [{"model": big}, {"model": small}]}}).encode()
+
+
+def changed(data, n):                              # another capture: the hash differs
+    return struct.pack("<f", n) + data[4:]
+
+
+def wav(samples, rate=48000, channels=1):
+    d = b"".join(struct.pack("<h", s) * channels for s in samples)
+    return b"RIFF" + struct.pack("<I", 36 + len(d)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, channels, rate, rate * 2 * channels, 2 * channels, 16) \
+        + b"data" + struct.pack("<I", len(d)) + d
+
+
+def add(page, button, *files):
+    with page.expect_file_chooser() as c:
+        page.get_by_role("button", name=button).click()
+    c.value.set_files([{"name": n, "mimeType": "application/octet-stream", "buffer": b} for n, b in files])
+
+
+def row(page, name):
+    return page.locator("li.block").filter(has=page.get_by_label("Add " + name, exact=True))
+
+
+def test_add_files(page):
+    h, data = starter_weights("LP Vox/Match")
+    page.get_by_role("button", name="Sounds", exact=True).click()
+    short, long = [0] * 20 + [30000, -9000] + [0] * 500, [0] * 20 + [30000] + ([4000] * 8 + [-4000] * 8) * 300
+    add(page, "Add files", ("model-123-Nice-Amp.nam", nam(changed(data, 0.5))), ("Known.nam", nam(data)), ("old.nam", nam(data, channels=8)),
+        ("A very long name of a cab 01.wav", wav(short)), ("A very long name of a cab 02.wav", wav(long, 96000, 2)),
+        ("song.wav", wav([0, 9] * 300000)), ("pack.zip", b"PK"), ("broken.nam", b"{"))
+    expect(page.get_by_role("heading", name="Add to the controller")).to_be_visible()
+    page.screenshot(path=OUT / "import.png", full_page=True)
+    expect(page.get_by_text('You have this one already: "DMBL TD 1 OD 1"')).to_be_visible()
+    for why in ("of a kind the pedal can't run", "that is a recording", "Unpack the zip", "damaged"):
+        expect(page.get_by_text(why)).to_be_visible()
+    row(page, "A very long..f a cab 02").get_by_role("combobox").select_option("1")
+    row(page, "A very long..f a cab 01").get_by_label("Name", exact=True).fill("My cab – é")
+    page.get_by_role("button", name="Add", exact=True).click()
+    expect(page.get_by_text("Added: 3 captures.")).to_be_visible()
+    page.get_by_role("button", name="OK").click()
+    new = {c[1]: c for c in dev.S["captures"].values() if c[0] in dev.S["data"]}
+    assert set(new) == {"Nice Amp", "My cab - e", "A very long..f a cab 02"}
+    amp, cab, full = new["Nice Amp"], new["My cab - e"], new["A very long..f a cab 02"]
+    assert amp[2:] == [7484, -21.5, 1] and dev.S["data"][amp[0]][4:] == changed(data, 0.5)
+    assert (cab[2], full[2]) == (2048, 4096)
+    pcm, scale = struct.unpack("<1024h", dev.S["data"][cab[0]][4:]), struct.unpack("<f", dev.S["data"][cab[0]][:4])[0]
+    assert pcm[4:6] == (32767, -9830) and not any(pcm[:4] + pcm[6:])          # the silence before it is cut to 4 samples
+    assert abs(sum((p * scale) ** 2 for p in pcm) ** 0.5 - 0.85) < 1e-4
+    expect(page.get_by_label("Name of the capture").first).to_be_visible()
+    page.screenshot(path=OUT / "captures.png", full_page=True)
+
+
+def test_rename_and_delete_a_capture(page):
+    page.get_by_role("button", name="Sounds", exact=True).click()
+    expect(page.get_by_role("button", name="Delete capture DMBL TD 1 OD 1")).to_be_disabled()           # sounds use it
+    f = page.locator("li").filter(has=page.get_by_label("Delete capture Short cab")).get_by_label("Name of the capture")
+    f.fill("Tweed")
+    f.press("Enter")
+    page.get_by_role("button", name="Delete capture Tweed").click()
+    expect(page.get_by_role("button", name="Delete capture Tweed")).to_have_count(0)
+    assert "2222222222222222" not in dev.S["captures"]
+
+
+def test_load_into_the_sound_being_edited(page):
+    h, data = starter_weights("LP Vox/Match")
+    open_sound(page, "Lead Boost")
+    block(page, 4).locator(".name").click()
+    add(page, "Load a capture", ("amp.nam", nam(changed(data, 0.25))))
+    expect(page.get_by_text('Loaded "amp"')).to_be_visible()
+    st, key = heard(page), dev.S["edit"]["a"][1]
+    assert dev.S["captures"][key][1] == "amp" and st[42:44] == bytes([1, 0]) and st[45] == 96           # -21.5 to -18 dB
+    block(page, 12).locator(".name").click()
+    add(page, "Load a cab", ("amp.nam", nam(data)))
+    expect(page.get_by_text("This is an amp capture")).to_be_visible()
+    add(page, "Load a cab", ("V30.wav", wav([9000] + [4000, -4000] * 900)))
+    expect(page.get_by_text('Loaded "V30"')).to_be_visible()
+    heard(page)
+    assert dev.S["captures"][dev.S["edit"]["a"][2]][1:3] == ["V30", 2048]
+    page.get_by_label("Type").select_option("Long cab")
+    heard(page)
+    block(page, 13).locator(".name").click()
+    page.get_by_label("Type").select_option("Short cab")
+    expect(page.get_by_text("also takes the room of Cab 2")).to_be_visible()
+    assert dev.S["edit"]["a"][2:] == ["1111111111111111", ""]
+
+
+def preset(name, **more):
+    return {"name": name, "capture_path": None, "gain": 70, "bass": 60, "mid": 61, "treble": 62, "volume": 63, "color_idx": 2, "route_mode": 0,
+            "fx": [{"enabled": i in (3, 12), "model": 1 if i == 12 else 0, "p": [i, 2, 3, 4]} for i in range(14)], **more}
+
+
+def bundle(files=None, **what):
+    return json.dumps({"format": "tonex-one-open-bundle", "version": 1, "files": files or {}, **what}).encode()
+
+
+def test_openrig_files(page):
+    h, data = starter_weights("LP Vox/Match")
+    files = {"0011_x": {"filename": "Plexi.nam", "data_b64": base64.b64encode(nam(changed(data, 0.125))).decode()}}
+    newer = preset("From 1.5", nam_cal={"units": [{"in_cal_on": False, "out_mode": "Normalized", "in_db10": 0, "out_db10": -35},
+                                                   {"in_cal_on": False, "out_mode": "Raw", "in_db10": 0, "out_db10": 0}]},
+                   eq_cut_ext={"entries": [{"blk": 2, "lo_cc": 20, "hi_cc": 100, "lo_slope": 1, "hi_slope": 0}] +
+                               [{"blk": 127, "lo_cc": 0, "hi_cc": 127, "lo_slope": 0, "hi_slope": 0}] * 2},
+                   fx_tone={"dly_lo_cc": 0, "dly_hi_cc": 127, "rev_lo_cc": 0, "rev_hi_cc": 127, "flags": 0, "dly_duck_cc": 40, "frz_motion_cc": 0})
+    newer["fx"][9] = {"enabled": True, "model": 15 << 3, "p": [127, 64, 64, 0]}        # Dynamic EQ in the Reverb block
+    lists = [{"name": "Old", "slots": [preset("Other")]},
+             {"name": "Gig", "slots": [preset("Lead Boost", capture_path="embedded://0011_x", split={"enabled": True, "split_type": 1, "xover_cc": 5, "level_a": 6,
+                                       "level_b": 7, "pan_a": 8, "pan_b": 9, "flags": 1, "blend_cc": 10}), preset("Plain"), preset("Plain", volume=1),
+                                       preset("Gone", capture_path="C:\\x.nam"), {**preset(""), "fx": []}, newer]}]
+    page.get_by_role("button", name="Sounds", exact=True).click()
+    add(page, "Add files", ("my.txbackup", bundle(files, kind="full_backup", setlists=lists, active_setlist=1)))
+    expect(page.get_by_text("Replaces your sound with this name")).to_be_visible()
+    expect(page.get_by_text("Its amp 1 recording is missing from the file.")).to_be_visible()
+    expect(page.get_by_text("Copied without Dynamic EQ, NAM calibration, the cuts of a second EQ, delay ducking: newer")).to_be_visible()
+    expect(page.get_by_text("Copied without")).to_have_count(1)
+    page.screenshot(path=OUT / "import_openrig.png", full_page=True)
+    was, n = tone("Lead Boost")["id"], len(dev.S["tones"])
+    page.get_by_role("button", name="Add", exact=True).click()
+    expect(page.get_by_text("Added: 1 capture and 4 sounds.")).to_be_visible()
+    t, plain = tone("Lead Boost"), tone("Plain")
+    st = bytes.fromhex(t["st"])
+    assert bytes.fromhex(tone("From 1.5")["st"])[18 + 9 * 6:20 + 9 * 6] == bytes([1, 120])
+    assert t["id"] == was and len(dev.S["tones"]) == n + 3 and dev.S["captures"][t["a"][0]][1] == "Plexi"
+    assert st[268:275] == bytes([70, 60, 61, 62, 63, 2, 64]) and st[38] == 70 and st[50:53] == bytes([60, 61, 62])
+    assert st[116:125] == bytes([1, 1, 5, 6, 7, 8, 9, 1, 10]) and st[18 + 12 * 6:24 + 12 * 6] == bytes([1, 1, 12, 2, 3, 4])
+    assert plain["a"] == [starter_weights("Lead Boost")[0], "", "", ""]          # OpenRig's built-in capture
+    assert bytes.fromhex(tone("Plain (2)")["st"])[272] == 1
+    page.get_by_role("button", name="OK").click()
+    open_sound(page, "From 1.5")                    # a block type this page can show but doesn't offer
+    expect(page.get_by_text("Dynamic EQ").first).to_be_visible()
+
+
+# ---- the wide layout
+
+@pytest.fixture
+def wide(browser):
+    server = dev.serve(0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    ctx = browser.new_context(viewport={"width": 2048, "height": 1100})
+    pg = ctx.new_page()
+    pg.url0 = f"http://localhost:{server.server_port}/"
+    errors = []
+    pg.on("pageerror", lambda e: errors.append(str(e)))
+    pg.on("console", lambda m: errors.append(m.text) if m.type == "error" and "Failed to load resource" not in m.text else None)
+    pg.asked = []
+    pg.on("dialog", lambda d: (pg.asked.append(d.message), d.accept()))
+    pg.goto(pg.url0 + "#123456")
+    pg.get_by_role("button", name="Sounds", exact=True).click()
+    expect(pg.locator(".names li")).to_have_count(len(dev.S["tones"]))
+    yield pg
+    assert errors == []
+    ctx.close()
+    server.shutdown()
+
+
+def pick(page, name):
+    page.locator(".names button", has_text=name).first.click()
+    expect(page.get_by_role("heading", name=name, level=1)).to_be_visible()
+
+
+def tile(page, b):
+    return page.locator(f'.tile[data-block="{b}"]')
+
+
+def drag_tile(page, b, x, y):
+    r = tile(page, b).bounding_box()
+    page.mouse.move(r["x"] + 60, r["y"] + 50)
+    page.mouse.down()
+    for i in range(1, 13):
+        page.mouse.move(r["x"] + 60 + (x - r["x"] - 60) * i / 12, r["y"] + 50 + (y - r["y"] - 50) * i / 12)
+    page.mouse.up()
+
+
+def slide(page, name, v):
+    page.get_by_role("slider", name=name, exact=True).fill(str(v))
+
+
+def dots(page):
+    return [x.strip() for x in page.locator(".names li.changed span").all_inner_texts()]
+
+
+def test_wide_drafts(wide):
+    page = wide
+    page.screenshot(path=OUT / "desk_files.png")
+    pick(page, "Lead Boost")
+    old, other = tone("Lead Boost")["st"], tone("Ambient Stereo")["st"]
+    assert heard(page).hex() == old and dots(page) == []
+    tile(page, 7).locator(".face").click()
+    slide(page, "Feedback", 99)
+    assert heard(page)[18 + 45] == 99 and dots(page) == ["Lead Boost"]
+    pick(page, "Ambient Stereo")                                   # no question, and the other one plays
+    assert heard(page).hex() == other and dev.S["edit"]["id"] == tone("Ambient Stereo")["id"]
+    assert dots(page) == ["Lead Boost"] and tone("Lead Boost")["st"] == old
+    expect(page.get_by_role("slider", name="Feedback")).to_be_visible()                    # still the delay
+    page.reload()
+    page.get_by_role("button", name="Sounds", exact=True).click()
+    assert dots(page) == ["Lead Boost"]
+    dev.S["edit"] = None                                           # as after a restart of the controller
+    pick(page, "Lead Boost")
+    assert heard(page)[18 + 45] == 99
+    page.get_by_role("button", name="Undo").click()
+    assert heard(page).hex() == old and dots(page) == []
+    tile(page, 2).locator(".led").click()
+    page.get_by_role("button", name="Discard changes").click()
+    assert heard(page).hex() == old and dots(page) == []
+    tile(page, 2).locator(".led").click()
+    page.get_by_role("button", name="Songs", exact=True).click()
+    expect(page.get_by_role("searchbox")).to_be_visible()
+    page.wait_for_timeout(200)
+    assert dev.S["edit"] is None
+    page.get_by_role("button", name="Sounds", exact=True).click()
+    pick(page, "Lead Boost")
+    page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.get_by_role("button", name="Save", exact=True)).to_be_disabled()
+    assert dots(page) == [] and bytes.fromhex(tone("Lead Boost")["st"])[18 + 12] == 0
+    assert page.evaluate("localStorage.getItem('drafts')") == "{}" and page.asked == []
+
+
+def test_wide_stale_drafts(wide):
+    page = wide
+    for name in ("Lead Boost", "Ambient Stereo", "Test Tremolo"):
+        pick(page, name)
+        tile(page, 2).locator(".led").click()
+        heard(page)
+    pick(page, "LP Vox/Match")
+    a, b, c = (tone(n) for n in ("Lead Boost", "Ambient Stereo", "Test Tremolo"))
+    a.update(st=c["st"])                                           # changed on the controller: the draft stays
+    b.update(st=c["st"], name="Another one")                       # another sound with this number: it doesn't
+    dev.S["tones"].remove(c)
+    dev.S["rev"] += 1
+    expect(page.locator(".names li")).to_have_count(len(dev.S["tones"]))
+    page.evaluate("document.activeElement.blur()")
+    pick(page, "Lead Boost")
+    expect(page.get_by_text("also changed somewhere else")).to_be_visible()
+    assert dots(page) == ["Another one", "Lead Boost"] or dots(page) == ["Lead Boost", "Another one"]
+    pick(page, "Another one")
+    assert heard(page).hex() == b["st"] and dots(page) == ["Lead Boost"]
+
+
+def test_wide_keys_and_search(wide):
+    page = wide
+    names = [t["name"] for t in dev.S["tones"]]
+    pick(page, names[0])
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("ArrowDown")
+    expect(page.get_by_role("heading", name=names[2], level=1)).to_be_visible()
+    heard(page)
+    assert dev.S["edit"]["id"] == dev.S["tones"][2]["id"]
+    page.keyboard.press("ArrowUp")
+    expect(page.get_by_role("heading", name=names[1], level=1)).to_be_visible()
+    page.get_by_label("Search sounds").fill("ambient")
+    page.keyboard.press("ArrowDown")
+    expect(page.get_by_role("heading", name="Ambient Stereo", level=1)).to_be_visible()
+    slider = page.get_by_role("slider").first                      # on a slider they change its value
+    v = int(slider.input_value())
+    slider.focus()
+    page.keyboard.press("ArrowUp")
+    expect(page.get_by_role("slider").first).to_have_value(str(v + 1))
+    expect(page.get_by_role("heading", name="Ambient Stereo", level=1)).to_be_visible()
+
+
+def test_wide_order_and_paths(wide):
+    page = wide
+    pick(page, "Ambient Stereo")
+    old = heard(page)
+    page.screenshot(path=OUT / "desk_one_path.png")
+    assert page.locator(".lane").inner_text().startswith("Input")
+    assert list(old[4:18])[:3] == [0, 1, 9]
+    r = tile(page, 9).bounding_box()
+    drag_tile(page, 0, r["x"] + r["width"] - 10, r["y"] + 30)
+    assert list(heard(page)[4:18])[:3] == [1, 9, 0] and heard(page)[102:116] == old[102:116]
+    page.get_by_label("Paths").select_option("Two paths, each with the full sound")
+    page.get_by_role("button", name="Pan A left and B right").click()
+    assert list(heard(page)[121:123]) == [12, 115]
+    page.screenshot(path=OUT / "desk_paths.png")
+    page.set_viewport_size({"width": 1280, "height": 720})
+    page.screenshot(path=OUT / "desk_small.png", full_page=True)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.set_viewport_size({"width": 2048, "height": 1100})
+    r = page.locator('.lane[data-lane="2"]').bounding_box()
+    drag_tile(page, 0, r["x"] + r["width"] - 30, r["y"] + 40)
+    st = heard(page)
+    assert st[102] == 2 and sorted(st[4:18]) == list(range(14))
+    expect(page.locator('.lane[data-lane="2"] .tile').last).to_have_attribute("data-block", "0")
+    for b in [int(x) for x in page.locator('.lane[data-lane="1"] .tile').evaluate_all("l => l.map(x => x.dataset.block)")]:
+        r = page.locator('.lane[data-lane="3"]').bounding_box()
+        drag_tile(page, b, r["x"] + r["width"] - 30, r["y"] + 40)  # until path A is empty
+        assert heard(page)[102 + b] == 3
+    r = page.locator('.lane[data-lane="1"]').bounding_box()
+    drag_tile(page, 3, r["x"] + 300, r["y"] + 40)
+    assert heard(page)[102 + 3] == 1
+    assert page.locator(".lane .nodes").last.locator(".node").last.inner_text().startswith("Output")
+
+
+def test_wide_master_eq(wide):
+    page = wide
+    pick(page, "Lead Boost")
+    before = heard(page)
+    master = page.locator("button.node", has_text="Master EQ")
+    expect(master).to_contain_text("Flat")
+    master.click()
+    slide(page, "Treble", 80)
+    slide(page, "Bass", 50)
+    expect(master).to_contain_text("On")
+    page.wait_for_timeout(300)
+    assert dev.S["eq"] == [50, 64, 80, 42] and heard(page) == before and dots(page) == []
+    page.screenshot(path=OUT / "desk_master.png")
+    dev.S["eq"][1] = 90                                            # on the touchscreen
+    expect(page.get_by_role("slider", name="Mid")).to_have_value("90")
+    dev.S["fits"] = False
+    expect(page.get_by_text("doesn't reach it")).to_be_visible()
+    expect(master).to_contain_text("No room")
+    slide(page, "Presence", 60)
+    page.get_by_role("button", name="Make the master EQ flat").click()
+    expect(master).to_contain_text("Flat")
+    page.wait_for_timeout(300)
+    assert dev.S["eq"] == [64, 64, 64, 42]
+
+
+def test_wide_for_one_part(wide):
+    page = wide
+    p = song("Jolene")["parts"][0]
+    p["tweaks"] = [11, bytes.fromhex(tone("Test Tremolo")["st"])[18 + 67], 2, 99]
+    dev.S["rev"] += 1
+    page.wait_for_timeout(2000)
+    open_song(page, "Jolene")
+    page.get_by_role("button", name="Edit the sound of Trem").click()
+    expect(page.get_by_text("Includes the settings")).to_be_visible()
+    assert heard(page)[18 + 66 + 3] == 99
+    pick(page, "Lead Boost")
+    assert dots(page) == []                                        # only looked at
+    page.get_by_role("button", name="Songs", exact=True).click()
+    open_song(page, "Jolene")
+    page.get_by_role("button", name="Edit the sound of Trem").click()
+    tile(page, 2).locator(".led").click()
+    heard(page)
+    pick(page, "Lead Boost")
+    assert dots(page) == ["Test Tremolo"]
+    pick(page, "Test Tremolo")                                     # still for that part
+    expect(page.get_by_role("button", name="Save for this part only")).to_be_visible()
+    assert heard(page)[18 + 66 + 3] == 99
+    page.get_by_role("button", name="Back").click()
+    expect(page.get_by_label("Name of the song")).to_have_value("Jolene")
+
+
+def test_wide_tempo(wide):
+    page = wide
+    pick(page, "Lead Boost")
+    field = page.get_by_label("Tempo (BPM)")
+    expect(field).to_have_value("113")
+    field.fill("140")
+    field.press("Enter")
+    expect(page.get_by_role("button", name="Back to the song's tempo")).to_be_visible()
+    assert dev.S["tempo"] == (5, 140)
+    page.screenshot(path=OUT / "wide_tempo.png")
+    dev.S["tempo"] = None                                          # another song started meanwhile
+    expect(page.get_by_role("button", name="Back to the song's tempo")).to_have_count(0, timeout=4000)
+    expect(field).to_have_value("113")
+
+
+def test_wide_rename_and_parts(wide):
+    page = wide
+    pick(page, "Lead Boost")
+    row = page.locator(".names li", has_text="Lead Boost")
+    n = page.evaluate("usedBy(%d)" % tone("Lead Boost")["id"])
+    assert n == 21 and row.locator("small").inner_text() == "21"
+    assert page.locator(".names li", has_text="LP Vox/Match (5)").locator("small").inner_text() == "0"
+    tile(page, 2).locator(".led").click()                          # it has a draft meanwhile
+    heard(page)
+    pencil = page.get_by_role("button", name="Rename this sound")
+    box = page.locator(".title input")
+    pencil.click()
+    box.fill("Not this")
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("heading", name="Lead Boost", level=1)).to_be_visible()
+    pencil.click()
+    box.fill("Ambient Stereo")
+    page.keyboard.press("Enter")
+    expect(page.get_by_text("Another sound has that name")).to_be_visible()
+    expect(page.get_by_role("heading", name="Lead Boost", level=1)).to_be_visible()
+    pencil.click()
+    box.fill("Solo caf\u00e9")
+    page.keyboard.press("Enter")
+    expect(page.get_by_role("heading", name="Solo cafe", level=1)).to_be_visible()
+    assert tone("Solo cafe") and dots(page) == ["Solo cafe"] and heard(page)[18 + 12] == 0
+    pencil.click()
+    box.fill("Solo")
+    page.locator(".names button", has_text="Ambient Stereo").click()     # clicking away keeps it
+    expect(page.get_by_role("heading", name="Ambient Stereo", level=1)).to_be_visible()
+    expect(page.locator(".names li.changed span")).to_have_text("Solo")
+    assert tone("Solo")
+
+
+def test_wide_meters(wide):
+    page = wide
+    v = [0] * 17
+    v[0], v[1], v[2 + 3], v[2 + 2] = 90, 101, 120, 127                   # in, out, amp 1, drive
+    dev.S["levels"] = v
+    pick(page, "Lead Boost")
+    out = page.locator(".node", has_text="Output")
+    expect(out).to_contain_text("-13.0 dB")
+    expect(page.locator(".level")).to_contain_text("-3.5 dB")            # the amp is the open tile
+    expect(tile(page, 2).locator(".meter")).to_have_class("meter hot")
+    expect(tile(page, 3).locator(".meter")).to_have_class("meter")
+    assert tile(page, 11).locator(".meter").count() == 0                 # off
+    assert "\n0" not in page.locator(".flow").inner_text()
+    page.wait_for_timeout(200)
+    page.screenshot(path=OUT / "desk_meters.png")
+    dev.S["levels"] = [0, 126] + [0] * 15
+    expect(out).to_contain_text("CLIPPING")
+    dev.S["levels"] = [0, 100] + [0] * 14 + [6]
+    expect(out).to_contain_text("CLIPPING")                              # stays for a moment
+    expect(out).to_contain_text("-13.5 dB, limited")
+    page.screenshot(path=OUT / "desk_limited.png")
+    dev.S["edit"]["hear"] = False                                        # a footswitch: another sound plays
+    expect(page.get_by_role("button", name="Hear it")).to_be_visible()
+    page.wait_for_timeout(400)
+    n = dev.S["asked"]
+    page.wait_for_timeout(600)
+    assert dev.S["asked"] == n
+    page.get_by_role("button", name="Hear it").click()
+    page.wait_for_timeout(1500)
+    assert 5 <= dev.S["asked"] - n <= 16
+    page.get_by_role("button", name="Level meters").click()
+    page.wait_for_timeout(400)
+    n = dev.S["asked"]
+    page.wait_for_timeout(600)
+    assert dev.S["asked"] == n and page.locator(".meter, .num").count() == 0
+    page.get_by_role("button", name="Level meters").click()
+    page.get_by_role("button", name="Songs", exact=True).click()
+    page.wait_for_timeout(400)
+    n = dev.S["asked"]
+    page.wait_for_timeout(600)
+    assert dev.S["asked"] == n

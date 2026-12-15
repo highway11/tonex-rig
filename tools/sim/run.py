@@ -1,0 +1,73 @@
+"""Runs the controller's code on the PC against a fake pedal holding the backed-up presets.
+
+tools/probe/.venv/Scripts/python.exe tools/sim/run.py     ->  pictures in tools/sim/out/shots
+"""
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+FW = ROOT / "firmware"
+OUT = HERE / "out"
+sys.path.insert(0, str(ROOT / "tools/probe"))
+import codec as c  # noqa: E402
+
+
+def presets():
+    doc = json.loads(sorted((ROOT / "tools/probe/backups").glob("pedal-*.json"))[0].read_text())
+    out = b""
+    for slot, v in doc["slots"].items():
+        out += bytes([int(slot)]) + v["name"].encode().ljust(24, b"\0")
+        out += b"".join(bytes.fromhex(v["state"][n]) for n, _ in c._LAYOUT)
+        for k in c.KINDS:
+            a = v["assets"].get(k)
+            data = bytes.fromhex(a["data"]) if a else b""
+            out += bytes([bool(a)]) + len(data).to_bytes(2, "little") + (bytes.fromhex(a["scale"]) if a else bytes(4))
+            out += (a["name"].encode() if a else b"").ljust(24, b"\0") + data
+    return out
+
+
+def main():
+    mc = FW / "managed_components"
+    lv = mc / "lvgl__lvgl"
+    cjson = next(mc.glob("espressif__cjson")) / "cJSON"
+    exe = OUT / "sim.exe"
+    for d in ("lib", "shots"):
+        shutil.rmtree(OUT / d, ignore_errors=True)
+        (OUT / d).mkdir(parents=True)
+    (OUT / "presets.bin").write_bytes(presets())
+    src = [HERE / "sim.c", *(FW / "main" / f for f in ("stage.c", "store.c", "ui.c", "ui_pages.c", "note_glyphs.c", "foot.c")),
+           *(FW / "components/openrig_link" / f for f in ("orl_codec.c", "orl_preset.c", "orl_slots.c")),
+           *sorted((FW / "components/rig").glob("*.c"))]
+    inc = [HERE / "stub", FW / "main", FW / "components/board/include", FW / "components/openrig_link/include",
+           FW / "components/rig/include", FW / "components/rig/openrig", FW / "components/rig", lv, cjson]
+    flags = ["-std=gnu23", "-O1", "-g", "-fno-sanitize=alignment", *(f"-I{i}" for i in inc), f"--embed-dir={ROOT / 'library'}",
+             "-DLV_CONF_SKIP", "-DLV_COLOR_DEPTH=16", "-DLV_MEM_CUSTOM=1", "-DLV_USE_LOG=0", "-DLV_USE_QRCODE=1",
+             f'-DSTARTER_BIN="{(ROOT / "library/starter.bin").as_posix()}"',
+             *(f"-DLV_FONT_MONTSERRAT_{n}=1" for n in (20, 28, 48))]
+    src += [*sorted((lv / "src").rglob("*.c")), cjson / "cJSON.c"]
+    rsp = OUT / "files.rsp"
+    rsp.write_text("\n".join(f'"{f.as_posix()}"' for f in src))
+    subprocess.run([sys.executable, "-m", "ziglang", "cc", *flags, "-w", '-DROOT="lib"', f"@{rsp}", "-o", exe], check=True)
+    ok = True
+    for args in ([], ["again"], ["fw68"]):
+        if args == ["fw68"]:             # from the start again, with the pedal on OpenRig firmware 1.3.68
+            shutil.rmtree(OUT / "lib")
+            (OUT / "lib").mkdir()
+        ok &= subprocess.run([exe, *args], cwd=OUT).returncode == 0
+    try:
+        from PIL import Image
+        for p in (OUT / "shots").glob("*.ppm"):
+            Image.open(p).save(p.with_suffix(".png"))
+            p.unlink()
+    except ImportError:
+        print("pictures stay .ppm: Pillow isn't installed")
+    print("PASSED" if ok else "FAILED")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

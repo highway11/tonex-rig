@@ -1,0 +1,38 @@
+# The controller's web page
+
+`index.html` is the page, `editor.js` the sound editor, `desk.js` its layout on a wide window with a mouse
+(with the drafts and the master EQ), `import.js` turns files into
+what the pedal stores, and `effects.js` is the list of effects, made from
+OpenRig's catalogue by `tools/gen_fx_names.py`. They are built into the firmware, so a change needs a new
+build.
+
+Work on it without the controller: `python web/dev.py`, then open http://localhost:8000 (code 123456).
+`dev.py` copies the API of `firmware/main/web.c`, which is where the API is defined. Keep the two alike.
+
+Test it in Edge, with pictures in `web/out`:
+
+```
+tools\probe\.venv\Scripts\python.exe -m pytest -q web
+```
+
+How it works:
+
+- A device trades the six digits on the screen for a key, and sends that as `X-Key` with every request.
+- The page loads the whole library with its revision number and sends the whole library back. If the
+  controller changed it meanwhile, it refuses (409) and the page loads the newer one.
+- The sound editor works on the preset's raw bytes as the pedal stores them, and sends the whole sound
+  with every change. The controller (`stage_edit_*` in `stage.c`) checks it, then changes the playing
+  sound directly where it can (settings, on/off, path levels), or loads another slot and fades over.
+- The editor's tempo field sets the tempo the pedal plays at (`/api/tempo`, `stage_tempo`) until another song
+  starts, as if it were the song's own (a tapped tempo also moves delays set by hand; this doesn't). "Keep for ..."
+  makes it the song's tempo.
+- On a wide window, a sound left with unsaved changes stays in that browser as a draft (`localStorage`). The
+  controller only knows the sound that is open.
+- The level meters ask `/api/meters` about 10 times a second, only while a sound is open on a wide window, playing, and
+  the window is visible. The pedal sends its levels over USB 25 times a second anyway; the controller keeps the
+  last 2.5 s, so no peak is missed. Delay and reverb are measured after the pedal's volume when it can be put before them.
+- Files are converted in the browser, to the same bytes as OpenRig 1.4.96 makes. The controller names a
+  capture by a hash of those bytes, so the same one is stored once. It checks size, name and numbers
+  again before it keeps one.
+- A backup is one JSON file with every file of the library. Restored files wait beside the old ones and
+  take over at the next start, so a power cut can't leave half of each.

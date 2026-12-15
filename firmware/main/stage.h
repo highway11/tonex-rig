@@ -1,0 +1,97 @@
+// The show: which song and part is on, what the buttons do, and keeping the pedal's slots loaded
+// with what comes next. All functions are safe from any task and return at once.
+#pragma once
+
+#include "store.h"
+
+typedef struct {
+    uint8_t type;                // btn_type_t
+    bool    on;                  // part playing, effect on, or held
+    bool    wait;                // part chosen but still loading
+    bool    dim;                 // does nothing right now
+    char    label[32], sub[40];
+} stage_box_t;
+
+typedef struct {
+    char        title[SONG_NAME_MAX], pos[16], next[80], note[96];
+    bool        is_break, tapped, beat;
+    bool        unsaved;         // there are tweaks to keep or undo
+    uint32_t    where;           // changes with the song and the part
+    uint16_t    bpm_x10;         // 0 = no song
+    stage_box_t box[SONG_BUTTONS];
+} stage_view_t;
+
+esp_err_t stage_start(void);     // after store_start and orl_session_init
+void stage_view(stage_view_t *out);
+
+void stage_button(int box, bool down);
+void stage_step(int by);                        // previous / next in the setlist
+void stage_goto(int set, int pos);              // set -1 = all songs
+void stage_where(int *set, int *pos);
+
+// ---- editing. Changes are saved by themselves a moment later.
+void stage_lock(void);                          // to read `lib` and stage_song() safely
+void stage_unlock(void);
+song_t *stage_song(void);                       // locked only; NULL in a break
+void stage_edited(void);                        // locked only: after changing `lib`, reload and save
+void stage_set_tone(int part, uint16_t tone);   // locked only. Drops what the part had changed in its old tone.
+
+// ---- tweaks: changes to the part being played, heard at once, until they are kept or undone
+typedef struct {
+    uint8_t block;               // 0-13
+    uint8_t cat, model;          // for fx_model_name and fx_param_name
+    bool    on, tempo;           // tempo: the song's tempo sets p[0]
+    uint8_t p[4];
+    char    name[40];
+} stage_fx_t;
+
+typedef struct {
+    int        count;            // 0 = no sound here
+    stage_fx_t fx[ORL_BLOCKS];   // in signal order
+    char       part[PART_NAME_MAX], tone[TONE_NAME_MAX];
+    bool       own;              // the part has settings of its own saved
+    bool       unsaved, elsewhere;       // elsewhere: they belong to another part, keep or undo them first
+    char       unsaved_part[PART_NAME_MAX], unsaved_song[SONG_NAME_MAX], unsaved_tone[TONE_NAME_MAX];
+} stage_chain_t;
+
+typedef enum { KEEP_PART, KEEP_SONG, KEEP_TONE, KEEP_NOT } keep_t;
+
+void stage_chain(stage_chain_t *out);
+void stage_tweak(int block, int field, uint8_t value);       // rig_tone.h
+void stage_tweak_end(keep_t how);
+void stage_part_reset(void);                                 // drop the part's own settings
+int  stage_box_block(int box);                               // the effect a button switches; -1 = none
+
+// The master EQ on everything. Kept over a restart.
+void stage_master(uint8_t eq[MASTER_BANDS], bool *fits);     // fits: the part playing has room for it
+void stage_master_set(int band, uint8_t value);              // band -1 = flat
+
+// ---- for the web page
+// The whole library apart from the tones' contents. `rev` goes up with every change made anywhere.
+char *stage_library(void);                       // {"rev":..,"tones":[{id,name}],"lib":{songs.json}}; free() it
+// ESP_ERR_INVALID_VERSION: it was changed elsewhere since `rev`. ESP_ERR_INVALID_ARG: unusable.
+esp_err_t stage_library_set(const char *json, uint32_t *rev);
+char *stage_now(void);                           // what is playing, as JSON; free() it
+void stage_play(int set, int pos, int part);     // part -1 = start the song; set as in stage_goto
+esp_err_t stage_tempo(uint16_t bpm_x10);         // until the song changes; 0 = the song's own. ESP_ERR_NOT_FOUND: no song
+
+// Editing a sound: a copy that plays instead of the current part while `hear` is true. A part or song
+// change goes back to the real parts. {"st":"<settings, hex>","a":["<hash>" or "", x4]}
+char *stage_edit_get(uint16_t id);               // + "name", "draft" if it is open
+esp_err_t stage_edit_set(const char *json);      // + "id", "hear". ESP_ERR_INVALID_ARG: the pedal can't play that
+esp_err_t stage_edit_keep(const char *name, uint16_t *id);   // NULL = overwrite it, else as a new sound. Stays open
+void stage_edit_end(void);                       // drops what wasn't kept
+
+bool stage_saved(void);                          // nothing waits to be written
+// A sound made elsewhere: { name, st, a }. Replaces the one with that name, or is a new one.
+esp_err_t stage_tone_put(const char *json, uint16_t *id);
+esp_err_t stage_tone_rename(uint16_t id, const char *name);
+esp_err_t stage_tone_delete(uint16_t id);        // parts that used it fall back to the sound of their role
+
+// Captures and IRs. `d`: name (24 bytes), scale and loudness (floats; NAN = not known), then the data.
+// Only one task may add and rename.
+esp_err_t stage_capture_put(const uint8_t *d, size_t n, uint64_t *hash);
+esp_err_t stage_capture_rename(uint64_t hash, const char *name);
+esp_err_t stage_capture_delete(uint64_t hash);   // ESP_ERR_INVALID_STATE: a sound uses it
+
+void stage_copy_presets(void);                  // the pedal's own presets -> tones

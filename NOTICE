@@ -1,0 +1,16 @@
+This project uses or is derived from:
+
+TonexOneController, Copyright (C) 2024 Greg Smith, Apache License 2.0
+  https://github.com/Builty/TonexOneController
+  firmware/components/board: pin assignments, panel timings, touch reset sequence and
+  I/O expander register use for the Waveshare 4.3B and SX1509.
+
+OpenRig, MIT License
+  The SysEx protocol in firmware/components/openrig_link and tools/probe follows its
+  documentation and firmware source (v1.4.96).
+  firmware/components/rig/openrig/tempo.h and fx_curves.h are unmodified copies of its
+  source, and fx_names.c is generated from its effect list.
+  web/import.js is a port of its file conversion (pod-midi/src/tonex.rs, tonex_bundle.rs, resample.rs).
+
+Montserrat, Copyright The Montserrat Project Authors, SIL Open Font License 1.1
+  firmware/main/note_glyphs.c: the tuner's note names, drawn from the copy that ships with LVGL.

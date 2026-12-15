@@ -1,0 +1,708 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ToneX rig</title>
+<link rel="icon" href="data:,">
+<style>
+:root{color-scheme:dark;--bg:#0c0e11;--card:#1a1f26;--line:#2c343e;--text:#f1f4f7;--soft:#a9b3bf;--play:#1f8a4c;--fx:#2a7fc9;--warn:#e0a040}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 system-ui,sans-serif}
+header{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line)}
+nav{display:flex;max-width:860px;margin:auto}
+nav button{flex:1;background:none;border:0;border-bottom:3px solid transparent;border-radius:0;padding:14px 4px;color:var(--soft)}
+nav button[aria-current=page]{color:var(--text);border-color:var(--fx)}
+#now{max-width:860px;margin:auto;padding:6px 14px;font-size:14px;color:var(--soft);display:flex;justify-content:space-between;gap:10px}
+main{max-width:860px;margin:auto;padding:14px 14px 80px}
+h1{font-size:20px;margin:0}h2{font-size:16px;margin:26px 0 8px;color:var(--soft);font-weight:600}
+p{margin:8px 0;color:var(--soft)}
+button,input,select{font:inherit;color:inherit;border-radius:8px;border:1px solid var(--line);background:var(--card);padding:10px 12px;min-height:44px}
+button{cursor:pointer}button:disabled{opacity:.4;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--fx);outline-offset:1px}
+.go{background:var(--play);border-color:var(--play)}.del{color:#ff8a84}.icon{min-width:44px;padding:8px}
+input,select{width:100%;min-width:0}
+.row{display:flex;gap:8px;align-items:center;margin:8px 0}.grow{flex:1;min-width:0}.wrap{flex-wrap:wrap}.low{align-items:end}
+label{display:block;color:var(--soft);font-size:14px}label>input,label>select{margin-top:4px;color:var(--text);font-size:16px}
+.list{list-style:none;margin:8px 0;padding:0}
+.list li{display:flex;align-items:center;gap:8px;background:var(--card);border-radius:8px;margin:6px 0;padding:4px 6px 4px 12px;min-height:52px}
+.list li.on,.card.on{box-shadow:inset 4px 0 var(--play)}
+.list li.break{background:none;border:1px dashed var(--line);color:var(--soft)}
+.list li.drag{opacity:.6;outline:2px solid var(--fx)}
+.list .name{flex:1;min-width:0;text-align:left;background:none;border:0;padding:8px 0;overflow-wrap:anywhere}
+.small{color:var(--soft);font-size:14px;white-space:nowrap}
+.warn{color:var(--warn)}
+.grip{touch-action:none;cursor:grab;color:var(--soft);font-size:20px;padding:8px 12px 8px 0;user-select:none}
+.card{background:var(--card);border-radius:10px;padding:6px 12px;margin:10px 0}.card input,.card select{background:var(--bg)}.card label{margin:8px 0}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.grid select{padding:10px 6px}
+ul.list>li.block{display:block;padding:4px 6px 4px 12px}.block .top{display:flex;align-items:center;gap:8px}
+li.block p{margin:4px 0}.block input[type=checkbox]{width:24px;height:24px;min-height:0;flex:none;accent-color:var(--play)}.block input{background:var(--bg)}
+.block.off .name{color:var(--soft)}.block.open{outline:1px solid var(--fx)}.block .body{padding:4px 6px 10px 0}.block select{background:var(--bg)}
+li.block .name b{display:block;font-size:13px;font-weight:600;color:var(--soft)}
+.slide{display:grid;grid-template-columns:1fr auto;margin:6px 0}.slide input{grid-column:1/3;order:1}
+input[type=range]{padding:0;border:0;background:none;min-height:34px;accent-color:var(--fx)}
+.bar{position:sticky;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding:4px 0 8px;margin-top:24px}
+progress{width:100%;height:14px;margin-top:20px}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#fff;color:#111;border-radius:8px;padding:10px 16px;width:max-content;max-width:92vw;z-index:5}
+#toast:empty{display:none}
+.pair{max-width:340px;margin:12vh auto;text-align:center}.pair input{font-size:30px;letter-spacing:.3em;text-align:center;margin:14px 0}
+@media (min-width:1100px) and (hover:hover) and (pointer:fine){
+header{display:flex;align-items:center}nav{margin:0}nav button{padding:13px 22px}#now{flex:1;max-width:none;justify-content:flex-end;gap:24px}
+}
+.desk main{max-width:none;display:grid;grid-template-columns:270px minmax(0,1fr);gap:24px;padding:14px 20px 20px}
+.desk aside{position:sticky;top:64px;height:calc(100vh - 84px);display:flex;flex-direction:column;gap:10px}
+.desk .page{max-width:832px}
+.names{list-style:none;margin:0;padding:2px;overflow-y:auto;flex:1}
+.names button{width:100%;min-height:36px;padding:6px 10px;margin-bottom:2px;display:flex;align-items:center;gap:8px;text-align:left;background:none;border-color:transparent}
+.names span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.names button:hover{background:var(--card)}.names .here button{background:#20344a;border-color:var(--fx)}.names .on button{box-shadow:inset 4px 0 var(--play)}
+.names i{display:none;width:9px;height:9px;border-radius:50%;background:var(--warn);flex:none}.names .changed i{display:block}.names small{font-size:14px;color:var(--soft);min-width:22px;text-align:right}
+.cols{display:flex;justify-content:space-between;padding:0 13px;font-size:13px;color:var(--soft);margin-bottom:-6px}
+.desk section>.row:first-child{margin-top:0}.desk section button{min-height:38px;padding:7px 14px}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0 14px}.tools .grow{flex:none}.tools #heard{flex:1;min-width:200px}
+.paths select{width:auto;min-height:38px;padding:6px 10px}
+.lane{display:flex;align-items:center;border:1px solid var(--line);border-radius:10px;padding:10px;margin:8px 0;min-height:106px}
+.lane>b{flex:none;width:64px;font-size:14px;color:var(--soft)}
+.nodes{display:flex;flex-wrap:wrap;gap:12px 24px;flex:1;min-height:84px}
+.l-1{padding-left:26px}.l1{background:#45d0c512;border-color:#45d0c555}.l2{background:#e58fd012;border-color:#e58fd055}
+.fork{border:solid;border-width:0 3px;border-color:transparent #e0b040 transparent #45d0c5;border-radius:14px;padding:0 14px;margin:0 8px}
+.node{position:relative;width:132px;height:84px;border:1px solid var(--hue);border-radius:9px;background:var(--card);text-align:left;font-size:15px;line-height:1.25}
+.node:not(:first-child)::before{content:'→';position:absolute;left:-21px;top:31px;width:18px;text-align:center;color:var(--soft)}
+.desk section .node.fixed{width:104px;min-height:0;padding:9px 10px;background:none;display:flex;flex-direction:column;justify-content:flex-start}
+.desk section .node.out{width:132px}
+.node b,.panel h2 b{display:block;font-size:13px;font-weight:600;color:var(--hue)}
+.node.here{outline:2px solid var(--hue);outline-offset:1px}.node.off{border-color:var(--line)}.node.off b,.node.off span{color:var(--soft)}
+.desk section .face{width:100%;height:100%;border:0;background:none;padding:9px 10px;display:flex;flex-direction:column;justify-content:flex-start;text-align:left;cursor:grab;user-select:none;line-height:1.25}
+.face b{padding-right:24px}.face span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.desk section .led{position:absolute;top:7px;right:7px;width:20px;height:20px;min-height:0;padding:0;border-radius:50%;border:2px solid var(--soft);background:none}
+.desk section .led.lit{background:var(--hue);border-color:var(--hue)}
+.meter{position:absolute;left:9px;right:9px;bottom:7px;height:6px;border-radius:3px;overflow:hidden;background:linear-gradient(90deg,#3fbf6a 77.7%,#e0a040 77.7% 94.4%,#ff5a52 94.4%)}
+.meter i{position:absolute;inset:0;background:#0b0d10;opacity:.93;transform-origin:right;transition:transform .1s linear}
+.meter.hot{box-shadow:0 0 0 2px #ff5a52}
+.num{font-size:13px;color:var(--soft)}.num.hot{color:#ff7a73;font-weight:700}
+.level{display:flex;align-items:center;gap:14px;margin:6px 0 10px;font-size:14px;color:var(--soft)}.level .meter{position:relative;inset:auto;flex:0 1 420px;height:10px}
+.tempo{margin:0;flex-wrap:wrap}.tempo input{width:92px;flex:none}.tempo>span:first-child,.tempo button{white-space:nowrap}.title{margin:0}.title input{max-width:340px;font-size:20px;font-weight:700;padding:4px 10px;min-height:38px}.desk section .title .icon{min-height:34px;min-width:34px;padding:2px;background:none;border-color:transparent;color:var(--soft);font-size:18px}
+.desk section .title .icon:hover{color:var(--text);border-color:var(--line)}
+.node.drag{opacity:.6;outline:2px dashed var(--text)}
+.panel{border:1px solid var(--hue);border-radius:10px;background:var(--card);padding:10px 16px 16px;margin-top:20px}
+.panel h2{margin:0;font-size:18px;color:var(--text)}.panel input,.panel select{background-color:var(--bg)}
+.knobs{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:4px 32px;align-items:end}
+.knobs>.row,.knobs>p{grid-column:1/-1}.knobs>.row{max-width:640px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header hidden><nav></nav><div id="now"><span></span><span></span></div></header>
+<main></main>
+<div id="toast" role="status"></div>
+<script src="/effects.js"></script>
+<script src="/import.js"></script>
+<script src="/editor.js"></script>
+<script src="/desk.js"></script>
+<script>
+'use strict';
+const ROLES = ['Clean', 'Drive', 'Lead', 'Ambient'];
+const DIVS = ['As set in the sound', '1/4', 'Dotted 1/8', '1/8', '1/8 triplet', '1/2'];
+const FX = [[9, 'Delay'], [10, 'Reverb'], [6, 'Mod 1'], [7, 'Mod 2'], [3, 'Drive'], [13, 'Boost / Fuzz'], [8, 'Pitch'], [5, 'Filter'],
+  [2, 'Compressor'], [4, 'EQ'], [12, 'Audio Freeze'], [14, 'Feedbacker']];
+const MAX = {songs: 200, sets: 30, inSet: 80, parts: 6, name: 47, part: 23};
+const NONE = 0, PART = 1, TAP = 2, TOGGLE = 3, HOLD = 4;          // rig_song.h
+const $ = s => document.querySelector(s);
+const main = $('main');
+
+let lib, tones = [], rev = 0;        // the library as on the controller, plus our edits
+let caps = [];                       // captures and IRs: [hash, name, bytes, loudness or null, 1 = added here]
+let now = {}, view = {tab: 'songs'}, search = '';
+let key = localStorage.getItem('key') || '';
+
+// ---- helpers
+
+function h(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k in e && k !== 'list') e[k] = v;
+    else e.setAttribute(k, v);
+  }
+  e.append(...kids.flat().filter(x => x !== null && x !== undefined && x !== false));
+  return e;
+}
+const btn = (text, onclick, cls = '', title = text, disabled = false) =>
+  h('button', {type: 'button', className: cls, title, 'aria-label': title, disabled, onclick}, text);
+const opt = (value, text) => h('option', {value}, text);
+function select(options, value, onchange, title) {
+  const s = h('select', {onchange: () => onchange(s.value)}, options);
+  if (title) s.setAttribute('aria-label', title);
+  s.value = value;
+  return s;
+}
+// The controller's screen has no accented letters
+const plain = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
+  .replace(/[–—]/g, '-').replace(/[^\x20-\x7e]/g, '');
+function text(value, max, title, set) {
+  const i = h('input', {value, maxLength: max, autocomplete: 'off', 'aria-label': title, onchange: () => {
+    i.value = plain(i.value).trim() || value;
+    set(i.value);
+  }});
+  return i;
+}
+
+let toastTimer;
+function toast(t, ms = 5000) {
+  $('#toast').textContent = t;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('#toast').textContent = ''; }, ms);
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function tapper(set) {                       // a click handler: from the 4th tap on, set(a whole BPM)
+  let taps = [];
+  return () => {
+    const t = performance.now();
+    if (taps.length && t - taps.at(-1) > 2500) taps = [];
+    taps = [...taps, t].slice(-9);
+    if (taps.length > 3) set(Math.round(60000 * (taps.length - 1) / (t - taps[0])));
+  };
+}
+
+class Refused extends Error { constructor(status, why) { super(why); this.status = status; } }
+async function api(method, path, body, raw) {
+  let r;
+  try {
+    r = await fetch('/api/' + path, {method, body, headers: {'X-Key': key}, signal: AbortSignal.timeout(20000)});
+  } catch { throw new Error('No answer from the controller'); }
+  if (r.status === 401) { key = ''; showPair(); }
+  if (!r.ok) throw new Refused(r.status, await r.text());
+  return raw ? r.arrayBuffer() : r.json();
+}
+const attempt = async f => { try { return await f(); } catch (e) { toast(e.message); return null; } };
+
+// ---- pairing
+
+function showPair(why) {
+  $('header').hidden = true;
+  const code = h('input', {inputMode: 'numeric', maxLength: 6, autocomplete: 'off', 'aria-label': 'Code'});
+  main.replaceChildren(h('form', {className: 'pair', onsubmit: e => { e.preventDefault(); pair(code.value.trim()); }}, h('h1', {}, 'ToneX rig'),
+    h('p', {}, why || 'Enter the code from the controller: Menu > WiFi and web page'), code, h('button', {className: 'go'}, 'Connect')));
+  code.focus();
+}
+async function pair(code) {
+  let r;
+  try { r = await fetch('/api/pair', {method: 'POST', body: code}); } catch { return showPair('No answer from the controller. Try again.'); }
+  if (!r.ok) return showPair('That isn\'t the code on the screen. Try again.');
+  key = await r.text();
+  localStorage.setItem('key', key);
+  return start();
+}
+
+// ---- loading and saving
+
+async function load() {
+  ({rev, tones, lib, captures: caps} = await api('GET', 'library'));
+  lib.sets ||= [];
+  lib.roles ||= [0, 0, 0, 0];
+  pruneDrafts();
+}
+
+// Redrawing takes away the button under a pressed finger, and its click with it: wait for the release.
+let pressed = false;
+addEventListener('pointerdown', () => { pressed = true; }, true);
+for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => { pressed = false; }, true);
+function redraw() {
+  if (pressed) addEventListener('pointerup', () => setTimeout(render), {once: true});
+  else render();
+}
+
+let saveTimer, saving = false, unsaved = false;
+function edited(draw = true) {
+  unsaved = true;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(save, 500);
+  if (draw) redraw();
+  showNow();
+}
+async function save() {
+  clearTimeout(saveTimer);
+  while (saving) await sleep(50);
+  if (!unsaved) return;
+  saving = true;
+  unsaved = false;
+  try {
+    ({rev} = await api('POST', 'library?rev=' + rev, JSON.stringify(lib)));
+  } catch (e) {
+    if (e.status === 409) {
+      await attempt(load);
+      unsaved = false;
+      render();
+      toast('This was also changed on the controller. Your last change was not saved, please check it.', 9000);
+    } else if (e.status === 400) {
+      toast(e.message);
+    } else if (e.status !== 401) {           // keep trying: nothing is lost while the page is open
+      unsaved = true;
+      saveTimer = setTimeout(save, 3000);
+      toast('Not saved yet: ' + e.message);
+    }
+  }
+  saving = false;
+  showNow();
+}
+addEventListener('beforeunload', e => { if (unsaved || saving || (unkept() && !desk())) e.preventDefault(); });
+
+const song = id => lib.songs.find(s => s.id === id);
+const tone = id => tones.find(t => t.id === id);
+const newId = list => list.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+const lower = s => s.replace(/[A-Z]/g, c => c.toLowerCase());
+const sorted = () => [...lib.songs].sort((a, b) => lower(a.name) < lower(b.name) ? -1 : lower(a.name) > lower(b.name) ? 1 : 0);    // as the controller does
+
+// ---- what is playing
+
+function showNow() {
+  const [a, b] = $('#now').children, s = lib && song(now.song);
+  a.textContent = s ? `Playing: ${s.name}${s.parts[now.part] ? ', ' + s.parts[now.part].name : ''}` : now.note || '';
+  b.textContent = unsaved || saving ? 'Saving...' : 'Saved';
+}
+let paused = true;                           // nothing may touch the page or the library now
+let covered = false;                         // something else than a tab is on the page
+const typing = () => main.contains(document.activeElement) && document.activeElement.matches('input,select');
+async function poll() {
+  if (key && lib && !document.hidden && !paused) {
+    try {
+      const was = now.song + '/' + now.part, n = masterEdits, got = await api('GET', 'now');
+      now = n === masterEdits ? got : {...got, eq: now.eq};                // asked before our last change
+      if (now.rev !== rev && !unsaved && !saving && !typing() && !paused) { await load(); if (!editing()) redraw(); else if (desk()) fillSide(); }
+      else if (was !== now.song + '/' + now.part) mark();
+      showNow();
+      editorNow();
+    } catch (e) { if (e.status !== 401) $('#now').children[0].textContent = e.message; }
+  }
+  setTimeout(poll, 1500);
+}
+function mark() {
+  for (const e of main.querySelectorAll('[data-song]')) e.classList.toggle('on', +e.dataset.song === now.song);
+  for (const e of main.querySelectorAll('[data-part]')) e.classList.toggle('on', view.id === now.song && +e.dataset.part === now.part);
+}
+const play = (set, pos, part) => attempt(async () => {       // set -1: the position among all songs
+  await save();
+  await api('POST', `play?set=${set}&pos=${pos}` + (part === undefined ? '' : '&part=' + part));
+});
+
+// ---- songs
+
+const full = () => lib.songs.length >= MAX.songs && (toast(`${MAX.songs} songs is the limit`), true);
+function addSong(s) {
+  lib.songs.push(s);
+  view = {tab: 'songs', id: s.id};
+  edited();
+}
+
+function viewSongs() {
+  const list = h('ul', {className: 'list'});
+  const fill = () => {
+    list.replaceChildren(...sorted().filter(s => lower(s.name).includes(lower(search))).map(s =>
+      h('li', {'data-song': s.id}, h('button', {className: 'name', onclick: () => show({tab: 'songs', id: s.id})}, s.name),
+        h('span', {className: 'small'}, `${s.bpm} BPM, ${s.parts.length} ${s.parts.length === 1 ? 'part' : 'parts'}`))));
+    mark();
+  };
+  const box = h('input', {type: 'search', placeholder: `Search ${lib.songs.length} songs`, value: search, oninput: () => { search = box.value; fill(); }});
+  fill();
+  return [h('div', {className: 'row'}, h('div', {className: 'grow'}, box),
+    btn('New song', () => full() || addSong({id: newId(lib.songs), name: 'New song', bpm: 120, parts: [{name: 'Main', role: 0}]}), 'go')), list];
+}
+
+function soundName(p) {
+  const t = tone(p.tone) || tone(lib.roles[p.role]) || tone(lib.roles[0]);
+  return t ? t.name : 'no sound yet';
+}
+
+function standard(n) {                       // the controller's own layout, see rig_song.c
+  const b = [[TAP, 0], [TOGGLE, 9], [TOGGLE, 7], [0, 0], [0, 0], [0, 0]];
+  for (let p = 0; p < n && p < 3; p++) b[3 + p] = [PART, p];
+  for (let p = 3; p < n; p++) b[6 - n + p - 3] = [PART, p];
+  return b;
+}
+const buttonsOf = s => s.buttons ? [0, 1, 2, 3, 4, 5].map(i => [s.buttons[2 * i], s.buttons[2 * i + 1]]) : standard(s.parts.length);
+
+// order[new place] = old place. Buttons keep playing the part they did.
+function arrangeParts(s, order) {
+  if (s.buttons) s.buttons = buttonsOf(s).flatMap(([t, a]) => t !== PART ? [t, a] : order.includes(a) ? [PART, order.indexOf(a)] : [NONE, 0]);
+  s.parts = order.map(i => s.parts[i]);
+}
+
+function viewPart(s, p, i, pos) {
+  const n = s.parts.length;
+  const sound = select([
+    h('optgroup', {label: 'The sound for every...'}, ROLES.map((r, k) => opt('r' + k, `${r} part (${soundName({role: k})})`))),
+    h('optgroup', {label: 'One sound'}, tones.map(t => opt('t' + t.id, t.name)))],
+  tone(p.tone) ? 't' + p.tone : 'r' + p.role, v => {
+    if (v[0] === 'r') { p.role = +v.slice(1); delete p.tone; } else p.tone = +v.slice(1);
+    delete p.tweaks;                         // they were made for the other sound
+    edited();
+  }, 'Sound of ' + p.name);
+  const move = d => { const o = s.parts.map((_, k) => k); [o[i], o[i + d]] = [o[i + d], o[i]]; arrangeParts(s, o); edited(); };
+  return h('div', {className: 'card', 'data-part': i},
+    h('div', {className: 'row'}, h('div', {className: 'grow'}, text(p.name, MAX.part, 'Name of the part', v => { p.name = v; edited(); })),
+      btn('▶', () => play(-1, pos, i), 'icon', 'Play ' + p.name),
+      btn('↑', () => move(-1), 'icon', `Move ${p.name} up`, i === 0),
+      btn('↓', () => move(1), 'icon', `Move ${p.name} down`, i === n - 1),
+      btn('✕', () => { if (confirm(`Remove "${p.name}"?`)) { arrangeParts(s, s.parts.map((_, k) => k).filter(k => k !== i)); edited(); } },
+        'icon del', 'Remove ' + p.name, n === 1)),
+    h('div', {className: 'row'}, h('div', {className: 'grow'}, sound),
+      btn('Edit', () => openEditor(partSound(p), {song: s.id, part: i, back: view.back}), '', 'Edit the sound of ' + p.name, !partSound(p))),
+    p.tweaks && h('div', {className: 'row'}, h('span', {className: 'small grow'}, 'Has settings of its own'),
+      btn('Drop them', () => { delete p.tweaks; edited(); })));
+}
+
+function viewSong(s) {
+  const pos = sorted().indexOf(s), n = s.parts.length;
+  const bpm = h('input', {type: 'number', min: 20, max: 400, step: 0.1, value: s.bpm, inputMode: 'decimal', onchange: () => {
+    const v = Math.round(+bpm.value * 10) / 10;
+    if (v >= 20 && v <= 400) { s.bpm = v; edited(false); } else { bpm.value = s.bpm; toast('A tempo is between 20 and 400 BPM'); }
+  }});
+  const tap = btn('Tap', tapper(v => { bpm.value = v; bpm.dispatchEvent(new Event('change')); }));
+  const jobs = () => [opt('0,0', 'Nothing'), h('optgroup', {label: 'Part'}, s.parts.map((p, i) => opt(`${PART},${i}`, p.name))), opt(`${TAP},0`, 'Tap tempo'),
+    h('optgroup', {label: 'On / off'}, FX.map(([c, t]) => opt(`${TOGGLE},${c}`, t))),
+    h('optgroup', {label: 'While held'}, FX.map(([c, t]) => opt(`${HOLD},${c}`, t + ' (hold)')))];
+  const place = ['Top left', 'Top middle', 'Top right', 'Bottom left', 'Bottom middle', 'Bottom right'];
+  return [
+    h('div', {className: 'row'}, btn('←', () => show(view.back === undefined ? {tab: 'songs'} : {tab: 'sets', at: view.back}), 'icon', 'Back'),
+      h('div', {className: 'grow'}, text(s.name, MAX.name, 'Name of the song', v => { s.name = v; edited(); })), btn('Play', () => play(-1, pos), 'go')),
+    h('div', {className: 'row low'}, h('label', {className: 'grow'}, 'Tempo (BPM)', bpm), tap,
+      h('label', {className: 'grow'}, 'Delay time', select(DIVS.map((d, i) => opt(i, d)), s.delay || 0, v => { s.delay = +v; edited(false); }))),
+    h('h2', {}, 'Parts'), ...s.parts.map((p, i) => viewPart(s, p, i, pos)),
+    btn('Add a part', () => { s.parts.push({name: 'Part ' + (n + 1), role: 0}); edited(); }, '', 'Add a part', n >= MAX.parts),
+    h('h2', {}, 'Footswitches'),
+    h('div', {className: 'grid'}, buttonsOf(s).map(([t, a], i) => select(jobs(), `${t},${a}`, v => {
+      const all = buttonsOf(s);
+      all[i] = v.split(',').map(Number);
+      s.buttons = all.flat();
+      edited();
+    }, place[i]))),
+    s.buttons && h('div', {className: 'row'}, btn('Standard layout', () => { delete s.buttons; edited(); })),
+    h('h2', {}, 'This song'),
+    h('div', {className: 'row wrap'},
+      btn('Duplicate', () => full() || addSong({...structuredClone(s), id: newId(lib.songs), name: s.name.slice(0, MAX.name - 7) + ' (copy)'})),
+      btn('Delete', () => {
+        const sets = lib.sets.filter(l => l.songs.includes(s.id)).map(l => l.name);
+        if (lib.songs.length === 1) return toast('The last song has to stay');
+        if (!confirm(`Delete "${s.name}"?` + (sets.length ? `\nIt is also removed from: ${sets.join(', ')}` : ''))) return;
+        lib.songs = lib.songs.filter(x => x !== s);
+        for (const l of lib.sets) l.songs = l.songs.filter(x => x !== s.id);
+        view = {tab: 'songs'};
+        edited();
+      }, 'del'))];
+}
+
+// ---- setlists
+
+function addSet(l) {
+  if (lib.sets.length >= MAX.sets) return toast(`${MAX.sets} setlists is the limit`);
+  lib.sets.push(l);
+  view = {tab: 'sets', at: lib.sets.length - 1};
+  edited();
+}
+
+function viewSets() {
+  return [h('div', {className: 'row'}, h('h1', {className: 'grow'}, 'Setlists'), btn('New setlist', () => addSet({name: 'New setlist', songs: []}), 'go')),
+    h('ul', {className: 'list'}, lib.sets.map((l, i) => h('li', {}, h('button', {className: 'name', onclick: () => show({tab: 'sets', at: i})}, l.name),
+      h('span', {className: 'small'}, `${l.songs.filter(x => x).length} songs`)))),
+    !lib.sets.length && h('p', {}, 'None yet.')];
+}
+
+function dragging(list, move) {              // rows are moved by their handle
+  list.addEventListener('pointerdown', e => {
+    const li = e.target.closest('.grip')?.closest('li');
+    if (!li) return;
+    e.preventDefault();
+    const from = [...list.children].indexOf(li);
+    li.classList.add('drag');
+    paused = true;
+    const step = e => {
+      const before = [...list.children].filter(x => x !== li).find(x => { const r = x.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; }) || null;
+      if (before !== li.nextElementSibling) list.insertBefore(li, before);
+      if (e.clientY < 130) scrollBy(0, -12);
+      if (e.clientY > innerHeight - 60) scrollBy(0, 12);
+    };
+    const end = () => {
+      removeEventListener('pointermove', step);
+      removeEventListener('pointerup', end);
+      removeEventListener('pointercancel', end);
+      li.classList.remove('drag');
+      paused = false;
+      const to = [...list.children].indexOf(li);
+      if (to !== from) move(from, to);
+    };
+    addEventListener('pointermove', step);
+    addEventListener('pointerup', end);
+    addEventListener('pointercancel', end);
+  });
+}
+
+function viewSet(l, at) {
+  let n = 0;
+  const list = h('ul', {className: 'list'}, l.songs.map((id, i) => {
+    const s = song(id), what = s ? s.name : 'the break';
+    return h('li', s ? {'data-song': id} : {className: 'break'}, h('span', {className: 'grip', title: 'Drag to move'}, '≡'),
+      s ? h('button', {className: 'name', onclick: () => show({tab: 'songs', id, back: at})}, `${++n}.  ${s.name}`) : h('span', {className: 'name'}, 'Break'),
+      s && btn('▶', () => play(at, i), 'icon', 'Play ' + what),
+      btn('✕', () => { l.songs.splice(i, 1); edited(); }, 'icon del', 'Take out ' + what));
+  }));
+  dragging(list, (from, to) => { l.songs.splice(to, 0, ...l.songs.splice(from, 1)); edited(); });
+  const add = id => { if (l.songs.length >= MAX.inSet) return toast(`${MAX.inSet} is the limit`); l.songs.push(id); edited(); };
+  return [
+    h('div', {className: 'row'}, btn('←', () => show({tab: 'sets'}), 'icon', 'All setlists'),
+      h('div', {className: 'grow'}, text(l.name, MAX.name, 'Name of the setlist', v => { l.name = v; edited(); }))),
+    list, !l.songs.length && h('p', {}, 'Empty. Add songs below.'),
+    h('div', {className: 'row'}, h('div', {className: 'grow'}, select([opt('', 'Add a song...'),
+      ...sorted().filter(s => !l.songs.includes(s.id)).map(s => opt(s.id, s.name))], '', v => v && add(+v), 'Add a song')),
+    btn('Add a break', () => add(0))),
+    h('h2', {}, 'This setlist'),
+    h('div', {className: 'row wrap'}, btn('Duplicate', () => addSet({name: l.name.slice(0, MAX.name - 7) + ' (copy)', songs: [...l.songs]})),
+      btn('Delete', () => {
+        if (!confirm(`Delete the setlist "${l.name}"? The songs stay.`)) return;
+        lib.sets.splice(at, 1);
+        view = {tab: 'sets'};
+        edited();
+      }, 'del'))];
+}
+
+// ---- sounds
+
+async function toneChange(method, t, name) {
+  await save();
+  const ok = await attempt(() => api(method, 'tone?id=' + t.id, name));
+  if (ok && name) renameDraft(t.id, name);
+  await attempt(load);
+  redraw();
+}
+
+function viewSounds() {
+  const uses = id => lib.songs.reduce((n, s) => n + s.parts.filter(p => p.tone === id).length, 0);
+  return [
+    h('div', {className: 'row'}, h('h1', {className: 'grow'}, 'Sounds'), btn('Add files', addFiles, 'go')),
+    h('p', {}, 'NAM A2 captures (.nam), cab recordings (.wav), and presets, setlists and backups saved by OpenRig.'),
+    h('h2', {}, 'For every part that has no sound of its own'),
+    h('div', {className: 'card'}, ROLES.map((r, i) => h('label', {}, r,
+      select([opt(0, i ? 'Same as Clean' : 'Not chosen'), ...tones.map(t => opt(t.id, t.name))], tone(lib.roles[i]) ? lib.roles[i] : 0, v => { lib.roles[i] = +v; edited(); }, 'Sound for ' + r)))),
+    h('h2', {}, 'All sounds'),
+    h('ul', {className: 'list'}, tones.map(t => {
+      const n = uses(t.id), all = usedBy(t.id), by = ROLES.filter((_, i) => lib.roles[i] === t.id).join(', ');
+      return h('li', {}, h('div', {className: 'grow'}, text(t.name, MAX.part, 'Name of the sound', name => toneChange('POST', t, name))),
+        h('span', {className: 'small'}, all ? `${all} ${all === 1 ? 'part' : 'parts'}` : 'unused'), btn('Edit', () => openEditor(t.id), '', 'Edit ' + t.name),
+        btn('✕', () => {
+          if (confirm(`Delete "${t.name}" from the controller?` + (n ? `\nParts that use it: ${n}. They fall back to the sound for their kind of part.` : '')
+            + (by ? `\nIt is the sound for: ${by}` : ''))) toneChange('DELETE', t);
+        }, 'icon del', 'Delete ' + t.name));
+    })),
+    h('p', {}, 'To make a sound, edit the one that comes closest and save it as a new one. Sounds saved on the pedal can be copied, after connecting it to the controller again. A preset replaces the sound that has the same name.'),
+    btn('Copy the pedal\'s presets', () => attempt(async () => { await api('POST', 'copy'); toast('Copying. The list updates in a moment.'); })), ...viewCaptures()];
+}
+
+// ---- backup, updates, WiFi
+
+function ask(accept, then) { const f = h('input', {type: 'file', accept, onchange: () => f.files[0] && then(f.files[0])}); f.click(); }
+function askMany(then, many = true) {         // no filter: phones don't know these kinds of files, and would grey them out
+  const f = h('input', {type: 'file', multiple: many, onchange: () => f.files.length && then([...f.files])});
+  f.click();
+}
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => {
+  e.preventDefault();
+  const files = [...e.dataTransfer.files];
+  if (files.length && lib && !paused && !editing()) openFiles(files);
+});
+function b64(buf) { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s); }
+const un64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+
+function busy(title) {                       // covers the page while something must not be interrupted
+  paused = covered = true;
+  const bar = h('progress', {max: 1, value: 0}), what = h('p', {}, '');
+  $('header').hidden = true;
+  main.replaceChildren(h('h1', {}, title), bar, what);
+  return {
+    at: (part, t) => { if (part === null) bar.removeAttribute('value'); else bar.value = part; what.textContent = t; },
+    end: t => { bar.remove(); what.textContent = t; main.append(btn('OK', start, 'go')); },
+  };
+}
+async function info(wait) {                  // null = no answer
+  for (const end = Date.now() + wait; ;) {
+    try {
+      const r = await fetch('/api/info', {headers: {'X-Key': key}, signal: AbortSignal.timeout(3000)});
+      if (r.ok) return await r.json();
+    } catch { /* not yet */ }
+    if (Date.now() > end) return null;
+    await sleep(1000);
+  }
+}
+async function backAgain(b) {
+  b.at(null, 'The controller restarts...');
+  await sleep(6000);                         // until then the old one may still answer
+  return info(90000);
+}
+
+async function backup() {
+  const b = busy('Backup'), files = {};
+  try {
+    await save();
+    b.at(null, 'Waiting for the controller to finish writing...');
+    await sleep(3000);
+    const list = await api('GET', 'files');
+    for (const [i, [name, size]] of list.entries()) {
+      b.at(i / list.length, `${i + 1} of ${list.length}`);
+      const d = await api('GET', 'file/' + name, undefined, true);
+      if (d.byteLength !== size) throw new Error(name + ' came incomplete. Try again.');
+      files[name] = b64(d);
+    }
+    if (!files['songs.json']) throw new Error('The songs are missing. Try again.');
+    const day = new Date().toLocaleDateString('sv');
+    const a = h('a', {href: URL.createObjectURL(new Blob([JSON.stringify({app: 'tonex-rig', v: 1, date: day, files})])), download: `tonex-rig-${day}.backup`});
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    b.end('All songs, setlists and sounds are in your downloads: ' + a.download);
+  } catch (e) { b.end('No backup was made. ' + e.message); }
+}
+
+async function restore(file) {
+  let d;
+  try { d = JSON.parse(await file.text()); } catch { /* below */ }
+  if (d?.app !== 'tonex-rig' || d.v !== 1 || !d.files?.['songs.json']) return toast('That isn\'t a backup of this controller');
+  if (!confirm(`Replace all songs, setlists and sounds on the controller with the backup of ${d.date}?`)) return;
+  const b = busy('Restoring'), names = Object.keys(d.files);
+  try {
+    for (const [i, n] of names.entries()) {
+      b.at(i / names.length, `${i + 1} of ${names.length}`);
+      await api('PUT', 'file/' + n, un64(d.files[n]));
+    }
+    await api('POST', 'restore');
+  } catch (e) { return b.end('Nothing was changed. ' + e.message); }
+  b.end(await backAgain(b) ? 'Restored.' : 'The controller hasn\'t come back yet. Look at its screen.');
+}
+
+async function update(file, old) {
+  const head = new Uint8Array(await file.slice(0, 288).arrayBuffer());             // esp_app_desc_t starts at 32
+  const str = (at, n) => new TextDecoder().decode(head.slice(at, at + n)).split('\0')[0];
+  const build = [...head.slice(176, 180)].map(x => x.toString(16).padStart(2, '0')).join('');
+  if (head[0] !== 0xe9 || str(80, 32) !== 'tonex_rig') return toast('That isn\'t an update for this controller');
+  if (build === old.build) return toast('This version is already installed');
+  if (!confirm(`Install version ${str(48, 32)}, build ${build}?\nNow: ${old.version}, build ${old.build}.\n\nThe controller restarts. Not during a gig!`)) return;
+  await save();
+  const b = busy('Updating');
+  const why = await new Promise(done => {    // fetch can't report how much was sent
+    const x = new XMLHttpRequest();
+    x.open('POST', '/api/update');
+    x.setRequestHeader('X-Key', key);
+    x.upload.onprogress = e => b.at(e.loaded / e.total, 'Sending. Keep this page open and the power on.');
+    x.onload = () => done(x.status === 200 ? '' : x.responseText);
+    x.onerror = () => done('The connection broke.');
+    x.send(file);
+  });
+  if (why) return b.end('Nothing was changed. ' + why);
+  let i = await backAgain(b);
+  while (i?.build === build && i.trial) {
+    b.at(null, 'It runs. Checking for half a minute, keep the power on...');
+    await sleep(2000);
+    i = await info(60000);
+  }
+  b.end(!i ? 'The controller hasn\'t come back yet. Look at its screen. If the new version doesn\'t run, it returns to the old one by itself.'
+    : i.build === build ? `Version ${i.version}, build ${i.build} is installed.` : 'The new version didn\'t run properly, so the controller went back to the old one.');
+}
+
+async function joinHome(name, pass) {
+  if (!name) return toast('Which network?');
+  if (!await attempt(() => api('POST', 'wifi', JSON.stringify({name, pass})))) return;
+  paused = covered = true;
+  $('header').hidden = true;
+  main.replaceChildren(h('h1', {}, 'Joining ' + name), h('p', {}, 'This page loses its connection now. On the controller, look at Menu > WiFi and web page: '
+    + 'when it worked, the new address is there. Put this device on the same WiFi and open it.'),
+  h('p', {}, 'If it can\'t join, the controller\'s own WiFi comes back after about 20 seconds.'));
+}
+
+function moreContent(i) {
+  const name = h('input', {value: i.home, maxLength: 32, autocomplete: 'off'}), pass = h('input', {type: 'password', maxLength: 63, autocomplete: 'off'});
+  const found = h('div', {className: 'row wrap'});
+  const look = btn('Look for networks', async () => {
+    look.disabled = true;
+    const l = await attempt(() => api('GET', 'scan')) || [];
+    look.disabled = false;
+    found.replaceChildren(...l.length ? l.map(n => btn(n, () => { name.value = n; pass.focus(); })) : ['None found']);
+  });
+  return [
+    h('h1', {}, 'Backup'), h('p', {}, 'One file with all songs, setlists and sounds.'),
+    h('div', {className: 'row wrap'}, btn('Save a backup', backup, 'go'), btn('Restore one', () => ask('.backup,.json', restore))),
+    h('h2', {}, 'Update the controller'),
+    h('p', {}, `Version ${i.version}, build ${i.build}. Storage: ${Math.round(i.used / i.total * 100)}% used.`),
+    btn('Choose an update (tonex_rig.bin)', () => ask('.bin', f => update(f, i))),
+    h('h2', {}, 'Home WiFi'),
+    h('p', {}, i.hotspot ? 'This is the controller\'s own WiFi. Give it your home WiFi to reach it from there.' : `On "${i.network}", address ${i.ip}.`),
+    i.homeFailed && h('p', {className: 'warn'}, `It could not join "${i.home}". Out of reach, or a wrong password?`),
+    h('div', {className: 'row'}, look), found,
+    h('label', {}, 'Name', name), h('label', {style: 'margin-top:8px'}, 'Password', pass),
+    h('div', {className: 'row'}, btn('Save and join', () => joinHome(name.value, pass.value), 'go')),
+    h('h2', {}, 'Other devices'), h('p', {}, 'Everyone has to enter a new code from the screen, on this device too.'),
+    btn('Sign out all devices', async () => {
+      if (!confirm('Sign out all devices, this one too?') || !await attempt(() => api('POST', 'forget'))) return;
+      key = '';
+      localStorage.removeItem('key');
+      showPair();
+    })].filter(Boolean);
+}
+function viewMore() {
+  const box = h('div', {}, h('p', {}, 'Loading...'));
+  attempt(() => api('GET', 'info')).then(i => box.replaceChildren(...i ? moreContent(i) : [h('p', {}, 'No answer from the controller')]));
+  return [box];
+}
+
+// ---- pages
+
+function show(v) {
+  if (editing() && v.tab !== 'edit' && !leaveEditor()) return;
+  view = v;
+  render();
+  scrollTo(0, 0);
+}
+function render() {
+  if (covered) return;
+  const controls = () => [...main.querySelectorAll('button,input,select')];
+  const y = scrollY, focus = controls().indexOf(document.activeElement), count = controls().length;
+  const TABS = {songs: 'Songs', sets: 'Setlists', sounds: 'Sounds', more: 'More'};
+  $('nav').replaceChildren(...Object.entries(TABS).map(([k, t]) => {
+    const b = btn(t, () => show({tab: k}));
+    if (view.tab === k || (view.tab === 'edit' && k === (ed.from ? 'songs' : 'sounds')) || (view.tab === 'import' && k === 'sounds')) b.setAttribute('aria-current', 'page');
+    return b;
+  }));
+  const sounds = desk() && ['sounds', 'edit'].includes(view.tab), y2 = sideList?.scrollTop;
+  document.body.classList.toggle('desk', sounds);
+  let v;
+  if (view.tab === 'songs' && song(view.id)) v = viewSong(song(view.id));
+  else if (view.tab === 'songs') v = viewSongs();
+  else if (view.tab === 'sets' && lib.sets[view.at]) v = viewSet(lib.sets[view.at], view.at);
+  else if (editing()) v = sounds ? viewDesk() : viewEditor();
+  else if (view.tab === 'import' && chosen) v = viewImport();
+  else v = view.tab === 'sets' ? viewSets() : view.tab === 'sounds' || view.tab === 'import' ? viewSounds() : viewMore();
+  main.replaceChildren(...sounds ? [side(), h('section', {className: editing() ? '' : 'page'}, v)] : v.filter(Boolean));
+  if (sounds) { sideList.scrollTop = y2; drawMeters(); }
+  if (focus >= 0 && controls().length === count) controls()[focus].focus({preventScroll: true});
+  scrollTo(0, y);
+  mark();
+}
+
+async function start() {
+  const code = /^#(\d{6})$/.exec(location.hash)?.[1];            // from the QR code
+  if (code) history.replaceState(null, '', '/');
+  if (!key) return code ? pair(code) : showPair();
+  try {
+    await load();
+  } catch (e) {
+    if (e.status === 401) return code ? pair(code) : undefined;
+    main.replaceChildren(h('p', {}, e.message), btn('Try again', start));
+    return;
+  }
+  paused = covered = false;
+  $('header').hidden = false;
+  render();
+  showNow();
+}
+start();
+poll();
+watchLevels();
+</script>
+</body>
+</html>

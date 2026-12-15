@@ -1,0 +1,51 @@
+// The live connection to the pedal: keeps it alive and knows what it is playing.
+#pragma once
+
+#include "esp_err.h"
+#include "orl_codec.h"
+
+typedef enum {
+    ORL_NO_PEDAL,                // nothing plugged in, or not running OpenRig
+    ORL_CONNECTING,
+    ORL_READY,
+} orl_link_t;
+
+typedef struct {
+    orl_link_t    link;
+    orl_ping_t    ping;          // valid when link is ORL_READY
+    orl_presets_t presets;
+    orl_params_t  params;
+    orl_tuner_t   tuner;         // also when it was started on the pedal itself
+    uint8_t       playing;       // slot we asked for last, else what the pedal reports
+    uint32_t      version;       // goes up with every change
+    uint32_t      epoch;         // goes up with every connection: the slots may hold anything again
+} orl_status_t;
+
+esp_err_t orl_session_init(void);     // first, before anything else here
+esp_err_t orl_session_start(void);    // takes over the USB port
+
+void orl_get_status(orl_status_t *out);
+uint32_t orl_levels(uint32_t since, uint8_t out[ORL_METERS]);     // orl_meters_since; returns the newest number
+
+// Plays a stored preset. Returns at once; safe from any task.
+esp_err_t orl_select(uint8_t slot);
+
+// Changes to what is playing now, forgotten at the next orl_select. Safe from any task.
+esp_err_t orl_block_on(uint8_t block, bool on);
+esp_err_t orl_block_param(uint8_t block, uint8_t index, uint8_t value);
+
+// For the whole pedal, not a preset. None of these are written to the pedal's flash.
+esp_err_t orl_split(const uint8_t split[9]);       // of the sound playing, as in orl_state_t
+esp_err_t orl_volume(uint8_t value);
+esp_err_t orl_tuner(bool on);         // the pedal mutes itself meanwhile, unless set otherwise in OpenRig
+
+uint16_t orl_sounding(void);          // bit n = slot n may be audible; 0 = not known
+
+// ---- For one background task only: these wait for the pedal's answers.
+
+// Sends a command and waits for its answer. match_at >= 0 also wants reply[match_at] == match.
+esp_err_t orl_request(orl_level_t level, uint8_t cmd, const uint8_t *payload, size_t n, uint8_t ack, int match_at,
+                      uint8_t match, uint8_t reply[ORL_MAX_FROM_PEDAL], size_t *len);
+// Sends without waiting. orl_barrier returns once the pedal has handled everything sent before it.
+esp_err_t orl_post(orl_level_t level, uint8_t cmd, const uint8_t *payload, size_t n);
+esp_err_t orl_barrier(void);

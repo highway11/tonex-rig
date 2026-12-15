@@ -1,0 +1,121 @@
+# Controller firmware
+
+Waveshare ESP32-S3-Touch-LCD-4.3B, SX1509 footswitch board, ToneX One running OpenRig firmware 1.3.60 or 1.3.68 (OpenRig v1.4.96 or v1.5.11; 3.5 and later).
+
+Plays songs. Each song has up to 6 parts, a tempo and 6 buttons (part, effect on/off,
+effect while held, tap tempo). The controller keeps the pedal's 16 presets in RAM loaded with the
+current, next and previous song. It never writes the pedal's flash: switching the pedal off and on
+brings its own presets back.
+
+- PREV / NEXT change song. Hold PREV for the song list, hold NEXT for the tuner (any switch leaves it).
+- **Hold a button on the screen** to adjust that part or effect with sliders. You hear it at once; it
+  is kept only when you choose this part, the whole song, or everywhere the sound is used.
+- **Menu**: setlists, songs, volume and EQ, tuner, sounds (copy the pedal's presets here), footswitch
+  order, update from a PC.
+- **Edit**: tap a button to change what it does or which sound a part uses.
+
+The master volume is the pedal's own volume knob. The master EQ borrows an effect block that the part
+leaves off and that none of the song's buttons switch. It is off while flat.
+
+## WiFi and the web page
+
+**Menu > WiFi and web page > Turn on.** The controller makes its own WiFi; the two QR codes on the screen
+join it and open the page. On the page, **More > Home WiFi** connects it to your home network instead
+(then also `http://tonex.local`). If home isn't in reach, its own WiFi comes back after 20 seconds.
+WiFi stays on or off over a restart, except after a crash: then it stays off until the next start.
+
+The page edits songs, parts, buttons and setlists, names and deletes sounds, saves and restores a
+backup, and installs updates: **More > Choose an update**, then `firmware/build/tonex_rig.bin`. A new
+version that doesn't run properly, or can't get its WiFi working, is replaced by the old one by itself.
+
+**Edit** beside a sound or a part opens the sound editor: effects and their settings, amps and cabs, the
+order of the chain (drag), one or two paths. You hear every change; nothing is kept until **Save**. From a
+part, **Save for this part only** makes a new sound, so the other parts that share the old one don't
+change. Pressing any part switch goes back to the song's real sounds, **Hear it** returns to the edited
+one. Not here yet, so still in OpenRig: the bands of the graphic and parametric EQs, cab microphones,
+the 4-Tap delay's taps, and delay and reverb filters.
+
+**Sounds > Add files** (or drop files on the page) takes amp captures (`.nam`, A2 only), cab recordings
+(`.wav`) and OpenRig's exports (`.txpreset`, `.txsetlist`, `.txbackup`). The page converts them, says why
+a file can't be used, and lists what is stored, with rename and delete. They stay on the controller and
+are part of a backup; the pedal gets them when a song needs them. In the sound editor, **Load a capture**
+and **Load a cab recording** do the same for the block you are in. A capture that tells how loud it is
+sets the amp's Level, as OpenRig's level match does. Cab recordings are cut to the pedal's standard
+length (1024 samples); the full length (2048) works only in Cab 1, with Cab 2 off.
+
+A device needs the code from the screen once. **Sign out all devices** makes every code and key invalid.
+
+A new controller starts with the library built into the firmware (see "Starting library").
+
+## Build
+
+ESP-IDF 6.0.2 in `C:\esp\v6.0.2`. From a command prompt in this folder:
+
+```
+C:\esp\v6.0.2\export.bat
+idf.py build
+idf.py -p COMx flash monitor
+```
+
+The 4.3B has **one** USB-C port, used for flashing and for the pedal. Once this firmware is running it
+owns that port, so the PC can't see the board. To flash again:
+
+1. Disconnect the 9 V supply and the pedal.
+2. Hold **BOOT**, plug the board into the PC, release BOOT. It appears as a USB serial port.
+   **Menu > Update from a PC** does the same without reaching BOOT. Or update over WiFi, with no cable.
+3. Flash (`flash.ps1` waits for the board and does it), then unplug. Connect the pedal and power the board from 9 V at the screw terminals.
+
+Log messages reach the PC only for the first few seconds, until the pedal link starts.
+
+To make `flash.ps1` write only to your own board, put its MAC address (esptool prints it) in
+`board-mac.txt` beside the script. `-Idf <folder>` points it at another ESP-IDF install.
+
+### Back up the board first
+
+Before the first install, save everything that is on the board (16 MB) so you can go back. In download mode:
+
+```
+python -m esptool --chip esp32s3 -p COMx read-flash 0 0x1000000 flash-before.bin
+python -m esptool --chip esp32s3 -p COMx write-flash 0 flash-before.bin      (to go back)
+```
+
+## Test the protocol code on the PC
+
+```
+cd components\openrig_link
+..\..\..\tools\probe\.venv\Scripts\python.exe -m ziglang cc -std=c11 -Iinclude test/test_codec.c orl_codec.c -o %TEMP%\t.exe && %TEMP%\t.exe
+```
+
+The song, tone and slot logic: from `tools/tests`, `..\probe\.venv\Scripts\python.exe -m pytest -q .`
+
+The whole app against a simulated pedal, with pictures of each screen in `tools/sim/out` (takes a few
+minutes; the simulated pedal's timing isn't the real one's):
+
+```
+tools\probe\.venv\Scripts\python.exe tools\sim\run.py
+```
+
+## Starting library
+
+The firmware has a starting library built in, used only when the controller has no library yet.
+Without your own, the build uses `library/example/`: three example songs and a setlist, no sounds
+(add them on the controller or the web page).
+
+To start from your own: `tools/import_gig.py` makes `library/controller.json` from a Gig Performer
+file, then `tools/make_starter.py` adds pedal presets from a `probe.py backup` and writes
+`library/starter.json` and `starter.bin`, which the build then uses instead. `make_starter.py` names
+the author's own presets and songs: change those lines for yours. `library/` is kept out of git apart
+from the example.
+
+The simulator test (`tools/sim`) checks counts and names from the author's own starting library, so
+those checks fail with the example one.
+
+## Layout
+
+- `components/openrig_link`: messages (`orl_codec.c`, plain C), USB link, pedal session. Every send
+  goes through `orl_allowed`, which refuses anything that writes the pedal's flash.
+- `components/board`: screen, touch, footswitches.
+- `components/rig`: songs, tones, tempo and the slot planner (plain C).
+- `main`: the app. `stage.c` plays songs and loads slots, `store.c` keeps the library, `ui.c` draws,
+  `ui_pages.c` the slider pages and the tuner, `foot.c` learns the footswitch order,
+  `net.c` runs the WiFi and `web.c` the page's API. The page itself is `../web/index.html`.
