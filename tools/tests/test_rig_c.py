@@ -90,17 +90,18 @@ def body(st):
     return b"".join(st.parts[n] for n, _ in c._LAYOUT)
 
 
-def lib_body(st, duck=0, motion=0):
-    """The library's layout (orl_preset.h): 207 marks it, 266 and 267 are ducking and motion."""
+def lib_body(st, duck=0, motion=0, rev=0):
+    """The library's layout (orl_preset.h): 207 marks it, 266 and 267 are ducking and motion, 197 the
+    reverb extras."""
     b = bytearray(body(st))
-    b[207], b[266], b[267] = 2, duck, motion
+    b[207], b[266], b[267], b[197] = 3, duck, motion, rev
     return bytes(b)
 
 
-def lib_messages(st, slot, duck=0, motion=0):
-    """write_messages, with ducking and motion always in 0x3F as the controller sends it."""
+def lib_messages(st, slot, duck=0, motion=0, rev=0):
+    """write_messages, with ducking, motion and the reverb extras always in 0x3F as the controller sends it."""
     out = st.write_messages(slot)[:9]
-    out[3] = (c.msg(0x3F, bytes([slot]) + st["fx_tone"] + bytes([duck, motion])), 0x7F)
+    out[3] = (c.msg(0x3F, bytes([slot]) + st["fx_tone"] + bytes([duck, motion, rev])), 0x7F)
     return out
 
 
@@ -233,7 +234,7 @@ def test_tempo(lib, presets):
     assert p0(87) == own                     # nothing asked for: the tone's own time
     for bpm in (43, 87, 120, 169, 214):
         beat = 60000 / bpm
-        for div, f in ((1, 1), (2, .75), (3, .5), (4, 1 / 3), (5, 2)):
+        for div, f in ((1, 1), (2, .75), (3, .5), (4, 1 / 3), (5, 2), (6, .25)):
             got, want = delay_ms(3, p0(bpm, div)), min(beat * f, 2000)
             assert abs(got - want) < 14, (bpm, div)
         assert p0(bpm, 0, True) == p0(bpm, 1)
@@ -277,6 +278,8 @@ def test_fx_names(lib, presets):
     assert lib.tone_category(0, 9 << 3 | 2) == 9
     assert lib.fx_model_name(9, 3) == b"Analog BBD" and lib.fx_model_name(1, 7) == b"?" and lib.fx_param_name(9, 3, 1) == b"Fdbk"
     assert lib.fx_param_name(4, 5, 0) is None and lib.fx_param_name(32, 0, 1) == b"Output" and lib.fx_category_name(0) == b"?"
+    assert lib.fx_model_name(10, 7) == b"Shimmer Plate" and lib.fx_param_name(10, 7, 3) == b"Shimmer"   # OpenRig 1.5.14
+    assert lib.fx_model_name(10, 8) == b"?"
 
 
 class Tweak(ct.Structure):
@@ -462,7 +465,7 @@ def test_base_is_what_cannot_change_live(lib, presets):
     t, a = Tone(), State.from_buffer_copy(lib_body(st))
     base = lib.tone_base(ct.byref(t), ct.byref(a))
     live = [18 + 20, 268, 269, 270, 271, 118, 119, 120, 121, 122, 124,
-            151, 182, 195, 196, 202, 206, 208, 251, 266, 267]          # orl_live_settings
+            151, 182, 195, 196, 197, 202, 206, 208, 251, 266, 267]     # orl_live_settings
     fixed = [4, 19, 102, 116, 117, 123, 127, 183, 198, 252, 265, 272]
     for i in live + fixed:
         b = State.from_buffer_copy(a)
@@ -574,7 +577,7 @@ def test_68_eq_cut_reply(lib):
 def test_older_library_layout(lib, presets):
     st, _ = presets[0]
     old = State.from_buffer_copy(body(st))                    # saved before 3.7: the pedal's BPM there
-    assert (old.b[207], old.b[266], old.b[267]) != (2, 0, 0)
+    assert (old.b[207], old.b[266], old.b[267]) != (3, 0, 0)
     t = Tone()
     k = lib.tone_key(ct.byref(t), ct.byref(old))
     lib.orl_lib_layout(ct.byref(old))
@@ -582,10 +585,17 @@ def test_older_library_layout(lib, presets):
     duck = State.from_buffer_copy(lib_body(st, 40, 9))
     lib.orl_lib_layout(ct.byref(duck))
     assert bytes(duck.b) == lib_body(st, 40, 9) and lib.tone_key(ct.byref(t), ct.byref(duck)) != k
+    v37 = State.from_buffer_copy(lib_body(st, 40, 9))           # 3.7 and 3.8: mark 2, "Cab 1 IR long" in 197
+    v37.b[207], v37.b[197] = 2, 1
+    k37 = lib.tone_key(ct.byref(t), ct.byref(v37))
+    lib.orl_lib_layout(ct.byref(v37))
+    assert bytes(v37.b) == lib_body(st, 40, 9) and lib.tone_key(ct.byref(t), ct.byref(v37)) == k37
+    rev = State.from_buffer_copy(lib_body(st, 40, 9, 2))
+    assert lib.tone_key(ct.byref(t), ct.byref(rev)) != k37 and lib.tone_base(ct.byref(t), ct.byref(rev)) == lib.tone_base(ct.byref(t), ct.byref(v37))
     cmd, p, a = out3()
     old = State.from_buffer_copy(body(st))                    # unmarked: neither is sent
     n = lib.orl_state_msg(ct.byref(old), 2, 3, ct.byref(cmd), p, ct.byref(a))
-    assert bytes(p[:n]) == bytes([2]) + st["fx_tone"] + b"\0\0"
+    assert bytes(p[:n]) == bytes([2]) + st["fx_tone"] + b"\0\0\0"
 
 
 def test_settings_of_the_preset_playing(lib, presets):
@@ -614,8 +624,8 @@ def test_settings_of_the_preset_playing(lib, presets):
 
 def test_firmware_versions(lib):
     fw = lambda *v: lib.orl_fw(bytes(v))
-    assert fw(1, 3, 60) == 1 and fw(1, 3, 68) == 2
-    assert fw(1, 3, 59) == fw(1, 3, 61) == fw(1, 3, 69) == fw(1, 4, 60) == fw(2, 3, 60) == 0
+    assert fw(1, 3, 60) == 1 and fw(1, 3, 68) == 2 and fw(1, 3, 73) == 3
+    assert fw(1, 3, 59) == fw(1, 3, 61) == fw(1, 3, 69) == fw(1, 3, 72) == fw(1, 3, 74) == fw(1, 4, 60) == fw(2, 3, 60) == 0
 
 
 def test_meters_68(lib):
@@ -629,3 +639,53 @@ def test_meters_68(lib):
     lib.orl_meters_since(ct.byref(s), 0, out)
     assert list(out) == [10, 20, *range(30, 44), 3]
     assert not lib.orl_parse_meters(m[:58] + b"\xF7", ct.c_size_t(59), ct.byref(s))
+    m73 = m[:-1] + bytes([64] * 40) + b"\xF7"                  # 1.3.73: and four bands for each of 10 blocks
+    assert len(m73) == 100 and lib.orl_parse_meters(m73, ct.c_size_t(100), ct.byref(s)) and s.n == 2
+    lib.orl_meters_since(ct.byref(s), 1, out)
+    assert list(out) == [10, 20, *range(30, 44), 3]
+    assert not lib.orl_parse_meters(m73[:-2] + b"\xF7", ct.c_size_t(99), ct.byref(s))
+
+
+# ---- firmware 1.3.73 (OpenRig v1.5.15)
+
+def test_73_layout_reads_into_the_library_layout(lib, presets):
+    r = random.Random(4)
+    base = presets[0][0]
+    for i in range(300):
+        st = rnd_state(r, base) if i else base
+        n = i % 11                                            # Dynamic EQ blocks listed: 0 to 10
+        x = st.with_extras().replace(dly_duck=bytes([r.randrange(128)]), frz_motion=bytes([r.randrange(128)]),
+                                     nam_cal=bytes(r.randrange(128) if i % 2 else 0 for _ in range(9)))
+        x = x.with_73().replace(rev_ext=bytes([r.randrange(16)]),
+                                dyneq_blocks=bytes([n]) + bytes(r.randrange(128) for _ in range(33 * n)))
+        reply = bytes(c.HEADER) + b"\x63" + b"".join(x[k] for k, _ in c.layout(x)) + b"\xF7"
+        assert len(reply) == 338 + 33 * n <= 668
+        s, used = State(), ct.c_uint(99)
+        assert lib.orl_parse_state(reply, len(reply), ct.byref(s), ct.byref(used)) == 1, i
+        duck, motion, rev = x["dly_duck"][0], x["frz_motion"][0], x["rev_ext"][0]
+        assert bytes(s.b) == lib_body(st, duck, motion, rev), i
+        assert used.value == extras_used(x), i
+        for k, (m, _) in enumerate(lib_messages(st, 4, duck, motion, rev)):
+            cmd, p, a = out3()
+            k_n = lib.orl_state_msg(ct.byref(s), 4, k, ct.byref(cmd), p, ct.byref(a))
+            assert c.msg(cmd.value, bytes(p[:k_n])) == m, (i, k)
+        for bad in (reply[:324 + 5] + bytes([n + 1]) + reply[325 + 5:],      # the count doesn't match the length
+                    reply[:-1] + bytes(33) + b"\xF7" if n == 10 else reply[:-1] + b"\x00\xF7"):
+            assert lib.orl_parse_state(bad, len(bad), ct.byref(s), None) == 2, i
+
+
+def test_long_replies_come_through_usb(lib):
+    """1.3.73's longest reply, 668 bytes, through orl_usb_pack and orl_usb_unpack."""
+    class Rx(ct.Structure):
+        _fields_ = [("buf", U8 * 700), ("len", ct.c_size_t), ("open", ct.c_bool)]
+    got = []
+    cb = ct.CFUNCTYPE(None, ct.POINTER(U8), ct.c_size_t, ct.c_void_p)(lambda m, n, _: got.append(bytes(m[:n])))
+    lib.orl_usb_pack.restype = ct.c_size_t
+    for n in (336, 404, 668, 701):
+        m = bytes(c.HEADER) + b"\x63" + bytes(i % 128 for i in range(n - 6)) + b"\xF7"
+        packets = (U8 * 1000)()
+        k = lib.orl_usb_pack(m, ct.c_size_t(n), packets, ct.c_size_t(1000))
+        assert k == (n + 2) // 3 * 4
+        lib.orl_usb_unpack(ct.byref(Rx()), packets, ct.c_size_t(k), cb, None)
+        assert got == ([m] if n <= 700 else []), n
+        got.clear()

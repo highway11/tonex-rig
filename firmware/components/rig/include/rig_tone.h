@@ -37,13 +37,14 @@ void tweak_drop(tweak_t *list, uint8_t *n, int block, int field);
 void tone_tweak(orl_state_t *st, const tweak_t *list, int n);
 
 // What the song's tempo does to it. Beat divisions are OpenRig's (tempo.h): 1 quarter, 2 dotted
-// eighth, 3 eighth, 4 eighth triplet, 5 half.
+// eighth, 3 eighth, 4 eighth triplet, 5 half, 6 sixteenth (OpenRig 1.5.12; we work the time out
+// ourselves, so it plays on any pedal firmware).
 typedef struct {
     uint16_t bpm_x10;
     uint8_t  delay_div;          // for every delay in the song; 0 = leave it to the tone
     bool     tapped;             // delays without a division follow a tapped tempo in quarters
 } tone_tempo_t;
-#define TONE_DIVS 6
+#define TONE_DIVS 7
 extern const char *const TONE_DIV_NAME[TONE_DIVS];
 
 // Works the tempo into Time and Rate, and turns the pedal's own tempo sync off.
@@ -73,5 +74,6 @@ uint64_t tone_hash(uint64_t h, const void *d, size_t n);  // FNV-1a; start with 
 uint64_t tone_key(const tone_t *t, const orl_state_t *resolved);   // same key = same sound; never 0
 // Same base = the same but for what can be changed while it plays: on/off and the four settings of
 // each block, the levels, pans, blend and crossover of the two paths, the EQ bands and cuts, the
-// delay and reverb settings of the whole preset (cuts, kill dry, ducking...) and the 4-tap taps.
+// delay and reverb settings of the whole preset (cuts, kill dry, ducking, Shimmer Plate interval...)
+// and the 4-tap taps.
 uint64_t tone_base(const tone_t *t, const orl_state_t *resolved);

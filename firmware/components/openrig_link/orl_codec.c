@@ -69,8 +69,9 @@ bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint16_t sound
     if (cmd == 0x26) return level >= ORL_LIVE && n == 2 && ONE_OF(p[0], 18, 23, 30);   // others persist
     // EQ bands and cuts, delay and reverb settings, 4-tap taps of the preset playing (0x7F): RAM only
     // (dsp_set_eq_ext, dsp_set_fx_tone, dsp_set_mtap with -1 in OpenRig's dsp.c), gone at the next change
+    // (0x3F has 9 bytes since 3.9: the 9th, the Shimmer Plate's interval, is ignored before 1.3.71)
     if (ONE_OF(cmd, 0x3B, 0x3F, 0x4B) && n > 0 && p[0] == 0x7F) {
-        return level >= ORL_LIVE && n == (cmd == 0x3B ? 35u : cmd == 0x3F ? 8u : 24u);
+        return level >= ORL_LIVE && n == (cmd == 0x3B ? 35u : cmd == 0x3F ? 9u : 24u);
     }
 
     // Slot writes
@@ -94,7 +95,7 @@ bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint16_t sound
 orl_fw_t orl_fw(const uint8_t fw[3])
 {
     if (fw[0] != 1 || fw[1] != 3) return ORL_FW_UNKNOWN;
-    return fw[2] == 60 ? ORL_FW_60 : fw[2] == 68 ? ORL_FW_68 : ORL_FW_UNKNOWN;
+    return fw[2] == 60 ? ORL_FW_60 : fw[2] == 68 ? ORL_FW_68 : fw[2] == 73 ? ORL_FW_73 : ORL_FW_UNKNOWN;
 }
 
 bool orl_parse_ping(const uint8_t *m, size_t len, orl_ping_t *out)
@@ -188,8 +189,8 @@ bool orl_parse_params(const uint8_t *m, size_t len, orl_params_t *io)
 bool orl_parse_meters(const uint8_t *m, size_t len, orl_meters_t *io)
 {
     // in, out, 3 x 10 for compressors, 3 for loops, 14 blocks, limiter (send_meters_sysex in main.c),
-    // and since 1.3.61 four Dynamic EQ bands
-    if ((len != 56 && len != 60) || m[4] != ORL_RX_METERS) return false;
+    // since 1.3.61 four Dynamic EQ bands, and since 1.3.73 four for each of the 10 effect blocks
+    if ((len != 56 && len != 60 && len != 100) || m[4] != ORL_RX_METERS) return false;
     uint8_t *v = io->v[io->n++ % ORL_METER_KEPT];
     memcpy(v, m + 5, 2);
     memcpy(v + 2, m + 40, ORL_BLOCKS + 1);

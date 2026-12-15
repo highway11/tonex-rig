@@ -81,6 +81,7 @@ def test_edit_song(page):
     open_song(page, "Are You Gonna Be My Girl")
     page.screenshot(path=OUT / "song.png", full_page=True)
     page.get_by_label("Tempo").fill("209.5")
+    expect(page.get_by_label("Delay time").locator("option")).to_have_count(7)    # 1/16 too since 3.9
     page.get_by_label("Delay time").select_option("Dotted 1/8")
     page.get_by_label("Name of the part").nth(1).fill("Solo – café")
     page.get_by_role("button", name="Add a part").click()          # right from the field: the click must count
@@ -242,6 +243,10 @@ def tone(name):
     return next(t for t in dev.S["tones"] if t["name"] == name)
 
 
+def st_of(name):
+    return bytes.fromhex(tone(name)["st"])
+
+
 def heard(page):                                   # what the controller was last told to play
     while page.evaluate("sending || again"):
         page.wait_for_timeout(20)
@@ -390,6 +395,40 @@ def test_sound_extras(page):
     expect(page.get_by_role("slider", name="Motion")).to_have_value("33")
     page.get_by_role("slider", name="Motion").fill("127")
     assert heard(page)[267] == 127
+
+
+def test_shimmer_plate(page):                                      # OpenRig 1.5.14, pedal firmware 1.3.71
+    t = tone("Lead Boost")
+    st = bytearray.fromhex(t["st"])
+    st[207], st[197] = 2, 1                                        # kept by 3.7 or 3.8: 197 isn't the interval yet
+    t["st"] = st.hex()
+    open_sound(page, "Lead Boost")
+    st = heard(page)
+    assert (st[207], st[197], st[266]) == (3, 0, bytes.fromhex(t["st"])[266])
+    block(page, 8).locator(".name").click()                        # the reverb
+    expect(page.get_by_role("group", name="Interval")).to_have_count(0)
+    page.get_by_label("Type").select_option(str(10 << 3 | 7))
+    st = heard(page)
+    assert st[18 + 8 * 6 + 1] & 7 == 7 and list(st[18 + 8 * 6 + 2:18 + 8 * 6 + 6]) == [100, 36, 52, 84]
+    expect(page.get_by_role("slider", name="Shimmer")).to_have_value("84")
+    expect(page.get_by_role("button", name="+1 oct", exact=True)).to_have_attribute("aria-pressed", "true")
+    expect(page.locator(".warn")).to_have_count(0)                 # the pedal has 1.3.73
+    page.get_by_role("button", name="+1 oct & +5th").click()
+    assert heard(page)[197] == 2
+    page.get_by_role("button", name="-1 oct").click()
+    assert heard(page)[197] == 3
+    expect(page.get_by_role("button", name="-1 oct")).to_have_attribute("aria-pressed", "true")
+    page.screenshot(path=OUT / "editor_shimmer.png", full_page=True)
+    page.get_by_role("button", name="Undo").click()
+    assert heard(page)[197] == 2
+    dev.S["pedal"] = "1.3.68"
+    page.wait_for_timeout(2500)                                    # the page asks /api/now every second or so
+    block(page, 7).locator(".name").click()
+    block(page, 8).locator(".name").click()
+    expect(page.get_by_text("plays the Shimmer Plate as a Hall")).to_be_visible()
+    block(page, 7).locator(".name").click()                        # the delay: 1/16 of the song's tempo
+    page.get_by_label("Delay time").select_option(label="1/16 of the song's tempo")
+    assert heard(page)[252 + 7] == 6
 
 
 def test_sound_tempo(page):                                        # the song playing: Can't Stop This Feeling, 113 BPM
@@ -640,7 +679,8 @@ def test_openrig_files(page):
                                                    {"in_cal_on": False, "out_mode": "Raw", "in_db10": 0, "out_db10": 0}]},
                    eq_cut_ext={"entries": [{"blk": 2, "lo_cc": 20, "hi_cc": 100, "lo_slope": 1, "hi_slope": 0}] +
                                [{"blk": 127, "lo_cc": 0, "hi_cc": 127, "lo_slope": 0, "hi_slope": 0}] * 2},
-                   fx_tone={"dly_lo_cc": 0, "dly_hi_cc": 127, "rev_lo_cc": 0, "rev_hi_cc": 127, "flags": 0, "dly_duck_cc": 40, "frz_motion_cc": 0})
+                   fx_tone={"dly_lo_cc": 0, "dly_hi_cc": 127, "rev_lo_cc": 0, "rev_hi_cc": 127, "flags": 0, "dly_duck_cc": 40, "frz_motion_cc": 0,
+                            "rev_ext": 1})
     newer["fx"][9] = {"enabled": True, "model": 15 << 3, "p": [127, 64, 64, 0]}        # Dynamic EQ in the Reverb block
     lists = [{"name": "Old", "slots": [preset("Other")]},
              {"name": "Gig", "slots": [preset("Lead Boost", capture_path="embedded://0011_x", split={"enabled": True, "split_type": 1, "xover_cc": 5, "level_a": 6,
@@ -659,7 +699,8 @@ def test_openrig_files(page):
     t, plain = tone("Lead Boost"), tone("Plain")
     st = bytes.fromhex(t["st"])
     newest = bytes.fromhex(tone("From 1.5")["st"])
-    assert newest[18 + 9 * 6:20 + 9 * 6] == bytes([1, 120]) and (newest[207], newest[266], newest[267]) == (2, 40, 0)   # ducking kept
+    assert newest[18 + 9 * 6:20 + 9 * 6] == bytes([1, 120]) and (newest[207], newest[266], newest[267]) == (3, 40, 0)   # ducking kept
+    assert newest[197] == 1 and st_of("Plain")[197] == 0                                                         # and the interval
     assert t["id"] == was and len(dev.S["tones"]) == n + 3 and dev.S["captures"][t["a"][0]][1] == "Plexi"
     assert st[268:275] == bytes([70, 60, 61, 62, 63, 2, 64]) and st[38] == 70 and st[50:53] == bytes([60, 61, 62])
     assert st[116:125] == bytes([1, 1, 5, 6, 7, 8, 9, 1, 10]) and st[18 + 12 * 6:24 + 12 * 6] == bytes([1, 1, 12, 2, 3, 4])
@@ -754,6 +795,29 @@ def test_wide_drafts(wide):
     expect(page.get_by_role("button", name="Save", exact=True)).to_be_disabled()
     assert dots(page) == [] and bytes.fromhex(tone("Lead Boost")["st"])[18 + 12] == 0
     assert page.evaluate("localStorage.getItem('drafts')") == "{}" and page.asked == []
+
+
+def test_wide_draft_from_before_3_9(wide):
+    """A draft kept by the 3.7/3.8 page: its saved sound has mark 2 (197 is the pedal's "Cab 1 IR is long"),
+    while 3.9 sends the same sound with mark 3. That is not a change made elsewhere (3.9.1)."""
+    page, t = wide, tone("Lead Boost")
+    old = bytearray.fromhex(t["st"])
+    old[207], old[197] = 2, 1
+    mine = bytearray(old)
+    mine[18 + 45] = 99
+    a = t["a"]
+    draft = {str(t["id"]): {"s": {"st": mine.hex(), "a": a}, "base": {"st": old.hex(), "a": a}, "name": "Lead Boost", "undo": []}}
+    page.evaluate("d => localStorage.setItem('drafts', JSON.stringify(d))", draft)
+    page.reload()
+    page.get_by_role("button", name="Sounds", exact=True).click()
+    assert dots(page) == ["Lead Boost"]
+    pick(page, "Lead Boost")
+    st = heard(page)
+    assert st[18 + 45] == 99 and (st[207], st[197]) == (3, 0)
+    page.wait_for_timeout(300)
+    expect(page.get_by_text("also changed somewhere else")).to_have_count(0)
+    page.get_by_role("button", name="Discard changes").click()
+    assert heard(page).hex() == t["st"] and dots(page) == []
 
 
 def test_wide_stale_drafts(wide):

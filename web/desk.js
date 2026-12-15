@@ -44,8 +44,8 @@ function renameDraft(id, name) {
 function pruneDrafts() {                     // after loading the library
   for (const id of Object.keys(drafts)) if (!tone(+id)) dropDraft(id);
 }
-function draftOf(id, saved) {
-  const d = drafts[id], changed = d && !same(d.base, saved);
+function draftOf(id, saved) {               // saved: in the layout of today (fixLayout), as the draft's base must be
+  const d = drafts[id], changed = d && !same(fixLayout(d.base), saved);
   if (!d) return null;
   if (changed && d.name !== tone(id)?.name) { dropDraft(id); return null; }        // another sound got this number
   if (d.s.a.some(x => x && !caps.some(c => c[0] === x))) {

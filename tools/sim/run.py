@@ -53,8 +53,8 @@ def main():
     rsp.write_text("\n".join(f'"{f.as_posix()}"' for f in src))
     subprocess.run([sys.executable, "-m", "ziglang", "cc", *flags, "-w", '-DROOT="lib"', f"@{rsp}", "-o", exe], check=True)
     ok = True
-    for args in ([], ["again"], ["fw68"]):
-        if args == ["fw68"]:             # from the start again, with the pedal on OpenRig firmware 1.3.68
+    for args in ([], ["again"], ["fw68"], ["fw73"]):
+        if args in (["fw68"], ["fw73"]):   # from the start again, with the pedal on OpenRig firmware 1.3.68 / 1.3.73
             shutil.rmtree(OUT / "lib")
             (OUT / "lib").mkdir()
         ok &= subprocess.run([exe, *args], cwd=OUT).returncode == 0

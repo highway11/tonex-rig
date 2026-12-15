@@ -66,8 +66,9 @@ static esp_err_t upload(const orl_upload_t *u, const orl_slot_write_t *w)
     return ESP_OK;
 }
 
-// Firmware 1.3.68 keeps settings per slot that the library doesn't carry. Whatever the slot held
-// before would stay, so they go back to what an empty slot has.
+// Firmware 1.3.68 and 1.3.73 keep settings per slot that the library doesn't carry. Whatever the slot
+// held before would stay, so they go back to what an empty slot has. (On 1.3.73, Dynamic EQ bands sent
+// without a block are every block's, and each block's own are dropped: dqs_slot_set_all.)
 static esp_err_t reset_extras(uint8_t slot)
 {
     uint8_t cmd, ack, p[ORL_MAX_TO_PEDAL], blocks[3];
@@ -114,7 +115,8 @@ esp_err_t orl_slot_write(uint8_t slot, const orl_slot_write_t *w)
     }
     orl_status_t st;
     orl_get_status(&st);
-    if (orl_fw(st.ping.fw) == ORL_FW_68) ESP_RETURN_ON_ERROR(reset_extras(slot), TAG, "slot %d", slot + 1);
+    const orl_fw_t fw = orl_fw(st.ping.fw);
+    if (fw == ORL_FW_68 || fw == ORL_FW_73) ESP_RETURN_ON_ERROR(reset_extras(slot), TAG, "slot %d", slot + 1);
     // So the session knows at once that this slot can be selected.
     return orl_request(ORL_READ, 0x01, NULL, 0, ORL_RX_PING, -1, 0, s_reply, NULL);
 }

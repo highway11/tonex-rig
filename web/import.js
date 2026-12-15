@@ -222,6 +222,7 @@ function presetState(p, globalKnobs) {       // the 275 bytes of orl_preset.h, i
   }
   put(252, p.tempo || []);
   put(266, [t.dly_duck_cc, t.frz_motion_cc]);                // the library keeps these here
+  st[197] = num7(t.rev_ext) & 15;                            // and the reverb extras (Shimmer Plate interval) here
   // The output mode: a flag bit the pedal expects, and two older ways of writing it
   const r = p.route_mode || 0, route = r & 128 ? r & 63 : r & 64 ? r & 63 : r === 1 ? 0x35 : 0;
   put(268, [p.gain, p.bass, p.mid, p.treble, p.volume, p.color_idx & 7, route | 64]);

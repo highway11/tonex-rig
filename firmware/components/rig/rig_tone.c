@@ -5,7 +5,7 @@
 
 #include "openrig/tempo.h"
 
-const char *const TONE_DIV_NAME[TONE_DIVS] = { "As set in the sound", "1/4", "Dotted 1/8", "1/8", "1/8 triplet", "1/2" };
+const char *const TONE_DIV_NAME[TONE_DIVS] = { "As set in the sound", "1/4", "Dotted 1/8", "1/8", "1/8 triplet", "1/2", "1/16" };
 
 uint8_t tone_category(int block, uint8_t model)
 {
@@ -167,9 +167,12 @@ uint64_t tone_key(const tone_t *t, const orl_state_t *s)
     h = tone_hash(h, s->b + ORL_ST_MICS, 197 - ORL_ST_MICS);
     h = tone_hash(h, s->b + ORL_ST_KNOB_MAIN, 9);
     h = tone_hash(h, s->b + ORL_ST_MTAP, ORL_ST_DUCK - ORL_ST_MTAP);
-    const bool marked = s->b[ORL_ST_LIB_MARK] == ORL_LIB_MARK;
+    const uint8_t mark = s->b[ORL_ST_LIB_MARK];            // 2: 3.7's layout, ORL_LIB_MARK: 3.9's (orl_lib_layout)
+    const bool marked = mark == 2 || mark == ORL_LIB_MARK;
     const uint8_t later[2] = { marked ? s->b[ORL_ST_DUCK] : 0, marked ? s->b[ORL_ST_MOTION] : 0 };
     h = tone_hash(h, later, 2);
+    const uint8_t rev = mark == ORL_LIB_MARK ? s->b[ORL_ST_REV_EXT] & 0x0F : 0;
+    if (rev) h = tone_hash(h, &rev, 1);                  // only when set: keys from before 3.9 stay
     h = tone_hash(h, s->b + ORL_ST_SCALARS, 7);
     for (int k = 0; k < ORL_KINDS; k++) {
         uint64_t a = t->asset[k].a.present ? t->asset[k].hash : 0;
@@ -193,6 +196,6 @@ uint64_t tone_base(const tone_t *t, const orl_state_t *s)
     memset(x.b + ORL_ST_EQ_CUT, 0, 2);
     memset(x.b + ORL_ST_FX_TONE, 0, 5);
     memset(x.b + ORL_ST_MTAP, 0, 44);
-    x.b[ORL_ST_DUCK] = x.b[ORL_ST_MOTION] = 0;
+    x.b[ORL_ST_DUCK] = x.b[ORL_ST_MOTION] = x.b[ORL_ST_REV_EXT] = 0;
     return tone_key(t, &x);
 }

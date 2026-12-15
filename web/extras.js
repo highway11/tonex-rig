@@ -1,16 +1,24 @@
 // Settings outside a block's four knobs, kept in the sound's state (orl_preset.h): the 4-tap
 // delay's own taps, the delays' and reverbs' wet cuts, Kill Dry and ducking, the gate's key, the
-// EQ's bands and cuts, and the Freeze's motion. Most of them are one per sound, not one per block.
+// EQ's bands and cuts, the Freeze's motion and the Shimmer Plate's interval. Most of them are one
+// per sound, not one per block.
 
-Object.assign(AT, {eqExt: 151, eqCut: 195, tone: 202, mark: 207, mtap: 208, duck: 266, motion: 267});
-const LIB_MARK = 2;
+Object.assign(AT, {eqExt: 151, eqCut: 195, rev: 197, tone: 202, mark: 207, mtap: 208, duck: 266, motion: 267});
+const LIB_MARK = 3;
 const KILL_DRY = 1, GATE_KEY = 2, LO_SLOPE = 2, HI_SLOPE = 4;     // fx_tone flags: bits, and where the slopes start
-const DIVQ = [0, 1, 0.75, 0.5, 1 / 3, 2];                          // SYNC, in quarter notes
+const DIVQ = [0, 1, 0.75, 0.5, 1 / 3, 2, 0.25];                    // SYNC, in quarter notes
 
-function libLayout(st) {                     // orl_lib_layout: a sound kept before 3.7
-  if (st[AT.mark] !== LIB_MARK) { st[AT.mark] = LIB_MARK; st[AT.duck] = st[AT.motion] = 0; }
+function libLayout(st) {                     // orl_lib_layout: a sound kept before 3.9 (mark 2) or 3.7
+  if (st[AT.mark] !== LIB_MARK) {
+    if (st[AT.mark] !== 2) st[AT.duck] = st[AT.motion] = 0;
+    st[AT.rev] = 0;
+    st[AT.mark] = LIB_MARK;
+  }
   return st;
 }
+
+// "1.3.68" < "1.3.71"; true while the pedal isn't connected (then we can't know)
+const pedalAtLeast = (...v) => { const p = (now.pedal || '').split('.').map(Number); return p.length !== 3 || p.reduce((r, x, i) => r || x - v[i], 0) >= 0; };
 const fixLayout = s => s && {...s, st: hex(libLayout(unhex(s.st)))};
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -48,7 +56,7 @@ function extras(b) {
   const cat = catOf(b, fx(b)[1]);
   if (isAmp(b) || isCab(b)) return [];
   if (cat === 9) return delayExtras(b);
-  if (cat === 10) return reverbExtras();
+  if (cat === 10) return reverbExtras(b);
   if (cat === 1) return [choice('Opens on', [[0, 'What reaches it', 'The level right where the gate sits in the chain'],
     [GATE_KEY, 'Guitar in', 'The clean guitar input, before the chain (gating after the amp, like a 4-cable rig)']],
   ed.st[toneAt(4)] & GATE_KEY, v => change(() => { ed.st[toneAt(4)] = ed.st[toneAt(4)] & ~GATE_KEY | v; }))];
@@ -70,11 +78,20 @@ function delayExtras(b) {
   ].filter(Boolean);
 }
 
-function reverbExtras() {
-  const st = () => ed.st;
-  return [slider('Wet low cut', ed.st[toneAt(2)], wetLow, v => { st()[toneAt(2)] = v; }),
+// The Shimmer Plate's interval (OpenRig's SHIMMER_INTERVALS): bits 0-1 of the reverb extras
+const INTERVALS = [[0, '+1 oct', 'Each pass round the reverb adds a copy an octave up: the classic shimmer'],
+  [1, '+5th', 'Each pass adds a copy a fifth up: an open, organ-like bloom'],
+  [2, '+1 oct & +5th', 'One half climbs in octaves, the other in fifths: a big, choral pad'],
+  [3, '-1 oct', 'Each pass adds a copy an octave down: a dark swell under the note']];
+
+function reverbExtras(b) {
+  const st = () => ed.st, two = effectBlocks(10).length > 1, shimmer = (fx(b)[1] & 7) === 7;
+  return [shimmer && choice('Interval', INTERVALS, ed.st[AT.rev] & 3, v => change(() => { st()[AT.rev] = st()[AT.rev] & ~3 | v; })),
+    shimmer && !pedalAtLeast(1, 3, 71) && h('p', {className: 'warn'}, `The pedal has firmware ${now.pedal}: it plays the Shimmer Plate as a Hall until it gets 1.3.71 or later (OpenRig 1.5.14).`),
+    slider('Wet low cut', ed.st[toneAt(2)], wetLow, v => { st()[toneAt(2)] = v; }),
     slider('Wet high cut', ed.st[toneAt(3)], wetHigh, v => { st()[toneAt(3)] = v; }),
-    effectBlocks(10).length > 1 && h('p', {}, 'The wet cuts are one setting for both reverbs in this sound.')].filter(Boolean);
+    two && h('p', {}, shimmer ? 'The interval and the wet cuts are one setting for both reverbs in this sound.'
+      : 'The wet cuts are one setting for both reverbs in this sound.')].filter(Boolean);
 }
 
 const MOTION_25 = 33;                        // 1..127 = 0..100%; 0, the pedal's default, plays 25%

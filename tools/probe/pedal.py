@@ -218,9 +218,12 @@ class Pedal:
         # A long IR uses the slot's Cab 2 space, so Cab 1 goes before Cab 2.
         for kind in sorted(assets):
             yield from self.upload_steps(slot, assets[kind])
-        if self.pings[-1].fw >= (1, 3, 61):
-            st = st.with_extras()                 # or the slot keeps what the last preset had
-        elif st.has_extras:
+        fw = self.pings[-1].fw                    # with what the pedal keeps, or the slot keeps the last preset's
+        if fw >= (1, 3, 73):
+            st = st.with_73()
+        elif fw >= (1, 3, 61):
+            st = st.with_extras().without_73()
+        else:
             st = st.without_extras()
         for m, ack in st.write_messages(slot):
             r = self.request(m, ack)

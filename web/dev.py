@@ -36,8 +36,10 @@ def reset():                                              # captures: hash, name
     while at < len(raw):
         st = bytearray(raw[at + 25:at + 300])
         st[18 + 3 * 6 + 2], st[18 + 5 * 6 + 2:18 + 5 * 6 + 5] = st[268], st[269:272]      # tone_knobs_in
-        if st[207] != 2:                                                                  # orl_lib_layout
-            st[207], st[266], st[267] = 2, 0, 0
+        if st[207] != 3:                                                                  # orl_lib_layout
+            if st[207] != 2:
+                st[266], st[267] = 0, 0
+            st[207], st[197] = 3, 0
         t = {"id": raw[at], "name": raw[at + 1:at + 25].rstrip(b"\0").decode(), "st": st.hex(), "a": []}
         tones.append(t)
         at += 25 + 275
@@ -50,7 +52,7 @@ def reset():                                              # captures: hash, name
             at += 31 + n
     S.update(rev=1, tones=tones, lib=json.loads((LIB / "starter.json").read_text(encoding="utf-8")), set=0, pos=0,
              part=0, build="aaaaaaaa", restored={}, trial=0, away=0, home="", bad_update=False, captures=captures, edit=None, sent=0, data={},
-             eq=[64, 64, 64, 42], fits=True, levels=None, asked=0, tempo=None)
+             eq=[64, 64, 64, 42], fits=True, levels=None, asked=0, tempo=None, pedal="1.3.73")
 
 
 def files():
@@ -139,7 +141,8 @@ class Handler(BaseHTTPRequestHandler):
         self.reply({"rev": S["rev"], "set": S["set"], "pos": S["pos"], "song": s["id"] if s else 0,
                     "part": S["part"], "note": "Pedal CPU 81%", "cpu": 81, "bpm": own[1] if own else s["bpm"] if s else 0,
                     "tempo": "set" if own else "song",
-                    "edit": S["edit"]["id"] if S["edit"] and S["edit"]["hear"] else 0, "eq": S["eq"], "eqFits": S["fits"]})
+                    "edit": S["edit"]["id"] if S["edit"] and S["edit"]["hear"] else 0, "eq": S["eq"], "eqFits": S["fits"],
+                    "pedal": S["pedal"]})
 
     def get_meters(self, q, body):                          # strums, unless a test says what
         S["asked"] += 1

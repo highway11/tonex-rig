@@ -23,15 +23,18 @@ enum {
     ORL_ST_TEMPO_DIV  = 252,     // 14
     ORL_ST_SCALARS    = 268,     // 7
 };
-// The library's own use of three bytes the pedal sends but the library has no use for: the "taps
-// stored" flag (207) and the pedal-wide BPM (266, 267). Where 207 holds ORL_LIB_MARK, 266 and 267
-// are 1.3.68's delay ducking and freeze motion. A state from before has neither: orl_lib_layout.
+// The library's own use of four bytes the pedal sends but the library has no use for: the "taps
+// stored" flag (207), the pedal-wide BPM (266, 267) and "Cab 1's IR is long" (197; the library knows
+// that from the IR). Where 207 holds ORL_LIB_MARK, 266 and 267 are 1.3.68's delay ducking and freeze
+// motion and 197 is 1.3.71's reverb extras. A state from before (mark 2: 3.7 and 3.8, the first two
+// only; no mark: none) gets them through orl_lib_layout.
 enum {
+    ORL_ST_REV_EXT    = 197,     // bits 0-1: the Shimmer Plate's interval (+1 oct, +5th, +1 oct & +5th, -1 oct)
     ORL_ST_LIB_MARK   = 207,
     ORL_ST_DUCK       = 266,     // 0 off, 1-127 more
     ORL_ST_MOTION     = 267,     // 0 = the pedal's default (25%)
 };
-#define ORL_LIB_MARK 2
+#define ORL_LIB_MARK 3
 typedef struct { uint8_t b[ORL_STATE_LEN]; } orl_state_t;
 void orl_lib_layout(orl_state_t *s);
 
@@ -48,6 +51,15 @@ enum {
     ORL_ST68_MOTION      = 322,
     ORL_ST68_SCALARS     = 323,
 };
+// 1.3.73 puts the reverb extras and each Dynamic EQ block's own bands in front of the scalars:
+// { count, count x { block, 32 bytes } }. 332 bytes and 33 more for each Dynamic EQ block.
+#define ORL_STATE_LEN_73 332
+#define ORL_DYNEQ_MAX    10      // blocks that can hold an effect
+enum {
+    ORL_ST73_REV_EXT     = 323,
+    ORL_ST73_DYNEQ_N     = 324,
+    ORL_ST73_DYNEQ       = 325,  // then the scalars
+};
 // Settings from 1.3.61 on that the library does not keep yet: a preset using them is copied without.
 // (Delay ducking and freeze motion are kept since 3.7.)
 enum {
@@ -61,13 +73,14 @@ typedef enum { ORL_SLOT_EMPTY, ORL_SLOT_FILLED, ORL_SLOT_UNKNOWN_LAYOUT } orl_sl
 orl_slot_kind_t orl_parse_state(const uint8_t *m, size_t len, orl_state_t *out, unsigned *extras);
 
 // The pedal settings of a preset as ORL_STATE_MSGS messages, to send in order. With slot 0x7F,
-// messages 1 (EQ bands and cuts), 3 (delay and reverb cuts, kill dry, ducking...) and 6, 7 (the
-// 4-tap delays' own taps) change the preset playing instead, until the next preset change.
+// messages 1 (EQ bands and cuts), 3 (delay and reverb cuts, kill dry, ducking, Shimmer Plate
+// interval...) and 6, 7 (the 4-tap delays' own taps) change the preset playing instead, until the
+// next preset change. Message 3 has all 1.3.73 takes; older firmware ignores what it doesn't know.
 #define ORL_STATE_MSGS 9
 #define ORL_PLAYING 0x7F
 size_t orl_state_msg(const orl_state_t *s, uint8_t slot, int i, uint8_t *cmd, uint8_t *payload, uint8_t *ack);
 
-// 1.3.68 only: after the settings, put what the library doesn't keep back to an empty slot's values,
+// 1.3.68 and 1.3.73: after the settings, put what the library doesn't keep back to an empty slot's values,
 // so nothing is left from the preset that was in the slot before.
 #define ORL_RESET_MSGS 2
 size_t orl_reset_msg(uint8_t slot, int i, uint8_t *cmd, uint8_t *payload, uint8_t *ack);   // 0x57, 0x59

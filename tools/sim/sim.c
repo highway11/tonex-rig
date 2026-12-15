@@ -109,15 +109,17 @@ void net_on(bool on)
 
 // ---- the pedal
 
-// x: what firmware 1.3.68 keeps per slot beyond the 1.3.60 layout (its reply bytes 268..322).
-typedef struct { bool filled; orl_state_t st; orl_asset_t a[4]; uint8_t data[4][ORL_ASSET_MAX]; char name[24]; uint8_t x[55]; } pslot_t;
+// x: what firmware 1.3.68 keeps per slot beyond the 1.3.60 layout (its reply bytes 268..322), then
+// 1.3.73's reverb extras and how many Dynamic EQ blocks its reply lists.
+typedef struct { bool filled; orl_state_t st; orl_asset_t a[4]; uint8_t data[4][ORL_ASSET_MAX]; char name[24]; uint8_t x[57]; } pslot_t;
 static pslot_t s_flash[16], s_ram[16];
 static orl_state_t s_live;
 static int s_active, s_old = -1, s_writes, s_selects, s_fail_next, s_live_msgs;
-static bool s_fw68;                      // the pedal runs 1.3.68 ("fw68" on the command line)
+static bool s_fw68;                      // the pedal runs 1.3.68 or later ("fw68" or "fw73" on the command line)
+static bool s_fw73;                      // the pedal runs 1.3.73
 
 // 1.3.68's extra records: as an empty slot has them, and as a preset made in OpenRig 1.5.11 might.
-enum { X_DYNEQ = 0, X_CAL = 32, X_CUTS = 41, X_DUCK = 53, X_MOTION = 54 };
+enum { X_DYNEQ = 0, X_CAL = 32, X_CUTS = 41, X_DUCK = 53, X_MOTION = 54, X_REV = 55, X_DQN = 56 };
 static void x_neutral(uint8_t *x)
 {
     static const uint8_t dq[32] = { 31, 36, 64, 48, 97, 50, 61, 29, 65, 91, 64, 53, 70, 60, 49, 20,
@@ -126,7 +128,7 @@ static void x_neutral(uint8_t *x)
     x[X_CAL] = 0;
     for (int k = 0; k < 4; k++) x[X_CAL + 1 + k * 2] = 1, x[X_CAL + 2 + k * 2] = 112;
     for (int i = 0; i < 3; i++) memcpy(x + X_CUTS + i * 4, (uint8_t[]){ 0x7F, 0, 127, 0 }, 4);
-    x[X_DUCK] = x[X_MOTION] = 0;
+    x[X_DUCK] = x[X_MOTION] = x[X_REV] = x[X_DQN] = 0;
 }
 static void x_used(uint8_t *x)
 {
@@ -135,9 +137,16 @@ static void x_used(uint8_t *x)
     x[X_CAL + 2] = 30;
     memcpy(x + X_CUTS, (uint8_t[]){ 2, 30, 100, 5, 0x7F, 0, 127, 0, 10, 0, 90, 0 }, 12);   // Drive and Filter cut
     x[X_DUCK] = 40, x[X_MOTION] = 90;
+    x[X_REV] = 2, x[X_DQN] = 3;          // +1 oct & +5th; three Dynamic EQ blocks make a reply of 437 bytes
 }
-// Ducking and motion are the preset's own, kept by the library since 3.7
-static bool x_is_neutral(const uint8_t *x) { uint8_t n[55]; x_neutral(n); return !memcmp(x, n, X_DUCK); }
+// Ducking, motion and the reverb extras are the preset's own, kept by the library since 3.7 and 3.9
+static bool x_is_neutral(const uint8_t *x) { uint8_t n[57]; x_neutral(n); return !memcmp(x, n, X_DUCK); }
+static uint8_t dyneq_blocks(const orl_state_t *st)       // dsp_block_is_dyneq
+{
+    uint8_t n = 0;
+    for (int b = 0; b < ORL_BLOCKS; b++) n += tone_category(b, orl_fx_c(st, b)[1]) == FX_DYNEQ;
+    return n;
+}
 static int64_t s_old_until;
 static orl_status_t s_status;
 static HANDLE s_pm;
@@ -165,6 +174,7 @@ static void live_from(const pslot_t *s)  // the slot now playing, as orl_parse_s
     s_live.b[ORL_ST_LIB_MARK] = ORL_LIB_MARK;
     s_live.b[ORL_ST_DUCK] = s_fw68 ? s->x[X_DUCK] : 0;
     s_live.b[ORL_ST_MOTION] = s_fw68 ? s->x[X_MOTION] : 0;
+    s_live.b[ORL_ST_REV_EXT] = s_fw73 ? s->x[X_REV] : 0;
 }
 
 static void plug(void)                   // power on: RAM is what flash holds
@@ -178,7 +188,7 @@ static void plug(void)                   // power on: RAM is what flash holds
     static uint32_t epoch;
     s_status.epoch = ++epoch;
     s_status.link = ORL_READY;
-    s_status.ping.fw[0] = 1, s_status.ping.fw[1] = 3, s_status.ping.fw[2] = s_fw68 ? 68 : 60;
+    s_status.ping.fw[0] = 1, s_status.ping.fw[1] = 3, s_status.ping.fw[2] = s_fw73 ? 73 : s_fw68 ? 68 : 60;
     s_status.ping.cpu = 81;
     s_status.params = (orl_params_t){ true, 80, true };
     ReleaseSemaphore(s_pm, 1, 0);
@@ -219,7 +229,14 @@ static size_t pedal(uint8_t cmd, const uint8_t *p, size_t n, uint8_t *r)
     case 0x36: r[4] = 0x76; r[k++] = 5; r[k++] = p[1]; break;
     case 0x25:
         r[4] = 0x63;
-        if (s->filled && s_fw68) {
+        if (s->filled && s_fw73) {       // send_fx_state: the reverb extras, then each Dynamic EQ block's bands
+            memcpy(r + 5, s->st.b, ORL_ST_SCALARS); memcpy(r + 5 + ORL_ST_SCALARS, s->x, 55);
+            r[5] = p[0]; r[5 + ORL_ST73_REV_EXT] = s->x[X_REV]; r[5 + ORL_ST73_DYNEQ_N] = s->x[X_DQN];
+            k += ORL_ST73_DYNEQ;
+            for (int i = 0; i < s->x[X_DQN]; i++, k += 33) r[k] = (uint8_t)i, memcpy(r + k + 1, s->x + X_DYNEQ, 32);
+            memcpy(r + k, s->st.b + ORL_ST_SCALARS, 7); k += 7;
+            CHECK(k - 5 == ORL_STATE_LEN_73 + 33u * s->x[X_DQN], "reply length");
+        } else if (s->filled && s_fw68) {
             memcpy(r + 5, s->st.b, ORL_ST_SCALARS); memcpy(r + 5 + ORL_ST_SCALARS, s->x, 55);
             memcpy(r + 5 + ORL_ST68_SCALARS, s->st.b + ORL_ST_SCALARS, 7); r[5] = p[0]; k += ORL_STATE_LEN_68;
         } else if (s->filled) { memcpy(r + 5, s->st.b, ORL_STATE_LEN); r[5] = p[0]; k += ORL_STATE_LEN; } else r[k++] = p[0];
@@ -275,6 +292,7 @@ static size_t pedal(uint8_t cmd, const uint8_t *p, size_t n, uint8_t *r)
         if (s_fail_next) { s_fail_next--; break; }
         memcpy(s->st.b + ORL_ST_SCALARS, p + 1, 7); memcpy(s->st.b + ORL_ST_ORDER, p + 8, 14 + 84 + 14 + 9);
         memcpy(s->st.b + ORL_ST_MICS, p + 129, 24);
+        s->x[X_DQN] = dyneq_blocks(&s->st);
         break;
     case 0x3B:
         if (p[0] == 0x7F) { memcpy(s_live.b + ORL_ST_EQ_EXT, p + 1, 32); memcpy(s_live.b + ORL_ST_EQ_CUT, p + 33, 2); s_live_msgs++; return 0; }
@@ -284,11 +302,13 @@ static size_t pedal(uint8_t cmd, const uint8_t *p, size_t n, uint8_t *r)
         if (p[0] == 0x7F) {
             memcpy(s_live.b + ORL_ST_FX_TONE, p + 1, 5);
             s_live.b[ORL_ST_DUCK] = s_fw68 ? p[6] : 0, s_live.b[ORL_ST_MOTION] = s_fw68 ? p[7] : 0;
+            if (s_fw73 && n > 8) s_live.b[ORL_ST_REV_EXT] = p[8] & 0x0F;
             s_live_msgs++;
             return 0;
         }
         r[4] = 0x7F; memcpy(s->st.b + ORL_ST_FX_TONE, p + 1, 5);
         if (s_fw68) s->x[X_DUCK] = n > 6 ? p[6] : 0, s->x[X_MOTION] = n > 7 ? p[7] : 0;
+        if (s_fw73 && n > 8) s->x[X_REV] = p[8] & 0x0F;              // without it the slot keeps its own
         break;
     case 0x57: case 0x59: case 0x5B: case 0x5C:
         if (!s_fw68) { CHECK(0, "command %02x sent to firmware 1.3.60", cmd); return 0; }
@@ -400,7 +420,7 @@ static void shot(const char *name)
 {
     run(120);
     char p[64];
-    sprintf(p, "shots/%s%s.ppm", s_fw68 ? "fw68_" : "", name);
+    sprintf(p, "shots/%s%s.ppm", s_fw73 ? "fw73_" : s_fw68 ? "fw68_" : "", name);
     FILE *f = fopen(p, "wb");
     fprintf(f, "P6 %d %d 255\n", LCD_W, LCD_H);
     for (int i = 0; i < LCD_W * LCD_H; i++) {
@@ -462,6 +482,7 @@ static void check_sound(const char *where)
             const pslot_t *p = &s_ram[s_active];
             if (s_fw68) CHECK(x_is_neutral(p->x), "%s: %s plays with 1.3.68 settings left in slot %d", where, t->name, s_active + 1);
             if (s_fw68) CHECK(p->x[X_DUCK] == t->st.b[ORL_ST_DUCK] && p->x[X_MOTION] == t->st.b[ORL_ST_MOTION], "%s: %s ducking", where, t->name);
+            if (s_fw73) CHECK(p->x[X_REV] == t->st.b[ORL_ST_REV_EXT], "%s: %s Shimmer Plate interval %d", where, t->name, p->x[X_REV]);
             for (int k = 0; k < 4; k++) {
                 CHECK(p->a[k].present == t->asset[k].a.present, "%s: %s capture %d", where, t->name, k);
                 if (p->a[k].present) CHECK(store_asset_hash(&p->a[k], p->data[k]) == t->asset[k].hash, "%s: %s data %d", where, t->name, k);
@@ -571,6 +592,7 @@ static void edit_sounds(void)
     const int msgs = s_live_msgs;
     t.st.b[ORL_ST_FX_TONE] = 40; t.st.b[ORL_ST_FX_TONE + 3] = 90; t.st.b[ORL_ST_FX_TONE + 4] ^= 1;   // cuts, kill dry
     if (s_fw68) t.st.b[ORL_ST_DUCK] = 50, t.st.b[ORL_ST_MOTION] = 30;
+    if (s_fw73) t.st.b[ORL_ST_REV_EXT] = 3;                                                       // -1 oct
     t.st.b[ORL_ST_MTAP] = 7; t.st.b[ORL_ST_MTAP + 2] = 20; t.st.b[ORL_ST_MTAP + 6] = 0;             // taps of block 7
     t.st.b[ORL_ST_EQ_EXT + 1] = 80; t.st.b[ORL_ST_EQ_EXT + 31] |= 4;                               // EQ bands
     CHECK(edit_send(id, &t, true) == ESP_OK && s_selects == sel, "the whole preset's settings change while it plays");
@@ -777,8 +799,9 @@ static int playing_part(void)
 int main(int argc, char **argv)
 {
     const bool second = argc > 1 && !strcmp(argv[1], "again");
-    s_fw68 = argc > 1 && !strcmp(argv[1], "fw68");
-    if (s_fw68) printf("== pedal firmware 1.3.68\n");
+    s_fw73 = argc > 1 && !strcmp(argv[1], "fw73");
+    s_fw68 = s_fw73 || (argc > 1 && !strcmp(argv[1], "fw68"));
+    if (s_fw68) printf("== pedal firmware 1.3.%d\n", s_fw73 ? 73 : 68);
     setvbuf(stdout, NULL, _IONBF, 0);
     s_pm = CreateSemaphoreA(0, 1, 1, 0);
     load_presets("presets.bin");
@@ -849,7 +872,7 @@ int main(int argc, char **argv)
     CHECK(lib.tones == 9, "%d tones", lib.tones);
     stage_view(&v);
     if (!s_fw68) CHECK(strstr(v.note, "0 new, 0 updated, 5 unchanged"), "%s", v.note);
-    if (s_fw68) {                        // every preset there uses 1.3.68 settings (x_used), ducking too
+    if (s_fw68) {                        // every preset there uses 1.3.68 settings (x_used), ducking (and on 1.3.73 an interval) too
         CHECK(strstr(v.note, "0 new, 5 updated, 0 unchanged, 5 partly copied"), "%s", v.note);
         shot("04c_copied");
     }

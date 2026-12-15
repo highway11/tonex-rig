@@ -21,29 +21,44 @@ static unsigned extras_68(const uint8_t *b)
 
 void orl_lib_layout(orl_state_t *s)
 {
-    if (s->b[ORL_ST_LIB_MARK] == ORL_LIB_MARK) return;
+    const uint8_t mark = s->b[ORL_ST_LIB_MARK];
+    if (mark == ORL_LIB_MARK) return;
+    if (mark != 2) s->b[ORL_ST_DUCK] = s->b[ORL_ST_MOTION] = 0;      // before 3.7
+    s->b[ORL_ST_REV_EXT] = 0;                                       // before 3.9
     s->b[ORL_ST_LIB_MARK] = ORL_LIB_MARK;
-    s->b[ORL_ST_DUCK] = s->b[ORL_ST_MOTION] = 0;
+}
+
+// 1.3.73: how many Dynamic EQ blocks a reply of `n` bytes (without the envelope) lists, or -1
+static int dyneq_blocks_73(const uint8_t *b, size_t n)
+{
+    if (n < ORL_STATE_LEN_73 || (n - ORL_STATE_LEN_73) % 33 != 0) return -1;
+    const size_t count = (n - ORL_STATE_LEN_73) / 33;
+    return count <= ORL_DYNEQ_MAX && b[ORL_ST73_DYNEQ_N] == count ? (int)count : -1;
 }
 
 orl_slot_kind_t orl_parse_state(const uint8_t *m, size_t len, orl_state_t *out, unsigned *extras)
 {
     if (extras) *extras = 0;
     if (len == 7) return ORL_SLOT_EMPTY;
-    if ((len != ORL_STATE_LEN + 6 && len != ORL_STATE_LEN_68 + 6) || m[5 + ORL_ST_NUM_BLOCKS] != ORL_BLOCKS) {
-        return ORL_SLOT_UNKNOWN_LAYOUT;
-    }
-    memcpy(out->b, m + 5, ORL_ST_SCALARS);
+    if (len < ORL_STATE_LEN + 6 || m[5 + ORL_ST_NUM_BLOCKS] != ORL_BLOCKS) return ORL_SLOT_UNKNOWN_LAYOUT;
+    const uint8_t *b = m + 5;
+    const size_t n = len - 6;
+    const int dyneq = dyneq_blocks_73(b, n);
+    size_t scalars;
+    if (n == ORL_STATE_LEN) scalars = ORL_ST_SCALARS;
+    else if (n == ORL_STATE_LEN_68) scalars = ORL_ST68_SCALARS;
+    else if (dyneq >= 0) scalars = ORL_ST73_DYNEQ + (size_t)dyneq * 33;
+    else return ORL_SLOT_UNKNOWN_LAYOUT;
+    memcpy(out->b, b, ORL_ST_SCALARS);
+    memcpy(out->b + ORL_ST_SCALARS, b + scalars, 7);
     out->b[ORL_ST_LIB_MARK] = ORL_LIB_MARK;
-    if (len == ORL_STATE_LEN + 6) {
-        memcpy(out->b + ORL_ST_SCALARS, m + 5 + ORL_ST_SCALARS, 7);
-        out->b[ORL_ST_DUCK] = out->b[ORL_ST_MOTION] = 0;
-    } else {
-        memcpy(out->b + ORL_ST_SCALARS, m + 5 + ORL_ST68_SCALARS, 7);
-        out->b[ORL_ST_DUCK] = m[5 + ORL_ST68_DUCK];
-        out->b[ORL_ST_MOTION] = m[5 + ORL_ST68_MOTION];
-        if (extras) *extras = extras_68(m + 5);
+    out->b[ORL_ST_DUCK] = out->b[ORL_ST_MOTION] = out->b[ORL_ST_REV_EXT] = 0;
+    if (n != ORL_STATE_LEN) {                        // 1.3.68 and 1.3.73 alike up to the scalars of 1.3.68
+        out->b[ORL_ST_DUCK] = b[ORL_ST68_DUCK];
+        out->b[ORL_ST_MOTION] = b[ORL_ST68_MOTION];
+        if (extras) *extras = extras_68(b);
     }
+    if (dyneq >= 0) out->b[ORL_ST_REV_EXT] = b[ORL_ST73_REV_EXT] & 0x0F;
     return ORL_SLOT_FILLED;
 }
 
@@ -75,11 +90,12 @@ size_t orl_state_msg(const orl_state_t *s, uint8_t slot, int i, uint8_t *cmd, ui
         *cmd = 0x3C, *ack = 0x7C;
         n = put(p, n, b + ORL_ST_KNOB_MAP, 12);
         return put(p, n, b + ORL_ST_KNOB_MAIN, 4);
-    case 3:                      // 1.3.60 takes the first five and leaves ducking and motion
+    case 3:                      // 1.3.60 takes the first five, 1.3.68 seven: each ignores the rest
         *cmd = 0x3F, *ack = 0x7F;
         n = put(p, n, b + ORL_ST_FX_TONE, 5);
         p[n++] = b[ORL_ST_LIB_MARK] == ORL_LIB_MARK ? b[ORL_ST_DUCK] : 0;
         p[n++] = b[ORL_ST_LIB_MARK] == ORL_LIB_MARK ? b[ORL_ST_MOTION] : 0;
+        p[n++] = b[ORL_ST_LIB_MARK] == ORL_LIB_MARK ? b[ORL_ST_REV_EXT] & 0x0F : 0;
         return n;
     // Free both multi-tap units first: the pedal moves a block that is already on the other unit,
     // so writing them one after the other could erase the first.

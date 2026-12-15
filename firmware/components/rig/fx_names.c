@@ -87,6 +87,7 @@ static const model_t CAT10[] = {
     { "Shimmer (+1)", { "Decay", "Damp", "Mix", "Shimmer" } },
     { "Studio Plate", { "Decay", "Damp", "Mix", "Width" } },
     { "Cloud", { "Decay", "Damp", "Mix", "Width" } },
+    { "Shimmer Plate", { "Decay", "Damp", "Mix", "Shimmer" } },
 };
 static const model_t CAT11[] = {
     { "Dreadnought", { "Body", "Tone", "Piezo", "Level" } },
@@ -167,7 +168,7 @@ static const struct { const char *name; const model_t *model; uint8_t models; } 
     [7] = { "Mod 2", CAT7, 6 },
     [8] = { "Pitch", CAT8, 8 },
     [9] = { "Delay", CAT9, 8 },
-    [10] = { "Reverb", CAT10, 7 },
+    [10] = { "Reverb", CAT10, 8 },
     [11] = { "Acoustic Sim", CAT11, 6 },
     [12] = { "Audio Freeze", CAT12, 2 },
     [13] = { "Boost / Fuzz", CAT13, 3 },

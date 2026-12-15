@@ -192,7 +192,8 @@ static void sync_live(const orl_state_t *want)
 {
     // Settings of the whole preset, one message each (orl_state_msg)
     if (take(want, ORL_ST_EQ_EXT, 32) | take(want, ORL_ST_EQ_CUT, 2)) orl_live_settings(want, 1);
-    if (take(want, ORL_ST_FX_TONE, 5) | take(want, ORL_ST_LIB_MARK, 1) | take(want, ORL_ST_DUCK, 2)) orl_live_settings(want, 3);
+    if (take(want, ORL_ST_FX_TONE, 5) | take(want, ORL_ST_LIB_MARK, 1) | take(want, ORL_ST_DUCK, 2) |
+        take(want, ORL_ST_REV_EXT, 1)) orl_live_settings(want, 3);
     if (take(want, ORL_ST_MTAP, 44)) {
         orl_live_settings(want, 6);
         orl_live_settings(want, 7);
@@ -731,6 +732,9 @@ char *stage_now(void)
     orl_status_t link;
     orl_get_status(&link);
     cJSON_AddNumberToObject(o, "cpu", link.link == ORL_READY ? link.ping.cpu : 0);
+    char fw[16] = "";                                    // the pedal's firmware, "" while not connected
+    if (link.link == ORL_READY) snprintf(fw, sizeof(fw), "%d.%d.%d", link.ping.fw[0], link.ping.fw[1], link.ping.fw[2]);
+    cJSON_AddStringToObject(o, "pedal", fw);
     cJSON_AddStringToObject(o, "note", v.note);
     cJSON_AddItemToObject(o, "eq", cJSON_CreateIntArray((const int[]){ eq[0], eq[1], eq[2], eq[3] }, MASTER_BANDS));
     cJSON_AddBoolToObject(o, "eqFits", fits);

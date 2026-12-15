@@ -21,7 +21,7 @@ from pedal import Pedal, PedalError
 
 HERE = pathlib.Path(__file__).parent
 BACKUPS = HERE / "backups"
-TESTED_FW = ((1, 3, 60), (1, 3, 68))
+TESTED_FW = ((1, 3, 60), (1, 3, 68), (1, 3, 73))
 
 
 def preset_names(p: Pedal) -> list[str]:
@@ -39,7 +39,7 @@ def cmd_info(_args) -> int:
         g = p.ping()
         a = p.request(c.msg(0x22), 0x62)
         print(f"Firmware        {'.'.join(map(str, g.fw))}"
-              f"{'' if g.fw in TESTED_FW else '   (tools were written for 1.3.60 and 1.3.68)'}")
+              f"{'' if g.fw in TESTED_FW else '   (tools were written for 1.3.60, 1.3.68 and 1.3.73)'}")
         print(f"Running from    {'flash (installed)' if g.from_flash else 'RAM (gone at power-off)'}")
         print(f"Installed flag  {p.hello[-2]}")
         print(f"Auto-save       {'ON' if a[5] else 'off'}")
@@ -100,20 +100,31 @@ def fancy(st: c.SlotState) -> c.SlotState:
                       mics=bytes([1, 30, 1, 40, 2, 50, 2, 60, 70, 1, 25, 0] * 2))
 
 
-def newer(st: c.SlotState) -> c.SlotState:
-    """1.3.68: every new per-preset setting away from its default (a slot that isn't playing)."""
-    return st.with_extras().replace(
+def newer(st: c.SlotState, fw: tuple[int, int, int]) -> c.SlotState:
+    """1.3.68: every new per-preset setting away from its default (a slot that isn't playing);
+    1.3.73: also a Shimmer Plate on +1 oct & +5th, and two Dynamic EQ blocks with bands of their own."""
+    x = st.with_extras().replace(
         dyneq=bytes(20 + i for i in range(32)),
         nam_cal=bytes([0x05, 2, 14, 1, 82, 1, 112, 1, 112]),        # NAM 1: Input Cal +3 dB, Output Norm -3 dB
         eq_cuts=bytes([2, 30, 100, 5, 10, 0, 90, 0, 0x7F, 0, 127, 0]),   # own cuts on Drive and Filter
         dly_duck=bytes([40]), frz_motion=bytes([90]))
+    if fw < (1, 3, 73):
+        return x
+    rev = x.block(8)
+    x = x.with_block(8, bytes([1, 10 << 3 | 7]) + rev[2:])                         # Reverb: Shimmer Plate
+    for b in (6, 11):                                                              # Mod 1 and Mod 2: Dynamic EQ
+        x = x.with_block(b, bytes([1, 15 << 3, 64, 64, 64, 64]))
+    own = b"".join(bytes([b]) + bytes((30 + b + i) & 0x7F for i in range(32)) for b in (6, 11))
+    return x.with_73().replace(rev_ext=b"\x02", dyneq_blocks=b"\x02" + own)
 
 
-def check_controller_reset(p: Pedal, slot: int, st: c.SlotState) -> bool:
-    """Write `st` over what the slot holds the way controller 3.5 does (orl_slot_write): the 1.3.60
-    messages, an empty slot's Dynamic EQ and NAM calibration, then clear each EQ cut 0x5C reports."""
+def check_controller_reset(p: Pedal, slot: int, st: c.SlotState, fw: tuple[int, int, int]) -> bool:
+    """Write `st` over what the slot holds the way the controller does (orl_slot_write): the 1.3.60
+    messages (3.9: with ducking, motion and the interval in 0x3F), an empty slot's Dynamic EQ and NAM
+    calibration, then clear each EQ cut 0x5C reports."""
     t = time.perf_counter()
-    for m, ack in st.without_extras().write_messages(slot):
+    x = st.without_extras().with_73() if fw >= (1, 3, 73) else st.without_extras()
+    for m, ack in x.write_messages(slot)[:9]:
         p.request(m, ack)
     n = c.EXTRAS_NEUTRAL
     p.request(c.msg(0x57, bytes([slot]) + n["dyneq"]), 0x4C, match=lambda m: m[5] == slot)
@@ -124,7 +135,7 @@ def check_controller_reset(p: Pedal, slot: int, st: c.SlotState) -> bool:
             p.request(c.clear_eq_cut(slot, b), 0x4E, match=lambda m: m[5] == slot)
     ms = (time.perf_counter() - t) * 1000
     got = p.read_state(slot)
-    bad = st.without_extras().with_extras().differences(got) if got else ["everything: slot is empty"]
+    bad = x.with_extras().differences(got) if got else ["everything: slot is empty"]
     print(f"  {'ok  ' if not bad else 'DIFF'} {'the controller\'s reset':34} {ms:6.0f} ms  {', '.join(bad)}")
     return not bad
 
@@ -167,8 +178,8 @@ def cmd_roundtrip(_args) -> int:
         amp = {0: assets[0]}
         ok &= check(p, spare, "unusual settings", fancy(st), amp)
         if g.fw >= (1, 3, 61):
-            ok &= check(p, spare, "1.3.68 settings", newer(fancy(st)), amp)
-            ok &= check_controller_reset(p, spare, st)
+            ok &= check(p, spare, "1.3.68+ settings", newer(fancy(st), g.fw), amp)
+            ok &= check_controller_reset(p, spare, st, g.fw)
         ok &= check(p, spare, "two IRs", st, {**amp, 2: synth_ir(2, 1024), 3: synth_ir(3, 1024)})
         ok &= check(p, spare, "long IR (replaces the two)", st, {**amp, 2: synth_ir(2, 2048)})
         ok &= check(p, spare, "back to a plain preset", st, amp)

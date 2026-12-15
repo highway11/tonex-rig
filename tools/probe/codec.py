@@ -1,5 +1,6 @@
-"""OpenRig SysEx codec for the ToneX One (OpenRig v1.4.96 = pedal firmware 1.3.60, and
-OpenRig v1.5.11 = 1.3.68, which keeps three more records per preset).
+"""OpenRig SysEx codec for the ToneX One (OpenRig v1.4.96 = pedal firmware 1.3.60,
+OpenRig v1.5.11 = 1.3.68, which keeps three more records per preset, and OpenRig v1.5.15 =
+1.3.73, which adds the reverb extras and each Dynamic EQ block's own bands).
 
 No I/O here: bytes in, bytes out. `check_allowed` is the safety gate: the session
 passes every outgoing message through it, so a command that writes flash or touches
@@ -85,8 +86,8 @@ _READ_CMDS = {0x01, 0x19, 0x22, 0x25, 0x28, 0x2A, 0x2C, 0x2D, 0x33, 0x4C, 0x55, 
 _LIVE_CMDS = {0x18, 0x27, 0x30, 0x31}
 _SLOT_CMDS = {0x10, 0x11, 0x13, 0x14, 0x15, 0x17, 0x35}
 # 1.3.68, with their payload lengths. They only change RAM (dsp_set_dyneq, dsp_set_nam_cal,
-# dsp_set_eq_cut_block in OpenRig's dsp.c).
-_SLOT_68_CMDS = {0x57: 33, 0x59: 10, 0x5B: 5}
+# dsp_set_eq_cut_block in OpenRig's dsp.c). 1.3.73: 0x57 may name a block (34).
+_SLOT_68_CMDS = {0x57: (33, 34), 0x59: (10,), 0x5B: (5,)}
 # Same payload, but slot 0x7F would mean "the live preset".
 _SLOT_OR_LIVE_CMDS = {0x3B, 0x3C, 0x3F, 0x4B}
 # SET_PARAM ids known not to write flash: 18 volume, 23 volume follows knob.
@@ -128,7 +129,7 @@ def check_allowed(m: bytes, level: int, sounding: set[int]) -> None:
     elif cmd in _SLOT_CMDS:
         need, slot = SLOT, p[0] if p else None
     elif cmd in _SLOT_68_CMDS:
-        if len(p) != _SLOT_68_CMDS[cmd]:
+        if len(p) not in _SLOT_68_CMDS[cmd] or (len(p) == 34 and p[33] >= BLOCKS):
             raise NotAllowed(f"0x{cmd:02X} with a payload of the wrong length")
         need, slot = SLOT, p[0]
     elif cmd in (0x12, 0x16):            # commits: silent flag required
@@ -217,6 +218,21 @@ EXTRA_LAYOUT = [("dyneq", 32), ("nam_cal", 9), ("eq_cuts", 12), ("dly_duck", 1),
 _LAYOUT_68 = _LAYOUT[:-1] + EXTRA_LAYOUT + [_LAYOUT[-1]]
 STATE_LEN_68 = sum(n for _, n in _LAYOUT_68)
 EXTRA_FIELDS = [n for n, _ in EXTRA_LAYOUT]
+# 1.3.73 (OpenRig v1.5.15) adds after those the reverb extras (1.3.71: bits 0-1 the Shimmer Plate's
+# interval) and each Dynamic EQ block's own bands: <count> count x (<block> <32 bytes>).
+STATE_LEN_73 = STATE_LEN_68 + 2               # with no Dynamic EQ block; 33 more for each
+EXTRA_FIELDS_73 = ["rev_ext", "dyneq_blocks"]
+
+
+def _layout_73(dyneq_blocks: int) -> list[tuple[str, int]]:
+    return _LAYOUT_68[:-1] + [("rev_ext", 1), ("dyneq_blocks", 1 + 33 * dyneq_blocks)] + [_LAYOUT[-1]]
+
+
+def layout(st: "SlotState") -> list[tuple[str, int]]:
+    """The wire order of this state's fields."""
+    if st.has_73:
+        return _layout_73(st["dyneq_blocks"][0])
+    return _LAYOUT_68 if st.has_extras else _LAYOUT
 # What an empty slot holds on 1.3.68: dyneq_cfg_default, nam_cal_default (0.0 dB is 240 in two
 # 7-bit bytes), eq_cut_ext_default, ducking off, default Motion.
 EXTRAS_NEUTRAL = {
@@ -247,11 +263,18 @@ class SlotState:
         body = m[5:-1]
         if len(body) == 1:
             return None
-        if len(body) not in (STATE_LEN, STATE_LEN_68):
-            raise ProtocolError(f"stored preset is {len(body)} bytes, expected {STATE_LEN} or "
-                                f"{STATE_LEN_68}: this firmware has settings this tool doesn't know")
+        extra, at = len(body) - STATE_LEN_73, STATE_LEN_68 - 6         # the 1.3.73 block count
+        if len(body) == STATE_LEN:
+            lay = _LAYOUT
+        elif len(body) == STATE_LEN_68:
+            lay = _LAYOUT_68
+        elif extra >= 0 and extra % 33 == 0 and body[at] == extra // 33 <= 10:
+            lay = _layout_73(extra // 33)
+        else:
+            raise ProtocolError(f"stored preset is {len(body)} bytes, expected {STATE_LEN}, {STATE_LEN_68} "
+                                f"or {STATE_LEN_73} + 33 x n: this firmware has settings this tool doesn't know")
         parts, i = {}, 0
-        for name, n in (_LAYOUT if len(body) == STATE_LEN else _LAYOUT_68):
+        for name, n in lay:
             parts[name] = body[i:i + n]
             i += n
         if parts["num_blocks"][0] != BLOCKS:
@@ -271,6 +294,8 @@ class SlotState:
 
     def replace(self, **kw: bytes) -> "SlotState":
         for k, v in kw.items():
+            if k == "dyneq_blocks" and (len(v) - 1) == 33 * v[0]:
+                continue
             if len(v) != len(self.parts[k]):
                 raise ValueError(f"{k}: wrong length")
         return SlotState({**self.parts, **kw})
@@ -285,18 +310,43 @@ class SlotState:
         return self if self.has_extras else SlotState({**self.parts, **EXTRAS_NEUTRAL})
 
     def without_extras(self) -> "SlotState":
-        return SlotState({k: v for k, v in self.parts.items() if k not in EXTRA_FIELDS})
+        return SlotState({k: v for k, v in self.parts.items() if k not in EXTRA_FIELDS + EXTRA_FIELDS_73})
+
+    @property
+    def has_73(self) -> bool:
+        """Read from (or meant for) firmware 1.3.73."""
+        return "rev_ext" in self.parts
+
+    def dyneq_blocks(self) -> list[int]:
+        """Blocks that run a Dynamic EQ (category 15; amps and cabs use the model byte differently)."""
+        return [b for b in range(BLOCKS) if b not in (3, 4, 12, 13) and (self.block(b)[1] >> 3) & 15 == 15]
+
+    def with_73(self) -> "SlotState":
+        """For 1.3.73: the default interval, and each Dynamic EQ block on the preset's bands, as the
+        pedal lists a preset none of whose blocks has bands of its own."""
+        if self.has_73:
+            return self
+        x = self.with_extras()
+        own = bytes([len(x.dyneq_blocks())]) + b"".join(bytes([b]) + x["dyneq"] for b in x.dyneq_blocks())
+        return SlotState({**x.parts, "rev_ext": b"\0", "dyneq_blocks": own})
+
+    def without_73(self) -> "SlotState":
+        return SlotState({k: v for k, v in self.parts.items() if k not in EXTRA_FIELDS_73})
 
     def differences(self, other: "SlotState") -> list[str]:
         both = self.has_extras and other.has_extras
-        return [f for f in STATE_FIELDS + (EXTRA_FIELDS if both else []) if self[f] != other[f]]
+        both73 = self.has_73 and other.has_73
+        return [f for f in STATE_FIELDS + (EXTRA_FIELDS if both else []) + (EXTRA_FIELDS_73 if both73 else [])
+                if self[f] != other[f]]
 
     def write_messages(self, slot: int) -> list[tuple[bytes, int]]:
         """Messages that store this state in `slot`, each with the opcode that answers it.
-        A state with the 1.3.68 records also sets those, so only send it to 1.3.68."""
+        A state with the 1.3.68 records also sets those, so only send it to 1.3.68 or later; one
+        with the 1.3.73 ones (the interval, each Dynamic EQ block's bands) only to 1.3.73."""
         s = bytes([slot])
         sc = self["scalars"]
         tone = self["fx_tone"] + (self["dly_duck"] + self["frz_motion"] if self.has_extras else b"")
+        tone += self["rev_ext"] if self.has_73 else b""
         out = [
             (msg(0x35, s + sc + self["order"] + self["fx"] + self["lanes"] + self["split"]
                  + self["mics"]), 0x75),
@@ -322,6 +372,11 @@ class SlotState:
             for i in range(0, 12, 4):
                 if cuts[i] not in (0x7F, 5):          # the first EQ's cuts are in eq_cut
                     out.append((msg(0x5B, s + cuts[i:i + 4]), 0x4E))
+        if self.has_73:                               # after 0x57 without a block, which drops them
+            own = self["dyneq_blocks"]
+            for i in range(own[0]):
+                e = own[1 + i * 33:34 + i * 33]
+                out.append((msg(0x57, s + e[1:] + e[:1]), 0x4C))
         return out
 
 

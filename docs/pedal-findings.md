@@ -147,3 +147,47 @@ only the pedal's RAM (`dsp_set_eq_ext/-1`, `dsp_set_fx_tone/-1`, `dsp_set_mtap(-
 **Vetting on the pedal** (plan, "Keeping up with OpenRig"): with 3.5 on the controller and the
 pedal on the PC, OpenRig v1.5.11 Step 1 (RAM only), then `probe.py info`, `probe.py roundtrip`
 and `play.py` (they handle both versions). If good, Step 3, then the controller.
+
+## OpenRig v1.5.15 (pedal firmware 1.3.73), checked 2026-12-15
+
+From the source only (`reference/openrig-v1.5.15`, compared with v1.5.11; four releases: 1.3.69 to
+1.3.73). Not on the pedal yet.
+
+**Unchanged:** ping (`0x41`), preset names (`0x2A`), the slot writes `0x35`, `0x3B`, `0x3C`, `0x4B`,
+`0x4F`, captures and IRs (`0x13`/`0x15`/`0x11`/`0x12`/`0x16`, `0x55`/`0x56`), EQ cuts (`0x5C`/`0x5B`),
+NAM calibration (`0x59`), auto-save (`0x22`), the barrier (`0x36`); capture and IR formats; amp and cab lists.
+
+**Changed, and what it does to 3.8:**
+
+| Change | Effect on 3.8 | To do |
+|---|---|---|
+| Version 1.3.73 | `orl_fw` says unknown: "isn't tested with this controller: songs are off" | Know 1.3.73 |
+| Stored-preset reply (`0x63`) and the live dump (`0x73`, the reply to every `0x4F` tempo write): reverb extras (1 byte, 323), then `<n>` and n x (`<block>` + 32 bytes), each Dynamic EQ block's own bands, before the scalars. 338 + 33n bytes, up to 668 | 3.8 calls every preset an unknown layout. And a reply over 400 bytes (`ORL_MAX_FROM_PEDAL`) is dropped: a preset with two Dynamic EQ blocks can't be read, and with three playing, every slot write times out on its `0x73` | Read the new layout (scalars at 325 + 33n), flag Dynamic EQ as now; receive up to 700 bytes |
+| `0x3F` takes a 9th byte: reverb extras (bits 0-1 the Shimmer Plate interval). Without it the slot keeps what it had; no slot write resets it (only `0x4D`, which writes flash) | A Shimmer Plate would play with the interval of the slot's previous preset | Send it on 1.3.71 or later; keep it in the library |
+| Reverb type 7, **Shimmer Plate** (Decay, Damping, Mix, Shimmer; interval +1 oct / fifth / oct + fifth / -1 oct). Older firmware plays it as Hall | Not in the editor's list (`effects.js`, `fx_names.c` are from 1.5.11's catalogue) | Regenerate from 1.5.15's `sysex-catalog.json`; the interval in extras.js |
+| Tempo division 6, **1/16** (1.3.69). Older firmware reads it as Free | Not offered; a preset using it shows an unknown division | Offer it on 1.3.69 or later |
+| Dynamic EQ per block: `0x57`/`0x58` take an optional block. Without one (what we send): the setting for every block, and each block's own is dropped | None: our reset after a slot write (`0x57`, 33 bytes) still resets every block | Run the reset on 1.3.73 too (now `== ORL_FW_68`) |
+| Meters (`0x42`) 60 -> 100 bytes (4 Dynamic EQ bands x 10 blocks) | 3.8 drops every meter message: the editor's meters stop | Take 100 |
+| PARAMS 30 -> 31 values (44, **Pedal Lock**: knobs and ALT, or also the footswitch; persisted) | None (`orl_parse_params` takes any count) | Not from the controller: it writes flash. Set it in the OpenRig app if wanted |
+| 1.3.72: a capture or IR loaded (not silently) into the preset playing marks it unsaved; a flash save keeps the saved copy of every unsaved preset | None: our uploads are silent and go to slots not playing; we never save | - |
+| 1.3.70: USB-MIDI replies no longer wait 200 ms or get lost when a request comes in meanwhile | Replies come faster; requests we pipeline (`0x11` chunks) may now all be answered | Check timing on the pedal |
+| New `0x2E`/`0x2F` (verified backup) | Not ours: `orl_allowed` refuses them | - |
+
+The tools need the same: `tools/probe/codec.py` (for `probe.py roundtrip` on 1.3.73) and the simulator
+(`tools/sim/sim.c`, a `fw73` mode next to `fw68`).
+
+**3.9** (tested on the PC: unit tests, the page in a browser, the simulator on 1.3.60, 1.3.68 and 1.3.73):
+knows 1.3.73 and reads its stored-preset reply (scalars at 325 + 33n; the Dynamic EQ list is skipped and,
+as before, a preset with a Dynamic EQ block is copied without its bands). Receives up to 700 bytes.
+Meters take 56, 60 or 100 bytes. The library keeps the reverb extras in byte 197 (the pedal's "Cab 1 IR
+is long", which the library knows from the IR), marked by byte 207 = 3 (`orl_lib_layout`: a sound from
+3.7 or 3.8, mark 2, gets 0, +1 octave). `0x3F` always has 9 bytes, on the playing preset too: 1.3.60 and
+1.3.68 read the first 6 and 8 and ignore the rest (checked in their source). The reset after a slot
+write runs on 1.3.68 and 1.3.73. Shimmer Plate and 1/16 are in the editor's lists; the page warns
+when the pedal is older than 1.3.71 (`/api/now` has the pedal's version). 1/16 plays on any firmware: the
+controller works delay times out itself and sends them as Free.
+
+**Vetting 1.3.73 on the pedal:** with 3.9 on the controller and the pedal on the PC, OpenRig v1.5.15
+Step 1 (RAM only), then `probe.py info`, `probe.py roundtrip` (it now also writes a Shimmer Plate interval
+and two Dynamic EQ blocks with bands of their own, and checks the controller's way of writing a slot) and
+`play.py`. If good, Step 3, then play songs through the controller.

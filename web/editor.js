@@ -10,7 +10,7 @@ const CATS = [1, 2, 3, 13, 4, 5, 8, 6, 7, 9, 10, 11, 12, 14];       // in the or
 const OWN_CAT = [1, 2, 3, 0, 0, 4, 6, 9, 10, 8, 5, 7, 0, 0];        // what a block is when its model doesn't say
 const LIMIT = {6: 2, 8: 2, 9: 2, 10: 2, 11: 1, 12: 1, 14: 1, 15: 1};   // 15, Dynamic EQ: not offered, its bands aren't kept yet
 const LANES = ['Before the split', 'Path A', 'Path B', 'After the split'];
-const SYNC = ['Set by hand', '1/4', 'Dotted 1/8', '1/8', '1/8 triplet', '1/2'];
+const SYNC = ['Set by hand', '1/4', 'Dotted 1/8', '1/8', '1/8 triplet', '1/2', '1/16'];
 let ed = null;
 
 const fx = b => ed.st.subarray(AT.fx + b * 6, AT.fx + b * 6 + 6);   // on, model, 4 settings

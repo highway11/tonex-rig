@@ -170,9 +170,9 @@ def test_old_and_new_slot_both_protected_during_a_part_change():
 # ---- firmware 1.3.68 (OpenRig v1.5.11)
 
 def test_68_writes_need_exact_lengths_and_a_silent_slot():
-    for cmd, n in ((0x57, 33), (0x59, 10), (0x5B, 5)):
+    for cmd, n in ((0x57, 34), (0x59, 10), (0x5B, 5)):   # 0x57: 33, or 34 with a block (1.3.73)
         assert permitted(m(cmd, 9, *[0] * (n - 1)))
-        assert not permitted(m(cmd, 9, *[0] * n)) and not permitted(m(cmd, 9, *[0] * (n - 2)))
+        assert not permitted(m(cmd, 9, *[0] * n)) and not permitted(m(cmd, 9, *[0] * (n - 2 - (cmd == 0x57))))
         assert not permitted(m(cmd, 0x7F, *[0] * (n - 1)))        # the live preset
         with pytest.raises(c.NotAllowed):
             c.check_allowed(m(cmd, 9, *[0] * (n - 1)), c.SLOT, {9})
@@ -196,3 +196,33 @@ def test_68_layout_reads_and_writes_the_extra_records():
     sets = [mm for mm, _ in msgs if mm[4] == 0x5B and mm[7:10] != bytes([0, 127, 0])]
     assert sets == [c.msg(0x5B, bytes([3, 2, 30, 100, 5])), c.msg(0x5B, bytes([3, 10, 0, 90, 0]))]
     assert back.without_extras().differences(st) == [] and not back.without_extras().has_extras
+
+
+# ---- firmware 1.3.73 (OpenRig v1.5.15)
+
+def test_73_layout_reads_and_writes_the_interval_and_each_dynamic_eq():
+    st = c.SlotState({n: bytes(k) for n, k in c._LAYOUT}).replace(num_blocks=bytes([14]))
+    st = st.with_block(6, bytes([1, 15 << 3, 0, 0, 0, 0])).with_block(11, bytes([0, 15 << 3, 0, 0, 0, 0]))
+    x = st.with_73()
+    assert x["rev_ext"] == b"\0" and x["dyneq_blocks"] == b"\x02" + b"\x06" + x["dyneq"] + b"\x0b" + x["dyneq"]
+    own = bytes([2]) + bytes([6]) + bytes(range(32)) + bytes([11]) + bytes(range(40, 72))
+    x = x.replace(rev_ext=b"\x03", dyneq_blocks=own, dly_duck=b"\x05")
+    body = b"".join(x[n] for n, _ in c.layout(x))
+    assert len(body) == c.STATE_LEN_73 + 66 == 398
+    back = c.SlotState.parse(bytes(c.HEADER) + b"\x63" + body + b"\xF7")
+    assert back.has_73 and back.differences(x) == [] and back["scalars"] == x["scalars"]
+    msgs = x.write_messages(3)
+    for mm, _ in msgs:
+        c.check_allowed(mm, c.SLOT, {0})
+    assert msgs[3][0] == c.msg(0x3F, bytes([3]) + x["fx_tone"] + b"\x05\x00\x03")
+    assert [mm for mm, _ in msgs if mm[4] == 0x57] == [
+        c.msg(0x57, bytes([3]) + x["dyneq"]),                       # every block, dropping their own
+        c.msg(0x57, bytes([3]) + bytes(range(32)) + b"\x06"), c.msg(0x57, bytes([3]) + bytes(range(40, 72)) + b"\x0b")]
+    assert not back.without_73().has_73 and back.without_73().has_extras and not back.without_extras().has_73
+    assert back.with_73() is back and x.replace(rev_ext=b"\x01").differences(back) == ["rev_ext"]
+    for n in (0, 10):                                               # 332 to 662 bytes
+        y = st.with_73().replace(dyneq_blocks=bytes([n]) + bytes(33 * n))
+        assert c.SlotState.parse(bytes(c.HEADER) + b"\x63" + b"".join(y[k] for k, _ in c.layout(y)) + b"\xF7").has_73
+    with pytest.raises(c.ProtocolError, match="doesn't know"):      # the count doesn't match the length
+        c.SlotState.parse(bytes(c.HEADER) + b"\x63" + body[:324] + b"\x01" + body[325:] + b"\xF7")
+    assert not permitted(m(0x57, 9, *[0] * 32, 14))                 # not a block

@@ -1,7 +1,8 @@
 # The controller's web page
 
 `index.html` is the page, `editor.js` the sound editor, `extras.js` its settings outside a block's four knobs
-(the 4-tap delay's taps, wet cuts, Kill Dry, ducking, the gate's key, EQ bands and cuts, Freeze motion),
+(the 4-tap delay's taps, wet cuts, Kill Dry, ducking, the gate's key, EQ bands and cuts, Freeze motion, the
+Shimmer Plate's interval),
 `desk.js` its layout on a wide window with a mouse (with the drafts and the master EQ), `import.js` turns files into
 what the pedal stores, and `effects.js` is the list of effects, made from
 OpenRig's catalogue by `tools/gen_fx_names.py`. They are built into the firmware, so a change needs a new
@@ -24,7 +25,9 @@ How it works:
 - The sound editor works on the preset's raw bytes as the pedal stores them, and sends the whole sound
   with every change. The controller (`stage_edit_*` in `stage.c`) checks it, then changes the playing
   sound directly where it can (settings, on/off, path levels, and with `orl_live_settings` the EQ bands and
-  cuts, wet cuts and flags, ducking, motion and the 4-tap units), or loads another slot and fades over.
+  cuts, wet cuts and flags, ducking, motion, the Shimmer Plate's interval and the 4-tap units), or loads
+  another slot and fades over. `/api/now` says which firmware the pedal runs ("" while not connected); the
+  editor warns when a Shimmer Plate needs a newer one.
 - The 4-tap timeline snaps a dragged tap to note values (Alt places it between them). In Sync the taps are
   shares of Time, so they stay on the notes when Time follows the tempo; with Time set by hand, or in Free,
   the notes are worked out at the tempo now.
