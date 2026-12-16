@@ -135,11 +135,145 @@ function setFive(five) {                     // eq::set_param5: bands still at o
   e[31] = five ? e[31] | PARAM5 : e[31] & ~PARAM5;
 }
 
+// The EQ page, laid out as in OpenRig: the voicings as buttons, the curve the pedal plays (worked out
+// as fx.c does: eq_ext_update_coeffs' RBJ biquads, the tone stacks' crossovers, the cuts), handles to
+// drag on a parametric's bands with the mouse wheel for Q, and upright sliders for a graphic's bands.
+
+const VOICINGS = [['Tone stacks', [0, 1, 2, 3]], ['Multi-band', [4, 5, 6, 7]]];
+const BAND_HUE = ['#ff9d6a', '#f5b041', '#e6d84e', '#b8e05a', '#5fcf80', '#45d0c5', '#6aa5ff', '#9b8cff', '#e58fd0', '#ff7373'];
+const RATE = 48000, DB_SPAN = 15, GRID_HZ = [50, 100, 250, 500, 1000, 2000, 4000, 8000, 16000];
+const BAND_N = {p3: 3, p5: 5, p10: 10, g10: 10, mesa: 5};
+const ccDb = v => v === 64 ? 0 : (v - 64) * 12 / (v < 64 ? 64 : 63);     // eq_cc_to_db
+const dbCc = d => clamp(Math.round(64 + d * (d < 0 ? 64 : 63) / 12), 0, 127);
+const bandHz = v => 20 * 1000 ** (v / 127), bandQ = v => 0.4 * 25 ** (v / 127);
+const gainText = v => v === 64 ? '0.0' : (ccDb(v) > 0 ? '+' : '') + ccDb(v).toFixed(1);
+const shortHz = f => f >= 1000 ? f / 1000 + 'k' : String(Math.floor(f));
+let eqSel = 0, eqDrags = 0, eqBoxes = [], wheelTimer;
+function eqLive() {                          // after a change made while a slider moves: the curves follow it
+  eqBoxes = eqBoxes.filter(x => x.box.isConnected);
+  for (const x of eqBoxes) x.paint(false);
+}
+
+// ---- the live spectrum of the EQ's input and output, as OpenRig shows it (eq_spectrum.rs): the pedal
+// analyses the block (1.3.54 and later) and sends 64 bands from 20 Hz to 20 kHz about 25 times a second
+// while asked; the controller keeps the highest since the page last asked. Levels rise at once and fall
+// at 36 dB a second, on their own scale: 0 to -84 dBFS.
+
+const SPEC_BANDS = 64, SPEC_TOP = 0, SPEC_BOTTOM = -84, SPEC_FALL = 36, SPEC_MS = 100;
+const SHOWS = [['off', 'Off'], ['in', 'Input'], ['out', 'Output'], ['both', 'Both']];
+let specShow = localStorage.getItem('spectrum') || 'both';
+const spec = {block: -1, at: -1, t: 0, lv: [new Float32Array(SPEC_BANDS).fill(-120), new Float32Array(SPEC_BANDS).fill(-120)]};
+const specHz = k => 20 * 1000 ** ((k + 0.5) / SPEC_BANDS);
+function takeSpectrum(m) {
+  const t = performance.now(), fall = SPEC_FALL * Math.min(1, (t - spec.t) / 1000);
+  spec.t = t;
+  [m.in, m.out].forEach((hexed, side) => {
+    const lv = spec.lv[side];
+    for (let k = 0; k < SPEC_BANDS; k++) {
+      const v = m.f ? parseInt(hexed.substr(k * 2, 2), 16) : 0;
+      lv[k] = Math.max(v ? v * 96 / 127 - 96 : -120, lv[k] - fall);
+    }
+  });
+}
+async function watchSpectrum() {             // only while an EQ shows, is seen, and its sound plays
+  eqBoxes = eqBoxes.filter(x => x.box.isConnected);
+  const box = eqBoxes.find(x => x.box.offsetParent), t = performance.now();
+  const run = box && specShow !== 'off' && key && lib && !covered && !document.hidden && editing() && ed.hear;
+  let wait = 250;
+  if (run) {
+    try {
+      if (spec.block !== box.b) { spec.block = box.b; spec.at = -1; spec.lv.forEach(x => x.fill(-120)); }
+      const m = await api('GET', `spectrum?block=${box.b}&since=${spec.at < 0 ? 4294967295 : spec.at}`);
+      spec.at = m.n;
+      if (spec.block === box.b) { takeSpectrum(m); box.spec(); }
+      wait = Math.max(20, SPEC_MS - (performance.now() - t));
+    } catch { wait = 2000; }
+  } else if (spec.block >= 0) {
+    spec.block = spec.at = -1;
+    spec.lv.forEach(x => x.fill(-120));
+    for (const x of eqBoxes) x.spec();
+  }
+  setTimeout(watchSpectrum, wait);
+}
+setTimeout(watchSpectrum, 500);
+
+// ---- the curve: each filter as [b0, b1, b2, a0, a1, a2], its level at w (radians a sample) in dB
+
+function biquadDb(c, w) {
+  const c1 = Math.cos(w), s1 = Math.sin(w), c2 = Math.cos(2 * w), s2 = Math.sin(2 * w);
+  const n = (c[0] + c[1] * c1 + c[2] * c2) ** 2 + (c[1] * s1 + c[2] * s2) ** 2;
+  const d = (c[3] + c[4] * c1 + c[5] * c2) ** 2 + (c[4] * s1 + c[5] * s2) ** 2;
+  return 10 * Math.log10(n / d);
+}
+function bandFilter({f, q, gain, kind}) {    // 0 bell, 1 low shelf, 2 high shelf
+  if (Math.abs(gain) < 0.05) return null;
+  const A = 10 ** (gain / 40), w0 = 2 * Math.PI * clamp(f, 20, 21000) / RATE, cs = Math.cos(w0);
+  const al = Math.sin(w0) / (2 * clamp(q, 0.4, 10)), be = 2 * Math.sqrt(A) * al;
+  if (kind === 1) return [A * ((A + 1) - (A - 1) * cs + be), 2 * A * ((A - 1) - (A + 1) * cs), A * ((A + 1) - (A - 1) * cs - be),
+    (A + 1) + (A - 1) * cs + be, -2 * ((A - 1) + (A + 1) * cs), (A + 1) + (A - 1) * cs - be];
+  if (kind === 2) return [A * ((A + 1) + (A - 1) * cs + be), -2 * A * ((A - 1) + (A + 1) * cs), A * ((A + 1) + (A - 1) * cs - be),
+    (A + 1) - (A - 1) * cs + be, 2 * ((A - 1) - (A + 1) * cs), (A + 1) - (A - 1) * cs - be];
+  return [1 + al * A, -2 * cs, 1 - al * A, 1 + al / A, -2 * cs, 1 - al / A];
+}
+function bandsOf(panel) {                    // the bands as the pedal plays them
+  const e = eqNow(), n = BAND_N[panel], geq = panel === 'g10' || panel === 'mesa';
+  return [...Array(n).keys()].map(i => {
+    const [fc, gc, qc] = [e[i * 3], e[i * 3 + 1], e[i * 3 + 2]];
+    const kind = geq ? 0 : i === 0 && e[31] & LOW_SHELF ? 1 : i === n - 1 && e[31] & HIGH_SHELF ? 2 : 0;
+    return {f: panel === 'mesa' ? MESA[i] : geq ? ISO[i] : bandHz(fc), gain: ccDb(gc), q: geq ? 1.414 : bandQ(qc), kind, edge: !geq && (i === 0 ? LOW_SHELF : i === n - 1 ? HIGH_SHELF : 0)};
+  });
+}
+function cutFilters() {                      // cut_design_pair: the cuts of the EQ in its own block
+  const flags = ed.st[toneAt(4)], out = [];
+  const first = (f0, hp) => {
+    const w = 2 * Math.PI * f0 / RATE, k = Math.sin(w) / (1 + Math.cos(w)), inv = 1 / (1 + k);
+    return [hp ? inv : k * inv, hp ? -inv : k * inv, 0, 1, (k - 1) * inv, 0];
+  };
+  const second = (f0, hp, q) => {
+    const w = 2 * Math.PI * f0 / RATE, c = Math.cos(w), al = Math.sin(w) / (2 * q), inv = 1 / (1 + al), k = hp ? 1 + c : 1 - c;
+    return [0.5 * k * inv, (hp ? -k : k) * inv, 0.5 * k * inv, 1, -2 * c * inv, (1 - al) * inv];
+  };
+  const pair = (f0, hp, slope) => slope === 1 ? [first(f0, hp)] : slope === 2 ? [second(f0, hp, 1), first(f0, hp)]
+    : slope === 3 ? [second(f0, hp, 0.5411961), second(f0, hp, 1.306563)] : [second(f0, hp, Math.SQRT1_2)];
+  const lo = ed.st[AT.eqCut], hi = ed.st[AT.eqCut + 1];
+  if (lo) out.push(...pair(20 * 30 ** (lo / 127), true, flags >> LO_SLOPE & 3));
+  if (hi < 127) out.push(...pair(1500 * (20000 / 1500) ** (hi / 126), false, flags >> HI_SLOPE & 3));
+  return out;
+}
+function stackDb(b, w) {                     // fx_process_eq's tone stacks: one-pole crossovers, presence after
+  const m = fx(b)[1] & 7, p = fx(b), curve = v => { const n = v / 127; return n <= 0.5 ? 0.25 + n * 1.5 : 1 + (n - 0.5) * 3; };
+  const [cl, ch, cp] = [[0.0233, 0.28, 0.45], [0.016, 0.22, 0.5], [0.032, 0.32, 0.4], [0.045, 0.36, 0.55]][m];
+  const gb = curve(p[2]), gm = curve(p[3]) * (m === 1 ? 0.72 : m === 2 ? 1.15 : 1), gt = curve(p[4]), gp = 0.5 + p[5] * 1.5 / 127;
+  const lp = c => { const re = 1 - (1 - c) * Math.cos(w), im = (1 - c) * Math.sin(w), d = re * re + im * im; return [c * re / d, -c * im / d]; };
+  const [lr, li] = lp(cl), [hr, hi] = lp(ch), [pr, pi] = lp(cp);
+  const yr = lr * gb + (hr - lr) * gm + (1 - hr) * gt, yi = li * gb + (hi - li) * gm - hi * gt;
+  const kr = pr + (1 - pr) * gp, ki = pi - pi * gp;                     // pr + (1 - pr) * presence
+  return 10 * Math.log10((yr * kr - yi * ki) ** 2 + (yr * ki + yi * kr) ** 2);
+}
+function response(b) {                       // frequency -> dB, for the whole block
+  const panel = panelOf(fx(b)[1]), parts = b === 5 ? cutFilters() : [];
+  let flat = 0;
+  if (panel) { parts.push(...bandsOf(panel).map(bandFilter).filter(Boolean)); flat = ccDb(eqNow()[30]); }
+  return f => { const w = 2 * Math.PI * f / RATE; return flat + parts.reduce((s, c) => s + biquadDb(c, w), 0) + (panel ? 0 : stackDb(b, w)); };
+}
+
+// ---- the page
+
+function eqTop(b) {                          // above the knobs: the voicing, the bands, the curve
+  if (isAmp(b) || isCab(b) || catOf(b, fx(b)[1]) !== 4) return [];
+  const m = fx(b)[1] & 7, panel = panelOf(fx(b)[1]);
+  const voicing = ([t, list]) => { const c = choice(t, list.map(x => [x, EFFECTS[4][1][x][0]]), m, v => setType(b, 4 << 3 | v)); c.classList.add('voicing'); return c; };
+  return [...VOICINGS.map(voicing),
+    m === 6 && choice('Bands', [[5, '5-Band'], [10, '10-Band']], panel === 'p5' ? 5 : 10, v => change(() => setFive(v === 5))),
+    eqGraph(b)].filter(Boolean);
+}
+
 function eqExtras(b) {
   const out = [], panel = panelOf(fx(b)[1]);
   if (panel) {
-    if ((fx(b)[1] & 7) === 6) out.push(choice('Bands', [[5, '5'], [10, '10']], panel === 'p5' ? 5 : 10, v => change(() => setFive(v === 5))));
-    out.push(...eqBands(panel));
+    out.push(slider('EQ level', eqNow()[30], signedDb, v => { ownEq()[30] = v; }),
+      h('div', {className: 'row'}, btn('Flat all', () => change(() => { const e = ownEq(); for (let i = 0; i < 10; i++) e[i * 3 + 1] = 64; e[30] = 64; }),
+        '', 'Every band and the EQ level to 0 dB')));
     if (effectBlocks(4).filter(o => panelOf(fx(o)[1])).length > 1) out.push(h('p', {}, 'These bands are one setting for every band EQ in this sound.'));
   }
   if (b === 5) {
@@ -152,23 +286,159 @@ function eqExtras(b) {
   return out;
 }
 
-function eqBands(panel) {
-  const e = eqNow(), n = {p3: 3, p5: 5, p10: 10, g10: 10, mesa: 5}[panel], graphic = panel === 'g10' || panel === 'mesa';
-  const at = (i, k) => i * 3 + k, set = (i, k) => v => { ownEq()[at(i, k)] = v; };
-  const out = [];
-  for (let i = 0; i < n; i++) {
-    const name = graphic ? hz((panel === 'mesa' ? MESA : ISO)[i]) : `Band ${i + 1}`;
-    const gain = slider(graphic ? name : 'Gain', e[at(i, 1)], signedDb, set(i, 1));
-    if (graphic) { out.push(named(gain, `${name} gain`)); continue; }
-    const edge = i === 0 ? LOW_SHELF : i === n - 1 ? HIGH_SHELF : 0;
-    const shape = edge && select([opt(0, 'Bell'), opt(edge, i ? 'High shelf' : 'Low shelf')], e[31] & edge,
-      v => change(() => { const x = ownEq(); x[31] = x[31] & ~edge | +v; }), `Band ${i + 1} shape`);
-    out.push(h('div', {className: 'band'}, h('div', {className: 'row'}, h('b', {className: 'grow'}, name), shape),
-      named(gain, `${name} gain`), named(slider('Frequency', e[at(i, 0)], v => hz(20 * 1000 ** (v / 127)), set(i, 0)), `${name} frequency`),
-      named(slider('Q', e[at(i, 2)], v => (0.4 * 25 ** (v / 127)).toFixed(2), set(i, 2)), `${name} Q`)));
+function eqGraph(b) {
+  const panel = panelOf(fx(b)[1]), param = panel === 'p3' || panel === 'p5' || panel === 'p10', n = BAND_N[panel] || 0;
+  const svg = svgEl('svg', {role: 'img', class: param ? 'param' : '', 'aria-label': param
+    ? 'The EQ curve: drag a band sideways for its frequency, up or down for its gain. The mouse wheel over a band sets its width (Q)' : 'The EQ curve'});
+  const picker = h('div', {className: 'row wrap picker'}), rows = h('div', {className: 'eqrows'});
+  const H = 180, L = 34, R = 8, TOP = 8, BOT = H - 20;
+  let W = 800, drag = null, lastDown = {};
+  const specG = svgEl('g', {'aria-hidden': 'true'});
+  const X = f => L + Math.log(f / 20) / Math.log(1000) * (W - L - R), F = x => 20 * 1000 ** clamp((x - L) / (W - L - R), 0, 1);
+  const Y = d => TOP + (DB_SPAN - clamp(d, -DB_SPAN, DB_SPAN)) / (2 * DB_SPAN) * (BOT - TOP), D = y => DB_SPAN - (y - TOP) / (BOT - TOP) * 2 * DB_SPAN;
+  eqSel = Math.min(eqSel, Math.max(n - 1, 0));
+
+  const curvePath = f => { let d = ''; for (let x = L; x <= W - R + 1; x += 2) d += (d ? 'L' : 'M') + x.toFixed(1) + ',' + Y(f(F(x))).toFixed(1); return d; };
+  function draw() {
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    const kids = [];
+    for (const d of [12, 6, 0, -6, -12]) {
+      kids.push(svgEl('line', {x1: L, x2: W - R, y1: Y(d), y2: Y(d), stroke: d ? '#20262e' : '#3a434f'}));
+      if (d % 12 === 0) kids.push(svgEl('text', {x: L - 5, y: Y(d) + 4, 'text-anchor': 'end'}, d ? (d > 0 ? '+' : '') + d : '0 dB'));
+    }
+    for (const f of GRID_HZ) kids.push(svgEl('line', {x1: X(f), x2: X(f), y1: TOP, y2: BOT, stroke: '#20262e'}),
+      svgEl('text', {x: X(f), y: H - 5, 'text-anchor': 'middle'}, shortHz(f)));
+    kids.push(specG);
+    const line = curvePath(response(b));
+    kids.push(svgEl('path', {d: `${line}L${W - R},${Y(0)}L${L},${Y(0)}Z`, fill: 'rgba(95,207,128,.20)'}),
+      svgEl('path', {d: line, fill: 'none', stroke: '#5fcf80', 'stroke-width': 2}));
+    if (param) {
+      const bands = bandsOf(panel), sel = bands[eqSel], own = bandFilter(sel);
+      if (own) kids.push(svgEl('path', {d: curvePath(f => biquadDb(own, 2 * Math.PI * f / RATE)), fill: 'none', stroke: BAND_HUE[eqSel], 'stroke-width': 1.2, 'stroke-dasharray': '4 3'}));
+      for (const i of bands.map((_, i) => i).filter(i => i !== eqSel).concat(eqSel)) {
+        const x = bands[i], hue = BAND_HUE[i], on = i === eqSel, lit = Math.abs(x.gain) >= 0.05;
+        kids.push(svgEl('circle', {cx: X(x.f), cy: Y(x.gain), r: on ? 10 : 8, fill: lit || on ? hue : '#1a1f26', stroke: on ? '#f1f4f7' : hue, 'stroke-width': on ? 2 : 1.5}),
+          svgEl('text', {x: X(x.f), y: Y(x.gain) + 4, 'text-anchor': 'middle', style: `fill:${lit || on ? '#0c0e11' : hue};font-weight:700`}, i + 1));
+      }
+      const kind = sel.kind === 1 ? 'low shelf' : sel.kind === 2 ? 'high shelf' : `Q ${sel.q.toFixed(2)}`;
+      kids.push(svgEl('text', {x: W - R - 6, y: TOP + 12, 'text-anchor': 'end', style: `fill:${BAND_HUE[eqSel]}`},
+        `Band ${eqSel + 1} · ${hz(sel.f)} · ${gainText(eqNow()[eqSel * 3 + 1])} dB · ${kind}`));
+    }
+    svg.replaceChildren(...kids);
+    paintSpec();
   }
-  out.push(slider('EQ level', e[30], signedDb, v => { ownEq()[30] = v; }));
-  return out;
+
+  function paintSpec() {                     // input: a dim fill; output: a line
+    const sy = d => TOP + (SPEC_TOP - clamp(d, SPEC_BOTTOM, SPEC_TOP)) / (SPEC_TOP - SPEC_BOTTOM) * (BOT - TOP);
+    const live = spec.block === b && spec.lv.some(lv => lv.some(d => d > SPEC_BOTTOM));
+    const pts = lv => [...lv].map((d, k) => `${X(specHz(k)).toFixed(1)},${sy(d).toFixed(1)}`).join('L');
+    const kids = [];
+    if (live && (specShow === 'in' || specShow === 'both')) {
+      kids.push(svgEl('path', {d: `M${L},${BOT}L${pts(spec.lv[0])}L${W - R},${BOT}Z`, fill: 'rgba(169,179,191,.16)', class: 'spec-in'}));
+    }
+    if (live && (specShow === 'out' || specShow === 'both')) {
+      kids.push(svgEl('path', {d: 'M' + pts(spec.lv[1]), fill: 'none', stroke: '#8fd3ff', 'stroke-opacity': 0.75, 'stroke-width': 1.5, class: 'spec-out'}));
+    }
+    specG.replaceChildren(...kids);
+  }
+
+  function pick() {                          // the band buttons; a dot on each band that does something
+    const e = eqNow();
+    picker.replaceChildren(h('span', {className: 'small'}, 'Band'), ...[...Array(n).keys()].map(i => {
+      const on = i === eqSel;
+      return h('button', {type: 'button', 'aria-pressed': String(on), 'aria-label': `Edit band ${i + 1}`, title: `Band ${i + 1}`,
+        style: on ? `background:${BAND_HUE[i]};color:#0c0e11;border-color:${BAND_HUE[i]}` : `color:${BAND_HUE[i]}`,
+        onclick: () => { eqSel = i; paint(true); }}, String(i + 1), e[i * 3 + 1] !== 64 && h('i', {style: `background:${on ? '#0c0e11' : BAND_HUE[i]}`}));
+    }), btn('Reset band', () => change(() => {
+      const s = eqStart(panel), e = ownEq(), i = eqSel, edge = bandsOf(panel)[i].edge;
+      e.set(s.slice(i * 3, i * 3 + 3), i * 3);
+      if (edge) e[31] = e[31] & ~edge | s[31] & edge;
+    }), '', `Band ${eqSel + 1} back to where it starts`));
+  }
+
+  function bandRows() {
+    const e = eqNow(), i = eqSel, at = k => i * 3 + k, set = k => v => { ownEq()[at(k)] = v; }, edge = bandsOf(panel)[i].edge;
+    const name = `Band ${i + 1}`;
+    return [
+      edge && h('label', {}, 'Shape', select([opt(0, 'Bell'), opt(edge, i ? 'High shelf' : 'Low shelf')], e[31] & edge,
+        v => change(() => { const x = ownEq(); x[31] = x[31] & ~edge | +v; }), `${name} shape`)),
+      named(slider('Frequency', e[at(0)], v => hz(bandHz(v)), set(0)), `${name} frequency`),
+      named(slider('Gain', e[at(1)], signedDb, set(1)), `${name} gain`),
+      named(slider('Q (width)', e[at(2)], v => bandQ(v).toFixed(2), set(2)), `${name} Q`)].filter(Boolean);
+  }
+
+  function paint(all) {
+    draw();
+    if (!param) return;
+    pick();
+    if (all) rows.replaceChildren(...bandRows());
+  }
+
+  const point = e => { const r = svg.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]; };
+  const nearest = (px, py, reach) => bandsOf(panel).map((x, i) => [i, py === null ? Math.abs(X(x.f) - px) : Math.hypot(X(x.f) - px, Y(x.gain) - py)])
+    .filter(([, d]) => d < reach).sort((a, c) => a[1] - c[1])[0]?.[0] ?? -1;
+  if (param) {
+    svg.addEventListener('pointerdown', e => {
+      const [px, py] = point(e), i = nearest(px, py, 20);
+      if (i < 0) return;
+      e.preventDefault();
+      svg.setPointerCapture(e.pointerId);
+      const x = bandsOf(panel)[i], again = lastDown.i === i && e.timeStamp - lastDown.t < 400;
+      lastDown = {i, t: e.timeStamp};
+      eqSel = i;
+      if (again) return change(() => { ownEq()[i * 3 + 1] = 64; });     // a double press: 0 dB (each paint replaces
+      drag = {i, dx: px - X(x.f), dy: py - Y(x.gain), gesture: 'eq drag ' + ++eqDrags};   // the circles, so no dblclick)
+      paint(true);
+    });
+    svg.addEventListener('pointermove', e => {
+      if (!drag) return;
+      const [px, py] = point(e), i = drag.i;
+      change(() => { const x = ownEq(); x[i * 3] = freqCc(F(px - drag.dx)); x[i * 3 + 1] = dbCc(clamp(D(py - drag.dy), -12, 12)); }, drag.gesture);
+      paint(true);
+    });
+    const stop = () => { if (drag) { drag = null; ed.gesture = null; paint(true); } };
+    svg.addEventListener('pointerup', stop);
+    svg.addEventListener('pointercancel', stop);
+    svg.addEventListener('wheel', e => {     // over a band (near it sideways): its Q. Elsewhere the page scrolls
+      const [px] = point(e), i = nearest(px, null, 40);
+      if (i < 0 || !e.deltaY) return;
+      e.preventDefault();
+      const gesture = 'eq wheel ' + i, step = (e.deltaY < 0 ? 1 : -1) * (e.shiftKey ? 1 : 3);
+      eqSel = i;
+      change(() => { const x = ownEq(); x[i * 3 + 2] = clamp(x[i * 3 + 2] + step, 0, 127); }, gesture);
+      paint(true);
+      clearTimeout(wheelTimer);
+      wheelTimer = setTimeout(() => { if (ed && ed.gesture === gesture) ed.gesture = null; }, 800);
+    }, {passive: false});
+  }
+  new ResizeObserver(() => { if (svg.clientWidth && svg.clientWidth !== W) { W = svg.clientWidth; draw(); } }).observe(svg);
+
+  const showsRow = () => choice('Live spectrum', SHOWS.map(([v, t]) => [v, t, v === 'off' ? 'No spectrum'
+    : `What the pedal hears ${v === 'in' ? 'going into' : v === 'out' ? 'coming out of' : 'going into (grey) and coming out of (blue)'} this EQ, while you play`]),
+  specShow, v => { specShow = v; localStorage.setItem('spectrum', v); paintSpec(); const x = showsRow(); shows.replaceWith(x); shows = x; });
+  let shows = showsRow();
+  const box = h('div', {className: 'eqbox wide'}, svg, shows,
+    param && h('p', {className: 'hint'}, 'Drag a band: sideways for its frequency, up or down for its gain. ' +
+      (desk() ? 'The mouse wheel over a band sets its width (Q). ' : '') + 'Double-click a band for 0 dB.'),
+    param && picker, param && rows, (panel === 'g10' || panel === 'mesa') && geqSliders(panel));
+  eqBoxes.push({box, paint, b, spec: paintSpec});
+  paint(true);
+  return box;
+}
+
+function geqSliders(panel) {                 // a graphic EQ's bands, upright as on the pedal's own page
+  const e = eqNow();
+  return h('div', {className: 'geq'}, h('div', {className: 'scale'}, h('span', {}, '+12'), h('span', {}, '0'), h('span', {}, '-12')),
+    (panel === 'mesa' ? MESA : ISO).map((f, i) => {
+      const out = h('span', {className: 'num'}), title = `${hz(f)} gain`;
+      const show = v => { out.textContent = gainText(v); out.classList.toggle('lit', v !== 64); };
+      const s = h('input', {type: 'range', min: 0, max: 127, value: e[i * 3 + 1], 'aria-label': title, title: `${hz(f)}: double-click for 0 dB`,
+        oninput: () => { show(+s.value); change(() => { ownEq()[i * 3 + 1] = +s.value; }, title); },
+        onchange: () => { ed.gesture = null; },
+        ondblclick: () => change(() => { ownEq()[i * 3 + 1] = 64; })});
+      show(e[i * 3 + 1]);
+      return h('div', {}, h('span', {className: 'small'}, shortHz(f)), s, out);
+    }));
 }
 
 // ---- the 4-tap delay: one delay line read at four places. A block without taps of its own plays

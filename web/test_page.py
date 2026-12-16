@@ -425,13 +425,16 @@ def test_sound_extras(page):
     page.get_by_label("Type").select_option(str(4 << 3 | 4))       # the 3-band parametric: its own bands
     st = heard(page)
     assert list(st[151:160]) == [33, 64, 24, 68, 64, 38, 97, 64, 24] and st[182] == 0x43
+    page.get_by_role("button", name="Edit band 2").click()
     page.get_by_role("slider", name="Band 2 gain").fill("80")
+    page.get_by_role("button", name="Edit band 3").click()
     page.get_by_label("Band 3 shape").select_option(label="Bell")
     st = heard(page)
+    page.screenshot(path=OUT / "editor_eq.png", full_page=True)
     assert st[155] == 80 and st[182] == 0x41
     page.get_by_label("Type").select_option(str(4 << 3 | 6))       # touched: the bands stay
     assert heard(page)[151:183] == st[151:183]
-    page.get_by_role("button", name="5", exact=True).click()
+    page.get_by_role("button", name="5-Band", exact=True).click()
     assert heard(page)[182] == 0x45
     page.get_by_role("button", name="Undo").click()
     page.get_by_role("button", name="Undo").click()
@@ -1012,6 +1015,78 @@ def test_wide_four_tap_delay(wide):
     assert taps[2][0] == want and abs(taps[2][3] - 100) <= 1 and taps[0] == [2048, 127, 35, 123]
     expect(page.get_by_text("Dotted 1/8 · 398 ms")).to_be_visible()
     page.screenshot(path=OUT / "wide_taps.png")
+
+
+def centre(loc):
+    r = loc.bounding_box()
+    return r["x"] + r["width"] / 2, r["y"] + r["height"] / 2
+
+
+def test_wide_eq(wide):
+    page = wide
+    pick(page, "Lead Boost")
+    tile(page, 5).locator(".face").click()                         # the EQ, a tone stack: its curve over the knobs
+    expect(page.locator(".eqbox svg path")).to_have_count(2)
+    flat = page.evaluate("[100, 1000, 5000].map(response(5))")
+    page.get_by_role("slider", name="Treble").fill("127")
+    assert page.evaluate("response(5)(5000)") > flat[2] + 3        # the curve follows the knob
+    graph = page.locator(".eqbox")                                  # the live spectrum of what goes in and out
+    expect(graph.locator(".spec-in")).to_have_count(1)
+    expect(graph.locator(".spec-out")).to_have_count(1)
+    assert dev.S["spec_block"] == 5
+    graph.get_by_role("button", name="Output", exact=True).click()
+    expect(graph.locator(".spec-in")).to_have_count(0)
+    graph.get_by_role("button", name="Off", exact=True).click()
+    expect(graph.locator(".spec-out")).to_have_count(0)
+    assert page.evaluate("localStorage.getItem('spectrum')") == "off"
+    graph.get_by_role("button", name="Both", exact=True).click()
+    expect(graph.locator(".spec-in")).to_have_count(1)
+    page.get_by_role("button", name="3-Band Parametric", exact=True).click()
+    st = heard(page)
+    assert st[18 + 5 * 6 + 1] == 4 << 3 | 4
+    handle = page.locator(".eqbox svg circle").nth(1)              # drawn first: band 2 isn't the one picked
+    page.get_by_role("button", name="Edit band 2").click()
+    handle = page.locator(".eqbox svg circle").last
+    x, y = centre(handle)
+    page.mouse.move(x, y)
+    page.mouse.down()
+    for i in range(1, 9):
+        page.mouse.move(x + 60 * i / 8, y - 40 * i / 8)
+    page.mouse.up()
+    st = heard(page)
+    assert st[151 + 3] > 68 and st[151 + 4] > 70                   # higher and louder
+    expect(page.get_by_role("slider", name="Band 2 gain")).to_have_value(str(st[151 + 4]))
+    assert abs(page.evaluate(f"response(5)(bandHz({st[154]}))") - page.evaluate(f"ccDb({st[155]})")) < 0.6
+    q = st[151 + 5]
+    x, y = centre(page.locator(".eqbox svg circle").last)
+    page.mouse.move(x, y)
+    page.mouse.wheel(0, -100)                                      # the wheel: its Q
+    page.mouse.wheel(0, -100)
+    assert heard(page)[151 + 5] == q + 6
+    expect(page.get_by_role("slider", name="Band 2 Q")).to_have_value(str(q + 6))
+    page.mouse.move(x, y + 300)                                    # away from the graph the page scrolls again
+    page.screenshot(path=OUT / "wide_eq_param.png")
+    page.get_by_role("button", name="Undo").click()                # the two notches were one step
+    assert heard(page)[151 + 5] == q
+    page.locator(".eqbox svg").scroll_into_view_if_needed()
+    page.mouse.dblclick(*centre(page.locator(".eqbox svg circle").last))
+    assert heard(page)[151 + 4] == 64
+    page.get_by_role("button", name="10-Band Graphic", exact=True).click()
+    s = page.get_by_role("slider", name="1 kHz gain")
+    expect(s).to_be_visible()
+    box = s.bounding_box()
+    assert box["height"] > box["width"] * 3                        # upright
+    s.fill("100")
+    st = heard(page)
+    assert st[151 + 5 * 3 + 1] == 100
+    expect(page.locator(".geq .num.lit")).to_have_text(["+6.9"])
+    page.get_by_role("slider", name="EQ level").fill("64")
+    page.get_by_role("slider", name="Low cut", exact=True).fill("0")
+    page.get_by_role("slider", name="High cut", exact=True).fill("127")
+    assert abs(page.evaluate("response(5)(1000)") - 100 * 0 - (100 - 64) * 12 / 63) < 0.05
+    page.screenshot(path=OUT / "wide_eq_graphic.png")
+    page.get_by_role("button", name="Every band and the EQ level to 0 dB").click()
+    assert all(heard(page)[151 + i * 3 + 1] == 64 for i in range(10))
 
 
 def test_wide_tempo(wide):

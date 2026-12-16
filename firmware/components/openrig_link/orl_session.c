@@ -25,6 +25,9 @@ static MessageBufferHandle_t s_rx_msgs;
 static SemaphoreHandle_t s_mux;          // guards everything below, and the order of sends
 static orl_status_t s_st;
 static orl_meters_t s_meters;
+static orl_spectrum_t s_spec;
+static int s_spec_asked = -1;             // the block we last asked for
+static int64_t s_spec_at;                // when
 static int16_t s_selected = -1;          // what we asked for, until the pedal confirms it
 static int16_t s_old = -1;
 static int64_t s_old_until;              // also how long we trust s_selected over the pedal
@@ -114,6 +117,8 @@ static void handle(const uint8_t *m, size_t len)
             changed();
         } else if (orl_parse_meters(m, len, &s_meters)) {
             // not a change: the screen doesn't show them
+        } else if (orl_parse_spectrum(m, len, &s_spec)) {
+            // only the web page shows it
         } else if (m[4] == ORL_RX_ERROR && len >= 8) {
             ESP_LOGW(TAG, "Pedal refused 0x%02X, code %d", m[5], m[6]);
         }
@@ -191,6 +196,8 @@ static void set_link(orl_link_t link)
     memset(&s_st.params, 0, sizeof(s_st.params));
     memset(&s_st.tuner, 0, sizeof(s_st.tuner));
     s_selected = s_old = -1;
+    s_spec_asked = -1;                       // a pedal that comes back has forgotten
+    s_spec.n = 0;
     changed();
     xSemaphoreGive(s_mux);
 }
@@ -231,6 +238,27 @@ uint32_t orl_levels(uint32_t since, uint8_t out[ORL_METERS])
     const uint32_t n = s_meters.n;
     orl_meters_since(&s_meters, since, out);
     xSemaphoreGive(s_mux);
+    return n;
+}
+
+uint32_t orl_spectrum(uint8_t block, uint32_t since, uint8_t out[2][ORL_SPEC_BANDS], int *frames)
+{
+    xSemaphoreTake(s_mux, portMAX_DELAY);
+    const int64_t now = esp_timer_get_time();
+    *frames = 0;
+    if (s_st.link == ORL_READY && block < ORL_BLOCKS) {
+        if (s_spec_asked != block || now - s_spec_at > 1000000) {
+            if (send_locked(ORL_READ, 0x53, &block, 1) == ESP_OK) {
+                if (s_spec_asked != block) s_spec.n = 0;    // what came in was another block's
+                s_spec_asked = block;
+                s_spec_at = now;
+            }
+        }
+        if (s_spec.n && s_spec.block == block) *frames = orl_spectrum_since(&s_spec, since, out);
+    }
+    const uint32_t n = s_spec.n;
+    xSemaphoreGive(s_mux);
+    if (!*frames) memset(out, 0, 2 * ORL_SPEC_BANDS);
     return n;
 }
 

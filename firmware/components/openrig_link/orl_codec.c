@@ -66,6 +66,7 @@ bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint16_t sound
     // Reads
     if (ONE_OF(cmd, 0x01, 0x19, 0x22, 0x25, 0x28, 0x2A, 0x2C, 0x2D, 0x33, 0x4C, 0x55, 0x56)) return true;
     if (cmd == 0x5C) return n == 1;                  // 1.3.68: which EQ blocks have their own cuts
+    if (cmd == 0x53) return n == 1 && (p[0] < ORL_BLOCKS || p[0] == 0x7F);   // live spectrum of a block, 0x7F off
     if (cmd == 0x36) return n == 2 && p[0] == 5;     // the other sub-commands write flash
     // 0x02 (audio counters) is harmless to flash but stalls the audio for 12 ms: not here.
 
@@ -213,6 +214,34 @@ void orl_meters_since(const orl_meters_t *in, uint32_t since, uint8_t out[ORL_ME
         const uint8_t *v = in->v[i % ORL_METER_KEPT];
         for (int k = 0; k < ORL_METERS; k++) if (v[k] > out[k]) out[k] = v[k];
     }
+}
+
+bool orl_parse_spectrum(const uint8_t *m, size_t len, orl_spectrum_t *io)
+{
+    // F0 7D 4E 32 7A <block> <64 in> <64 out> F7 (spectrum_tick in OpenRig's main.c). 0x7A is also
+    // the USB host info reply, which has another length and which we never ask for.
+    if (len != 6 + 2 * ORL_SPEC_BANDS + 1 || m[4] != ORL_RX_SPECTRUM || m[5] >= ORL_BLOCKS) return false;
+    if (io->n && io->block != m[5]) io->n = 0;
+    io->block = m[5];
+    uint8_t (*v)[ORL_SPEC_BANDS] = io->v[io->n++ % ORL_SPEC_KEPT];
+    memcpy(v[0], m + 6, ORL_SPEC_BANDS);
+    memcpy(v[1], m + 6 + ORL_SPEC_BANDS, ORL_SPEC_BANDS);
+    return true;
+}
+
+int orl_spectrum_since(const orl_spectrum_t *in, uint32_t since, uint8_t out[2][ORL_SPEC_BANDS])
+{
+    uint32_t count = since > in->n ? 1 : in->n - since;
+    if (count > ORL_SPEC_KEPT) count = ORL_SPEC_KEPT;
+    if (count > in->n) count = in->n;
+    memset(out, 0, 2 * ORL_SPEC_BANDS);
+    for (uint32_t i = in->n - count; i < in->n; i++) {
+        for (int side = 0; side < 2; side++) {
+            const uint8_t *v = in->v[i % ORL_SPEC_KEPT][side];
+            for (int k = 0; k < ORL_SPEC_BANDS; k++) if (v[k] > out[side][k]) out[side][k] = v[k];
+        }
+    }
+    return (int)count;
 }
 
 bool orl_parse_tuner(const uint8_t *m, size_t len, orl_tuner_t *out)

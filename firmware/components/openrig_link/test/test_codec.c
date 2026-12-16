@@ -65,6 +65,28 @@ int main(void)
     CHECK(OK(ORL_LIVE, 0, 0x27, 3) && !OK(ORL_READ, 1, 0x27, 3));
     CHECK(OK(ORL_LIVE, 1, 0x38, 1, 0, 44, 96, 96, 0, 127, 0, 64) && !OK(ORL_READ, 1, 0x38, 1, 0, 44, 96, 96, 0, 127, 0, 64));
     CHECK(!OK(ORL_LIVE, 1, 0x38, 1, 0, 44));
+    for (int a = 0; a < 128; a++) CHECK(OK(ORL_READ, 1, 0x53, (uint8_t)a) == (a < ORL_BLOCKS || a == 0x7F));   // live spectrum
+    CHECK(!OK(ORL_SLOT, 1, 0x53, 5, 5) && !ok(ORL_SLOT, 1, 0x53, NULL, 0));
+
+    // Live spectrum: the highest of each band since a number; a new block starts over
+    {
+        static orl_spectrum_t sp;
+        uint8_t m[135] = { 0xF0, 0x7D, 0x4E, 0x32, 0x7A, 5 }, out[2][ORL_SPEC_BANDS];
+        m[134] = 0xF7;
+        for (int f = 0; f < 10; f++) {
+            for (int k = 0; k < 128; k++) m[6 + k] = (uint8_t)(k == 3 ? 10 * f : k == 70 ? 90 - f : 1);
+            CHECK(orl_parse_spectrum(m, sizeof(m), &sp));
+        }
+        CHECK(sp.n == 10 && orl_spectrum_since(&sp, 7, out) == 3 && out[0][3] == 90 && out[1][6] == 83 && out[0][0] == 1);
+        CHECK(orl_spectrum_since(&sp, 0, out) == ORL_SPEC_KEPT && out[1][6] == 88);
+        CHECK(orl_spectrum_since(&sp, 99, out) == 1 && out[0][3] == 90 && out[1][6] == 81);   // from before a restart
+        CHECK(orl_spectrum_since(&sp, 10, out) == 0 && out[0][3] == 0);
+        m[5] = 6;
+        CHECK(orl_parse_spectrum(m, sizeof(m), &sp) && sp.n == 1 && sp.block == 6);
+        CHECK(!orl_parse_spectrum(m, 100, &sp));                  // the USB host info reply
+        m[5] = 14;
+        CHECK(!orl_parse_spectrum(m, sizeof(m), &sp));
+    }
     uint8_t bad[] = { 0xF0, 0x7D, 0x4E, 0x32, 0x27, 0x83, 0xF7 };
     CHECK(!orl_allowed(bad, sizeof(bad), ORL_SLOT, 1));
 

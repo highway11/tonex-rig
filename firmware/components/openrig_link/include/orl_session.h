@@ -27,6 +27,10 @@ esp_err_t orl_session_start(void);    // takes over the USB port
 
 void orl_get_status(orl_status_t *out);
 uint32_t orl_levels(uint32_t since, uint8_t out[ORL_METERS]);     // orl_meters_since; returns the newest number
+// The live spectrum of `block` (orl_spectrum_since). Asks the pedal for it when it isn't the block
+// being sent, and at least once a second, so it stops 3 s after the last call. Returns the newest
+// number; *frames = how many were in `out` (0 = none yet, or no pedal).
+uint32_t orl_spectrum(uint8_t block, uint32_t since, uint8_t out[2][ORL_SPEC_BANDS], int *frames);
 
 // Plays a stored preset. Returns at once; safe from any task.
 esp_err_t orl_select(uint8_t slot);

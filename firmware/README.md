@@ -32,8 +32,10 @@ version that doesn't run properly, or can't get its WiFi working, is replaced by
 order of the chain (drag), one or two paths. You hear every change; nothing is kept until **Save**. From a
 part, **Save for this part only** makes a new sound, so the other parts that share the old one don't
 change. Pressing any part switch goes back to the song's real sounds, **Hear it** returns to the edited
-one. Not here yet, so still in OpenRig: the bands of the graphic and parametric EQs, cab microphones,
-the 4-Tap delay's taps, and delay and reverb filters.
+one. The EQ shows the curve the pedal plays: drag a parametric band's handle for its frequency and gain,
+turn the mouse wheel over it for its width (Q); a graphic EQ has a slider per band. Behind the curve, the
+live spectrum of what goes into and comes out of the EQ while you play. Not here yet, so still in OpenRig:
+cab microphones.
 
 **Sounds > Add files** (or drop files on the page) takes amp captures (`.nam`, A2 only), cab recordings
 (`.wav`) and OpenRig's exports (`.txpreset`, `.txsetlist`, `.txbackup`). The page converts them, says why

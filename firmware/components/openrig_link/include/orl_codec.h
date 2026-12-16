@@ -21,6 +21,7 @@ enum {                           // replies
     ORL_RX_HELLO   = 0x65,
     ORL_RX_PRESETS = 0x66,
     ORL_RX_PARAMS  = 0x77,       // all of them
+    ORL_RX_SPECTRUM = 0x7A,      // 25 times a second for 3 s after each 0x53 <block> (1.3.54)
 };
 
 enum { ORL_P_VOLUME = 18, ORL_P_ONE_VOLUME = 23, ORL_P_TUNER = 30 };    // pedal settings we use
@@ -85,6 +86,19 @@ bool orl_parse_meters(const uint8_t *m, size_t len, orl_meters_t *io);      // a
 // The highest of each since number `since`, so nobody misses a peak or takes it from another reader.
 // A `since` we can't know (first time, or from before a restart) gives the last few.
 void orl_meters_since(const orl_meters_t *in, uint32_t since, uint8_t out[ORL_METERS]);
+
+// Live spectrum of one block's input and output, for the EQ graph (OpenRig's spectrum.h): 64 log bands
+// from 20 Hz to 20 kHz, band k from 20 * 1000^(k/64) Hz, energy per band. 0 = -96 dBFS, 127 = 0 dBFS.
+#define ORL_SPEC_BANDS 64
+#define ORL_SPEC_KEPT  8         // 0.3 s
+typedef struct {
+    uint32_t n;                  // how many came in
+    uint8_t  block;              // of the newest
+    uint8_t  v[ORL_SPEC_KEPT][2][ORL_SPEC_BANDS];   // input, output
+} orl_spectrum_t;
+bool orl_parse_spectrum(const uint8_t *m, size_t len, orl_spectrum_t *io);  // adds one; a new block starts over
+// The highest of each band since number `since` (as orl_meters_since). Returns how many there were.
+int orl_spectrum_since(const orl_spectrum_t *in, uint32_t since, uint8_t out[2][ORL_SPEC_BANDS]);
 
 bool orl_parse_params(const uint8_t *m, size_t len, orl_params_t *io);      // changes only what it finds
 bool orl_parse_tuner(const uint8_t *m, size_t len, orl_tuner_t *out);

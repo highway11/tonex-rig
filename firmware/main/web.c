@@ -216,6 +216,29 @@ static esp_err_t get_meters(httpd_req_t *r)
     return send_json(r, strdup(out));
 }
 
+// The live spectrum of an EQ block's input and output, while the page shows that EQ (about 10 times a
+// second): {"n": newest, "f": frames in it, "in": 64 bands in hex, "out": the same}. Each call keeps the
+// pedal sending it for 3 s more.
+static esp_err_t get_spectrum(httpd_req_t *r)
+{
+    if (!allowed(r)) return ESP_FAIL;
+    const int block = query_int(r, "block", -1);
+    if (block < 0 || block >= ORL_BLOCKS) return fail(r, BAD, "No such block");
+    uint8_t v[2][ORL_SPEC_BANDS];
+    char since[16], *out = malloc(64 + 4 * ORL_SPEC_BANDS);
+    if (!out) return send_json(r, NULL);
+    int frames;
+    const uint32_t n = orl_spectrum((uint8_t)block, query(r, "since", since, sizeof(since)) ? strtoul(since, NULL, 10) : UINT32_MAX,
+                                    v, &frames);
+    int len = sprintf(out, "{\"n\":%lu,\"f\":%d", (unsigned long)n, frames);
+    for (int side = 0; side < 2; side++) {
+        len += sprintf(out + len, side ? "\",\"out\":\"" : ",\"in\":\"");
+        for (int k = 0; k < ORL_SPEC_BANDS; k++) len += sprintf(out + len, "%02x", v[side][k]);
+    }
+    strcpy(out + len, "\"}");
+    return send_json(r, out);
+}
+
 static esp_err_t post_tone(httpd_req_t *r)
 {
     if (!allowed(r)) return ESP_FAIL;
@@ -582,6 +605,7 @@ void web_start(void)
         { .uri = "/api/library", .method = HTTP_POST, .handler = post_library },
         { .uri = "/api/now", .method = HTTP_GET, .handler = get_now },
         { .uri = "/api/meters", .method = HTTP_GET, .handler = get_meters },
+        { .uri = "/api/spectrum", .method = HTTP_GET, .handler = get_spectrum },
         { .uri = "/api/play", .method = HTTP_POST, .handler = post_play },
         { .uri = "/api/master", .method = HTTP_POST, .handler = post_master },
         { .uri = "/api/tempo", .method = HTTP_POST, .handler = post_tempo },

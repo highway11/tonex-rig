@@ -73,7 +73,7 @@ function change(f, gesture) {
   ed.hear = true;
   f();
   send();
-  if (gesture) bar();
+  if (gesture) { bar(); eqLive(); }
   else redraw();
 }
 function undo() {
@@ -175,6 +175,7 @@ function settings(b) {
       v => change(() => { ed.st[AT.div + b] = +v; }), cat === 9 ? 'Delay time' : 'Speed')));
     if (bySong) out.push(h('p', {}, `"${s.name}" sets its own delay time: ${DIVS[s.delay]}.`));
   }
+  out.push(...eqTop(b));
   modelOf(b)[2].forEach(([name], i) => {
     if (name && !(i === 0 && timed && (sync || bySong))) out.push(slider(name, fx(b)[2 + i], v => meaning(b, i, v), v => { fx(b)[2 + i] = v; }));
   });

@@ -53,7 +53,7 @@ def reset():                                              # captures: hash, name
             at += 31 + n
     S.update(rev=1, tones=tones, lib=json.loads((LIB / "starter.json").read_text(encoding="utf-8")), set=0, pos=0,
              part=0, build="aaaaaaaa", restored={}, trial=0, away=0, home="", bad_update=False, captures=captures, edit=None, sent=0, data={},
-             eq=[64, 64, 64, 42], fits=True, levels=None, asked=0, tempo=None, pedal="1.3.73",
+             eq=[64, 64, 64, 42], fits=True, levels=None, asked=0, spectrum=None, spec_block=-1, tempo=None, pedal="1.3.73",
              pfw={"file": None, "auto": False, "state": "idle", "progress": 0, "why": "", "running": "", "installed": True,
                   "loader": False}, pfw_fail=False, restart_cleared=False)
 
@@ -153,6 +153,20 @@ class Handler(BaseHTTPRequestHandler):
         strum = max(0, 1 - t % 1.5)
         levels = [int((60 + 40 * strum + 24 * (i % 4 == 1)) * (strum > 0)) for i in range(16)] + [0]
         self.reply({"n": int(t * 25), "v": S["levels"] or levels})
+
+    def get_spectrum(self, q, body):                        # orl_spectrum: a strummed chord, unless a test says what
+        block = int(q.get("block", -1))
+        if not 0 <= block < 14:
+            return self.fail(400, "No such block")
+        S["spec_block"] = block
+        t = time.time()
+        strum = max(0.15, 1 - t % 1.5)
+        if S["spectrum"]:
+            i, o = S["spectrum"]
+        else:                                               # falls 3 dB an octave from 200 Hz, harmonics on top
+            i = [max(0, int(110 - 0.33 * max(0, k - 21) * 3 + 9 * (k % 5 == 2) - 30 * (1 - strum) - 25 * (k < 9))) for k in range(64)]
+            o = [max(0, x + (6 if 40 <= k <= 48 else 0)) for k, x in enumerate(i)]
+        self.reply({"n": int(t * 25), "f": 2, "in": bytes(min(127, x) for x in i).hex(), "out": bytes(min(127, x) for x in o).hex()})
 
     def post_tempo(self, q, body):                          # stage_tempo
         x10, s = int(q.get("x10", -1)), self.playing()

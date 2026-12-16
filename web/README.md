@@ -28,6 +28,12 @@ How it works:
   cuts, wet cuts and flags, ducking, motion, the Shimmer Plate's interval and the 4-tap units), or loads
   another slot and fades over. `/api/now` says which firmware the pedal runs ("" while not connected); the
   editor warns when a Shimmer Plate needs a newer one.
+- The EQ's curve is worked out in the page the way the pedal's `fx.c` does it (RBJ biquads at 48 kHz, the tone
+  stacks' one-pole crossovers, the first EQ's cuts), so it shows what is played, not an approximation.
+- Behind the EQ's curve, the live spectrum of what goes into the block (grey) and comes out (blue): the page asks
+  `/api/spectrum?block=` about 10 times a second while an EQ shows and its sound plays; the controller asks the pedal
+  (`0x53 <block>`, again each second, so the pedal stops 3 s after the page does) and keeps its last frames
+  (`orl_spectrum`). Off / Input / Output / Both is kept in that browser.
 - The 4-tap timeline snaps a dragged tap to note values (Alt places it between them). In Sync the taps are
   shares of Time, so they stay on the notes when Time follows the tempo; with Time set by hand, or in Free,
   the notes are worked out at the tempo now.

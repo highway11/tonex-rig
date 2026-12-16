@@ -1,4 +1,4 @@
 cmake_minimum_required(VERSION 3.22)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-set(PROJECT_VER "3.10.2")
+set(PROJECT_VER "3.11")
 project(tonex_rig)
