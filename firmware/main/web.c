@@ -18,6 +18,9 @@
 #include "freertos/task.h"
 #include "lwip/sockets.h"
 #include "net.h"
+#include "orl_bundle.h"
+#include "orl_loader.h"
+#include "pedalfw.h"
 #include "orl_session.h"
 #include "stage.h"
 
@@ -491,6 +494,55 @@ static esp_err_t post_update(httpd_req_t *r)
     return done(r);
 }
 
+// ---- test firmware for the pedal (pedalfw.h)
+
+static esp_err_t get_pedal(httpd_req_t *r) { return allowed(r) ? send_json(r, pedalfw_json()) : ESP_FAIL; }
+
+static esp_err_t put_pedal(httpd_req_t *r)                // body: the .orb file
+{
+    if (!allowed(r)) return ESP_FAIL;
+    if (r->content_len > ORL_BUNDLE_MAX) return fail(r, BAD, "That's too big for a pedal firmware");
+    char *b = body(r, ORL_BUNDLE_MAX);
+    if (!b) return fail(r, BAD, "The connection broke");
+    const char *why = pedalfw_put((const uint8_t *)b, r->content_len);
+    free(b);
+    return why ? fail(r, BAD, why) : send_json(r, pedalfw_json());
+}
+
+static esp_err_t delete_pedal(httpd_req_t *r)
+{
+    if (!allowed(r)) return ESP_FAIL;
+    return pedalfw_delete() == ESP_OK ? send_json(r, pedalfw_json()) : fail(r, BUSY, "The pedal is being restarted");
+}
+
+static esp_err_t post_pedal(httpd_req_t *r)               // {"do":"start"|"installed"} or {"auto":true|false}
+{
+    if (!allowed(r)) return ESP_FAIL;
+    char *b = body(r, 128);
+    cJSON *j = b ? cJSON_Parse(b) : NULL;
+    free(b);
+    const char *what = cJSON_GetStringValue(cJSON_GetObjectItem(j, "do"));
+    const cJSON *on = cJSON_GetObjectItem(j, "auto");
+    esp_err_t err = ESP_ERR_INVALID_ARG;
+    if (cJSON_IsBool(on)) {
+        pedalfw_auto(cJSON_IsTrue(on));
+        err = ESP_OK;
+    } else if (what && strcmp(what, "start") == 0) {
+        err = pedalfw_run();
+    } else if (what && strcmp(what, "installed") == 0) {
+        err = pedalfw_installed();
+    }
+    cJSON_Delete(j);
+    if (err == ESP_ERR_INVALID_ARG) return fail(r, BAD, "?");
+    // a failed start says why in the status; going back needs the pedal connected and running
+    if (err == ESP_ERR_INVALID_STATE && what && strcmp(what, "installed") == 0) {
+        return fail(r, BUSY, orl_usb_loader_present()
+                    ? "The pedal waits in its loader. Unplug it and plug it in again for its installed firmware."
+                    : "The pedal isn't connected, or is being restarted");
+    }
+    return send_json(r, pedalfw_json());
+}
+
 // ---- server
 
 // Answers go out at once instead of waiting up to 0.2 s for more: the sound editor's sliders need that
@@ -542,6 +594,10 @@ void web_start(void)
         { .uri = "/api/wifi", .method = HTTP_POST, .handler = post_wifi },
         { .uri = "/api/forget", .method = HTTP_POST, .handler = post_forget },
         { .uri = "/api/update", .method = HTTP_POST, .handler = post_update },
+        { .uri = "/api/pedal", .method = HTTP_GET, .handler = get_pedal },
+        { .uri = "/api/pedal", .method = HTTP_PUT, .handler = put_pedal },
+        { .uri = "/api/pedal", .method = HTTP_POST, .handler = post_pedal },
+        { .uri = "/api/pedal", .method = HTTP_DELETE, .handler = delete_pedal },
     };
     httpd_config_t c = HTTPD_DEFAULT_CONFIG();
     c.max_uri_handlers = sizeof(URI) / sizeof(URI[0]);

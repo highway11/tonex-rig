@@ -237,6 +237,47 @@ def test_wifi(page):
     assert dev.S["home"] == 'It\'s a "test" <b>'
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_pedal_test_firmware(page, tmp_path, fails):
+    sys.path.insert(0, str(HERE.parent / "tools"))
+    import pedal_bundle
+    dev.S["pfw_fail"] = fails
+    good, other = tmp_path / "test.orb", tmp_path / "other.orb"
+    good.write_bytes(pedal_bundle.pack([(0x20220000, bytes(4096))], 0x20220000, "1.3.73 tremolo abc1234"))
+    other.write_bytes(bytes(5000))
+
+    def choose(f):
+        with page.expect_file_chooser() as c:
+            page.get_by_role("button", name="Choose a file (.orb)").click()
+        c.value.set_files(f)
+    page.get_by_role("button", name="More").click()
+    expect(page.get_by_text("The pedal runs its installed firmware, 1.3.73.")).to_be_visible()
+    expect(page.get_by_text("No test firmware on the controller yet")).to_be_visible()
+    expect(page.get_by_role("button", name="Start it on the pedal")).to_have_count(0)
+    choose(other)
+    expect(page.get_by_text("This isn't a pedal firmware file (.orb)")).to_be_visible()
+    choose(good)
+    expect(page.get_by_text('On the controller: "1.3.73 tremolo abc1234", 4 KB.')).to_be_visible()
+
+    page.get_by_role("button", name="Start it on the pedal").click()
+    if fails:
+        expect(page.locator(".warn")).to_contain_text("Writing to the pedal's RAM failed")
+        expect(page.get_by_text("The pedal waits in its loader (blue light).")).to_be_visible()
+        page.get_by_role("button", name="Back to installed firmware").click()
+        expect(page.get_by_text("Unplug it and plug it in again")).to_be_visible()
+        return
+    expect(page.get_by_text('The pedal runs test firmware "1.3.73 tremolo abc1234" (1.3.73).')).to_be_visible()
+    page.get_by_role("button", name="Back to installed firmware").click()
+    expect(page.get_by_text("The pedal runs its installed firmware, 1.3.73.")).to_be_visible()
+
+    page.get_by_role("checkbox").check()
+    expect(page.get_by_role("checkbox")).to_be_checked()
+    assert dev.S["pfw"]["auto"] is True
+    page.get_by_role("button", name="Delete the test firmware").click()
+    expect(page.get_by_text("No test firmware on the controller yet")).to_be_visible()
+    assert dev.S["pfw"]["file"] is None
+
+
 # ---- the sound editor
 
 def tone(name):

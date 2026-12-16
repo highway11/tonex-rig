@@ -346,3 +346,16 @@ esp_err_t orl_barrier(void)
     token = token == 127 ? 100 : token + 1;
     return orl_request(ORL_READ, 0x36, (const uint8_t[]){ 5, token }, 2, 0x76, 6, token, reply, NULL);
 }
+
+esp_err_t orl_restart(bool to_loader)
+{
+    xSemaphoreTake(s_mux, portMAX_DELAY);
+    esp_err_t err = ESP_ERR_INVALID_STATE;
+    if (s_st.link == ORL_READY) {
+        send_locked(ORL_READ, 0x01, NULL, 0);         // the pedal restarts only for an editor (PING makes us one)
+        err = send_locked(ORL_RESTART, 0x7F, (const uint8_t *)(to_loader ? "SDP" : "RUN"), 3);
+    }
+    xSemaphoreGive(s_mux);
+    ESP_LOGI(TAG, "Restart the pedal into %s: %s", to_loader ? "its loader" : "its installed firmware", esp_err_to_name(err));
+    return err;
+}

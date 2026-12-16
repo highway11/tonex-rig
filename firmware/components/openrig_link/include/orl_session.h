@@ -42,6 +42,10 @@ esp_err_t orl_split(const uint8_t split[9]);       // of the sound playing, as i
 esp_err_t orl_volume(uint8_t value);
 esp_err_t orl_tuner(bool on);         // the pedal mutes itself meanwhile, unless set otherwise in OpenRig
 
+// Restarts the pedal: to_loader into its boot ROM loader (orl_usb_loader_run then starts a firmware in
+// its RAM), else into the firmware installed in its flash. Neither writes flash. The link drops.
+esp_err_t orl_restart(bool to_loader);
+
 uint16_t orl_sounding(void);          // bit n = slot n may be audible; 0 = not known
 
 // ---- For one background task only: these wait for the pedal's answers.

@@ -624,6 +624,74 @@ async function joinHome(name, pass) {
   h('p', {}, 'If it can\'t join, the controller\'s own WiFi comes back after about 20 seconds.'));
 }
 
+// ---- test firmware for the pedal: an OpenRig build (tools/pedal_bundle.py) started in the pedal's RAM
+
+const PEDAL_STEP = {restarting: 'Restarting the pedal into its loader...', loading: 'Loading the test firmware into the pedal...',
+  starting: 'Starting it...'};
+function pedalBox() {
+  const box = h('div', {}, h('p', {}, 'Loading...'));
+  let watching = false;
+  const busy = p => p.state in PEDAL_STEP;
+  async function watch() {                   // until a start is over
+    if (watching) return;
+    watching = true;
+    for (;;) {                               // the box isn't on the page yet the first time
+      const p = await attempt(() => api('GET', 'pedal'));
+      if (p) draw(p);
+      if (!p || !busy(p) || !box.isConnected) break;
+      await sleep(500);
+    }
+    watching = false;
+  }
+  async function act(what, sure) {
+    if (sure && !confirm(sure)) return;
+    const p = await attempt(() => api('POST', 'pedal', JSON.stringify(what)));
+    if (p) draw(p);
+    watch();
+  }
+  async function put(file) {
+    const p = await attempt(() => api('PUT', 'pedal', file));
+    if (p) { draw(p); toast('Kept on the controller: ' + p.file.label); }
+  }
+  function draw(p) {
+    const now = p.loader ? 'The pedal waits in its loader (blue light).'
+      : !p.pedal ? 'No pedal connected.'
+      : p.installed ? `The pedal runs its installed firmware, ${p.pedal}.`
+      : `The pedal runs test firmware${p.running ? ` "${p.running}"` : ''} (${p.pedal}).`;
+    const going = busy(p), file = p.file;
+    const bar = h('progress', {max: 1});
+    if (p.state === 'loading') bar.value = p.progress;
+    const auto = h('input', {type: 'checkbox', checked: p.auto, style: 'width:24px;height:24px;min-height:0;flex:none',
+      onchange: () => act({auto: auto.checked})});
+    const sure = what => `${what}\nThe pedal is silent for a few seconds. Not during a gig!`;
+    box.replaceChildren(...[
+      h('p', {}, 'An OpenRig build to try on the pedal. It runs from the pedal\'s memory and installs nothing: '
+        + 'switching the pedal off brings back its installed firmware.'),
+      h('p', {}, now),
+      h('p', {}, file ? `On the controller: "${file.label}", ${Math.round(file.bytes / 1024)} KB.`
+        : 'No test firmware on the controller yet. tools/pedal_bundle.py makes one from an OpenRig build.'),
+      going && bar, going && h('p', {}, PEDAL_STEP[p.state]),
+      p.state === 'failed' && h('p', {className: 'warn'}, p.why),
+      h('div', {className: 'row wrap'},
+        btn('Choose a file (.orb)', () => ask('', put), '', 'Choose a file (.orb)', going),
+        file && btn('Start it on the pedal', () => act({do: 'start'}, sure(`Start "${file.label}" on the pedal?`)), 'go',
+          'Start it on the pedal', going),
+        (p.loader || (p.pedal && !p.installed)) && btn('Back to installed firmware',
+          () => act({do: 'installed'}, sure('Restart the pedal with its installed firmware?')), '', 'Back to installed firmware', going),
+        file && btn('Delete', async () => {
+          if (!confirm(`Delete "${file.label}" from the controller?`)) return;
+          const q = await attempt(() => api('DELETE', 'pedal'));
+          if (q) draw(q);
+        }, '', 'Delete the test firmware', going)),
+      file && h('label', {style: 'display:flex;gap:8px;align-items:center;margin-top:8px'}, auto,
+        'Start it each time the rig is switched on'),
+    ].filter(Boolean));
+    if (going) watch();
+  }
+  watch();
+  return box;
+}
+
 function moreContent(i) {
   const name = h('input', {value: i.home, maxLength: 32, autocomplete: 'off'}), pass = h('input', {type: 'password', maxLength: 63, autocomplete: 'off'});
   const found = h('div', {className: 'row wrap'});
@@ -642,6 +710,7 @@ function moreContent(i) {
       + `${i.lastRestart.build ? `, build ${i.lastRestart.build}` : ''}. ${i.lastRestart.count} so far.`
       + `${i.lastRestart.code ? ` Code: ${i.lastRestart.code}` : ''}`),
     btn('Choose an update (tonex_rig.bin)', () => ask('.bin', f => update(f, i))),
+    h('h2', {}, 'Pedal test firmware'), pedalBox(),
     h('h2', {}, 'Home WiFi'),
     h('p', {}, i.hotspot ? 'This is the controller\'s own WiFi. Give it your home WiFi to reach it from there.' : `On "${i.network}", address ${i.ip}.`),
     i.homeFailed && h('p', {className: 'warn'}, `It could not join "${i.home}". Out of reach, or a wrong password?`),

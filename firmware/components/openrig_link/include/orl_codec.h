@@ -25,9 +25,11 @@ enum {                           // replies
 
 enum { ORL_P_VOLUME = 18, ORL_P_ONE_VOLUME = 23, ORL_P_TUNER = 30 };    // pedal settings we use
 
-typedef enum { ORL_READ = 0, ORL_LIVE = 1, ORL_SLOT = 2 } orl_level_t;
+// ORL_RESTART: only the pedal's two restarts, "into its boot ROM loader" (to start a firmware in RAM,
+// orl_bundle.h) and "into the firmware installed in its flash". Neither writes flash.
+typedef enum { ORL_READ = 0, ORL_LIVE = 1, ORL_SLOT = 2, ORL_RESTART = 3 } orl_level_t;
 
-// The safety gate. True only for messages we may send: nothing that writes flash or touches
+// The safety gate. True only for messages we may send: nothing that writes flash or installs
 // firmware, and no slot writes to a slot in `sounding` (bit n = slot n) or while it is 0.
 bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint16_t sounding);
 

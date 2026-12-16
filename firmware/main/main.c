@@ -10,6 +10,7 @@
 #include "net.h"
 #include "nvs_flash.h"
 #include "orl_session.h"
+#include "pedalfw.h"
 #include "stage.h"
 #include "ui.h"
 #include "web.h"
@@ -78,6 +79,7 @@ void app_main(void)
     ESP_ERROR_CHECK(orl_session_init());
     ESP_ERROR_CHECK(store_start());
     ESP_ERROR_CHECK(stage_start());
+    pedalfw_start();
     ESP_ERROR_CHECK(board_init());
     ESP_ERROR_CHECK(board_switches_start(on_switch));
     board_lvgl_lock();

@@ -88,9 +88,14 @@ The songs and sounds shown are examples.
 - Back up and restore the whole library in one file.
 - Install firmware updates over WiFi. If a new version doesn't start properly, the old one comes back
   by itself.
+- Try OpenRig pedal firmware you built yourself: upload it (`tools/pedal_bundle.py` packs a build) and
+  the controller starts it in the pedal's RAM, optionally every time the rig is switched on. Nothing is
+  installed: switching the pedal off, or "Back to installed firmware", brings back the one in its flash.
 
 **Safety**
 - Every message to the pedal passes a gate that refuses anything that would write its flash or firmware.
+  The only restarts it lets through are into the boot ROM loader (which can only write RAM) and into the
+  installed firmware.
 - A slot that may be playing is never written. Loading runs in small slices, so a footswitch press
   never waits.
 
@@ -130,6 +135,7 @@ ESP-IDF 6.0.2. See [firmware/README.md](firmware/README.md) for building, flashi
 | [`firmware/`](firmware) | The controller (ESP-IDF, C): pedal link, song and slot logic, screen, WiFi, web API |
 | [`web/`](web) | The web page, built into the firmware. `web/dev.py` serves it against a fake controller |
 | [`tools/probe/`](tools/probe) | PC-side Python tools for testing against the real pedal over USB |
+| [`tools/pedal_bundle.py`](tools/pedal_bundle.py) | Packs an OpenRig firmware build into a `.orb` file the controller can start on the pedal |
 | [`tools/sim/`](tools/sim), [`tools/tests/`](tools/tests) | The firmware's logic against a simulated pedal, on the PC |
 | [`library/example/`](library/example) | The starting library a public build gets |
 | [`docs/pedal-findings.md`](docs/pedal-findings.md) | Measurements and rules about how the pedal behaves |

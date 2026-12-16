@@ -376,6 +376,7 @@ esp_err_t orl_request(orl_level_t lv, uint8_t cmd, const uint8_t *p, size_t n, u
     return e;
 }
 esp_err_t orl_post(orl_level_t lv, uint8_t cmd, const uint8_t *p, size_t n) { return talk(lv, cmd, p, n, NULL, NULL); }
+bool pedalfw_note(char *out, size_t max) { (void)out; (void)max; return false; }
 esp_err_t orl_barrier(void) { uint8_t r[ORL_MAX_FROM_PEDAL]; return talk(ORL_READ, 0x36, (uint8_t[]){ 5, 101 }, 2, r, NULL); }
 esp_err_t orl_select(uint8_t slot) { return s_ram[slot].filled ? talk(ORL_LIVE, 0x27, &slot, 1, NULL, NULL) : ESP_ERR_INVALID_STATE; }
 esp_err_t orl_block_on(uint8_t b, bool on) { return talk(ORL_LIVE, 0x31, (uint8_t[]){ b, on }, 2, NULL, NULL); }

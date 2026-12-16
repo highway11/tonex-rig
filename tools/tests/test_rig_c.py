@@ -54,7 +54,8 @@ class Btn(ct.Structure):
 
 @pytest.fixture(scope="session")
 def lib(tmp_path_factory):
-    src = [FW / "openrig_link/orl_codec.c", FW / "openrig_link/orl_preset.c", *sorted((FW / "rig").glob("*.c"))]
+    src = [FW / "openrig_link/orl_codec.c", FW / "openrig_link/orl_preset.c", FW / "openrig_link/orl_bundle.c",
+           *sorted((FW / "rig").glob("*.c"))]
     dll = tmp_path_factory.mktemp("c") / "rig.dll"
     subprocess.run([sys.executable, "-m", "ziglang", "cc", "-shared", "-O1", "-std=c11", "-Wall", "-Wextra",
                     "-Werror", "-Wno-initializer-overrides", "-I", FW / "openrig_link/include",
@@ -71,6 +72,7 @@ def lib(tmp_path_factory):
     lib.fx_model_name.restype = lib.fx_category_name.restype = lib.fx_param_name.restype = ct.c_char_p
     lib.tone_base.restype = ct.c_uint64
     lib.master_eq_db.restype = ct.c_float
+    lib.orl_bundle_check.restype = ct.c_char_p
     return lib
 
 
@@ -689,3 +691,56 @@ def test_long_replies_come_through_usb(lib):
         lib.orl_usb_unpack(ct.byref(Rx()), packets, ct.c_size_t(k), cb, None)
         assert got == ([m] if n <= 700 else []), n
         got.clear()
+
+
+class Section(ct.Structure):
+    _fields_ = [("addr", ct.c_uint32), ("len", ct.c_uint32), ("data", ct.c_void_p)]
+
+
+class Bundle(ct.Structure):
+    _fields_ = [("label", ct.c_char * 48), ("jump", ct.c_uint32), ("count", ct.c_int), ("sec", Section * 8)]
+
+
+def test_restarts_pass_the_gate_only_as_restarts(lib):
+    sdp, run = c.msg(0x7F, b"SDP"), c.msg(0x7F, b"RUN")
+    for m in (sdp, run):
+        assert lib.orl_allowed(m, len(m), 3, ct.c_uint16(1))
+        for level in (0, 1, 2):
+            assert not lib.orl_allowed(m, len(m), level, ct.c_uint16(1))
+    for bad in (c.msg(0x7F, b"SD"), c.msg(0x7F, b"SDPX"), c.msg(0x7F, b"FLS"), c.msg(0x7F, b"")):
+        assert not lib.orl_allowed(bad, len(bad), 3, ct.c_uint16(1))
+    for other in (c.msg(0x01, b""), c.msg(0x27, b"\x01"), c.msg(0x2A, b"")):
+        assert not lib.orl_allowed(other, len(other), 3, ct.c_uint16(1))      # the restart level is for restarts only
+
+
+def test_bundle(lib):
+    sys.path.insert(0, str(ROOT / "tools"))
+    import pedal_bundle as pb
+    r = random.Random(7)
+    secs = [(0x20260000, r.randbytes(5001)), (0x2027D000, r.randbytes(7980)), (0x20220000, r.randbytes(4096)),
+            (0x2027C020, b"COLD")]
+    good = pb.pack(secs, 0x20220000, "1.3.73 mtap-level 8566344")
+    b = Bundle()
+
+    def check(d):
+        return lib.orl_bundle_check(d, len(d), ct.byref(b))
+
+    assert check(good) is None
+    assert b.label == b"1.3.73 mtap-level 8566344" and b.jump == 0x20220000 and b.count == 4
+    for i, (addr, data) in enumerate(secs):
+        assert b.sec[i].addr == addr and b.sec[i].len == len(data)
+        assert ct.string_at(b.sec[i].data, len(data)) == data
+
+    bad = bytearray(good)
+    bad[200] ^= 1
+    assert b"damaged" in check(bytes(bad))
+    assert check(good[:-1]) and check(good + b"\0") and check(b"") and check(b"ORRB" + bytes(100))
+    assert b"newer" in check(good[:4] + b"\x02" + good[5:])
+    assert b"outside" in check(pb.pack([(0x60000000, b"flash!!!")], 0x60000000, "x"))       # flash is not RAM
+    assert b"outside" in check(pb.pack([(0x2027FFF0, bytes(32))], 0x2027FFF0, "x"))         # runs past its end
+    assert b"overlap" in check(pb.pack([(0x20220000, bytes(64)), (0x20220020, bytes(64))], 0x20220000, "x"))
+    assert b"starts" in check(pb.pack([(0x20220000, bytes(64))], 0x20230000, "x"))
+    assert check(pb.pack([], 0x20220000, "x"))
+    assert check(pb.pack([(0x20220000 + 64 * i, bytes(64)) for i in range(9)], 0x20220000, "x"))
+    long = pb.pack([(0x20220000, bytes(64))], 0x20220000, "y" * 100)
+    assert check(long) is None and b.label == b"y" * 47

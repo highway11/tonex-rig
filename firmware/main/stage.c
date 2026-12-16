@@ -16,6 +16,7 @@
 #include "nvs.h"
 #include "orl_session.h"
 #include "orl_slots.h"
+#include "pedalfw.h"
 #include "rig_window.h"
 #include "tempo.h"
 
@@ -1164,7 +1165,9 @@ void stage_view(stage_view_t *v)
     const char *note = "";
     char buf[96];
     const song_t *u = lib_song(s_tw_song);
-    if (link.link == ORL_NO_PEDAL) note = "No pedal connected";
+    char pf[sizeof(v->note)];
+    if (pedalfw_note(pf, sizeof(pf))) note = pf;         // starting test firmware on the pedal
+    else if (link.link == ORL_NO_PEDAL) note = "No pedal connected";
     else if (link.link == ORL_CONNECTING) note = "Connecting to the pedal...";
     else if (now < s_note_until) note = s_note;
     else if (s_warn[0]) note = s_warn;

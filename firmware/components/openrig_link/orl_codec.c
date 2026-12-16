@@ -57,6 +57,12 @@ bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint16_t sound
     const uint8_t cmd = m[4], *p = m + 5;
     const size_t n = len - 6;
 
+    // Restarts: 0x7F "SDP" (boot ROM loader, RAM only) and 0x7F "RUN" (the installed firmware), nothing else
+    if (cmd == 0x7F) {
+        return level == ORL_RESTART && n == 3 && (memcmp(p, "SDP", 3) == 0 || memcmp(p, "RUN", 3) == 0);
+    }
+    if (level == ORL_RESTART) return false;
+
     // Reads
     if (ONE_OF(cmd, 0x01, 0x19, 0x22, 0x25, 0x28, 0x2A, 0x2C, 0x2D, 0x33, 0x4C, 0x55, 0x56)) return true;
     if (cmd == 0x5C) return n == 1;                  // 1.3.68: which EQ blocks have their own cuts

@@ -5,6 +5,7 @@ Starts from library/starter.json (else library/example/) every time and keeps ch
 firmware/main/web.c: keep the two alike.
 """
 import json
+import zlib
 import math
 import re
 import struct
@@ -52,7 +53,9 @@ def reset():                                              # captures: hash, name
             at += 31 + n
     S.update(rev=1, tones=tones, lib=json.loads((LIB / "starter.json").read_text(encoding="utf-8")), set=0, pos=0,
              part=0, build="aaaaaaaa", restored={}, trial=0, away=0, home="", bad_update=False, captures=captures, edit=None, sent=0, data={},
-             eq=[64, 64, 64, 42], fits=True, levels=None, asked=0, tempo=None, pedal="1.3.73")
+             eq=[64, 64, 64, 42], fits=True, levels=None, asked=0, tempo=None, pedal="1.3.73",
+             pfw={"file": None, "auto": False, "state": "idle", "progress": 0, "why": "", "running": "", "installed": True,
+                  "loader": False}, pfw_fail=False)
 
 
 def files():
@@ -312,6 +315,46 @@ class Handler(BaseHTTPRequestHandler):
             S.update(build=body[176:180].hex(), trial=2)
         S["away"] = 2
         self.reply({})
+
+    # ---- pedal test firmware (firmware/main/pedalfw.c): each status read takes the start one step on
+    def get_pedal(self, q, body):
+        f = S["pfw"]
+        if f["state"] == "restarting":
+            f.update(state="loading", progress=0)
+        elif f["state"] == "loading" and f["progress"] < 1:
+            f["progress"] = min(1, f["progress"] + 0.5)
+        elif f["state"] == "loading" and S["pfw_fail"]:
+            f.update(state="failed", why="Writing to the pedal's RAM failed. The pedal waits in its loader: press Start "
+                     "to try again, or unplug the pedal and plug it in again for its installed firmware.", loader=True)
+        elif f["state"] == "loading":
+            f.update(state="starting")
+        elif f["state"] == "starting":
+            f.update(state="done", installed=False, loader=False, running=f["file"]["label"])
+        self.reply({**f, "pedal": S["pedal"]})
+
+    def put_pedal(self, q, body):                          # orl_bundle_check, the first checks
+        if len(body) < 68 or body[:4] != b"ORRB":
+            return self.fail(400, "This isn't a pedal firmware file (.orb)")
+        if zlib.crc32(body[:-4]) != struct.unpack("<I", body[-4:])[0]:
+            return self.fail(400, "The file is damaged")
+        S["pfw"]["file"] = {"label": body[12:60].split(b"\0")[0].decode(), "bytes": len(body)}
+        self.get_pedal(q, body)
+
+    def delete_pedal(self, q, body):
+        S["pfw"]["file"] = None
+        self.get_pedal(q, body)
+
+    def post_pedal(self, q, body):
+        f, j = S["pfw"], json.loads(body)
+        if "auto" in j:
+            f["auto"] = j["auto"]
+        elif j.get("do") == "start":
+            f.update(state="restarting", progress=0, why="")
+        elif j.get("do") == "installed":
+            if f["loader"]:
+                return self.fail(409, "The pedal waits in its loader. Unplug it and plug it in again for its installed firmware.")
+            f.update(state="idle", installed=True)
+        self.get_pedal(q, body)
 
     def post_copy(self, q, body):
         self.reply({})
