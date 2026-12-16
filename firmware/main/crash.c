@@ -191,6 +191,17 @@ void crash_text(char *out, size_t n)
              r->version[0] ? ", version " : "", r->version);
 }
 
+void crash_clear(void)
+{
+    memset(&s_rec, 0, sizeof(s_rec));
+    s_have = false;
+    nvs_handle_t h;
+    if (nvs_open("crash", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_erase_key(h, "last");
+    nvs_commit(h);
+    nvs_close(h);
+}
+
 char *crash_json(void)
 {
     if (!s_have || !s_rec.reason) return NULL;

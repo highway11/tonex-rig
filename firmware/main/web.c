@@ -423,6 +423,13 @@ static esp_err_t get_info(httpd_req_t *r)
     return send_json(r, out);
 }
 
+static esp_err_t delete_restart(httpd_req_t *r)          // the last unexpected restart
+{
+    if (!allowed(r)) return ESP_FAIL;
+    crash_clear();
+    return done(r);
+}
+
 static esp_err_t get_scan(httpd_req_t *r) { return allowed(r) ? send_json(r, net_scan()) : ESP_FAIL; }
 
 static esp_err_t post_wifi(httpd_req_t *r)
@@ -590,6 +597,7 @@ void web_start(void)
         { .uri = "/api/file/*", .method = HTTP_PUT, .handler = put_file },
         { .uri = "/api/restore", .method = HTTP_POST, .handler = post_restore },
         { .uri = "/api/info", .method = HTTP_GET, .handler = get_info },
+        { .uri = "/api/restart", .method = HTTP_DELETE, .handler = delete_restart },
         { .uri = "/api/scan", .method = HTTP_GET, .handler = get_scan },
         { .uri = "/api/wifi", .method = HTTP_POST, .handler = post_wifi },
         { .uri = "/api/forget", .method = HTTP_POST, .handler = post_forget },

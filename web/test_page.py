@@ -227,6 +227,17 @@ def test_update(page, tmp_path, bad):
     expect(page.get_by_text("went back to the old one" if bad else "build 12ab34cd is installed")).to_be_visible(timeout=30000)
 
 
+def test_clear_last_restart(page):
+    page.get_by_role("button", name="More").click()
+    expect(page.get_by_text("Last unexpected restart:")).to_be_visible()
+    page.get_by_role("button", name="Clear the last unexpected restart").click()
+    expect(page.get_by_text("Last unexpected restart:")).to_have_count(0)
+    page.get_by_role("button", name="Songs").click()
+    page.get_by_role("button", name="More").click()
+    expect(page.get_by_text("Version 3.0")).to_be_visible()
+    expect(page.get_by_text("Last unexpected restart:")).to_have_count(0)
+
+
 def test_wifi(page):
     page.get_by_role("button", name="More").click()
     page.get_by_role("button", name="Look for networks").click()

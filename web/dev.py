@@ -55,7 +55,7 @@ def reset():                                              # captures: hash, name
              part=0, build="aaaaaaaa", restored={}, trial=0, away=0, home="", bad_update=False, captures=captures, edit=None, sent=0, data={},
              eq=[64, 64, 64, 42], fits=True, levels=None, asked=0, tempo=None, pedal="1.3.73",
              pfw={"file": None, "auto": False, "state": "idle", "progress": 0, "why": "", "running": "", "installed": True,
-                  "loader": False}, pfw_fail=False)
+                  "loader": False}, pfw_fail=False, restart_cleared=False)
 
 
 def files():
@@ -297,11 +297,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def get_info(self, q, body):
         S["trial"] = max(0, S["trial"] - 1)
+        last = None if S.get("restart_cleared") else {"text": "A crash (LoadProhibited) in stage after 2 h 14 min, version 3.8",
+                                                      "count": 1, "code": "0x4201a2b3 0x4201c0de", "build": "1a2b3c4d"}
         self.reply({"version": "3.0", "build": S["build"], "trial": S["trial"] > 0, "network": S["home"] or "ToneX-Rig-5460",
                     "hotspot": not S["home"], "ip": "192.168.4.1", "home": S["home"], "homeFailed": False,
-                    "used": 500000, "total": 10000000,
-                    "lastRestart": {"text": "A crash (LoadProhibited) in stage after 2 h 14 min, version 3.8", "count": 1,
-                                    "code": "0x4201a2b3 0x4201c0de", "build": "1a2b3c4d"}})
+                    "used": 500000, "total": 10000000, **({"lastRestart": last} if last else {})})
+
+    def delete_restart(self, q, body):
+        S["restart_cleared"] = True
+        self.reply({})
 
     def get_scan(self, q, body):
         self.reply(["Home", "Neighbours", "It's a \"test\" <b>"])

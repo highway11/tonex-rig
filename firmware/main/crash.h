@@ -12,3 +12,4 @@ void crash_wifi_back(void);              // switched on again all the same
 // "A crash (LoadProhibited) in stage after 2 h 14 min, version 3.8", or "" if there was none.
 void crash_text(char *out, size_t n);
 char *crash_json(void);                  // {"text","count","code","build"} or null; free() it
+void crash_clear(void);                  // forget it, the count too (web page)

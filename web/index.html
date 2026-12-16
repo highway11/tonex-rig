@@ -708,7 +708,10 @@ function moreContent(i) {
     h('p', {}, `Version ${i.version}, build ${i.build}. Storage: ${Math.round(i.used / i.total * 100)}% used.`),
     i.lastRestart && h('p', {style: 'color:var(--soft);font-size:14px'}, `Last unexpected restart: ${i.lastRestart.text}`
       + `${i.lastRestart.build ? `, build ${i.lastRestart.build}` : ''}. ${i.lastRestart.count} so far.`
-      + `${i.lastRestart.code ? ` Code: ${i.lastRestart.code}` : ''}`),
+      + `${i.lastRestart.code ? ` Code: ${i.lastRestart.code}` : ''} `,
+    btn('Clear', async e => {
+      if (await attempt(() => api('DELETE', 'restart'))) e.target.parentNode.remove();
+    }, '', 'Clear the last unexpected restart')),
     btn('Choose an update (tonex_rig.bin)', () => ask('.bin', f => update(f, i))),
     h('h2', {}, 'Pedal test firmware'), pedalBox(),
     h('h2', {}, 'Home WiFi'),
