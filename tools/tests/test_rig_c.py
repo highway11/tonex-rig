@@ -476,15 +476,18 @@ def test_base_is_what_cannot_change_live(lib, presets):
         assert lib.tone_key(ct.byref(t), ct.byref(b)) != lib.tone_key(ct.byref(t), ct.byref(a)), i
 
 
+NO_COMP = [64] * 10 + [0] * 20                             # compressor gains, ins and outs: none running
+
+
 def test_meters(lib):
     class Meters(ct.Structure):
-        _fields_ = [("n", ct.c_uint32), ("v", U8 * 17 * 64)]
+        _fields_ = [("n", ct.c_uint32), ("v", U8 * 47 * 64)]
     lib.orl_parse_meters.restype = ct.c_bool
     lib.orl_meters_since.argtypes = [ct.c_void_p, ct.c_uint32, ct.c_void_p]
-    s, out = Meters(), (U8 * 17)()
+    s, out = Meters(), (U8 * 47)()
 
-    def add(guitar, pedal, blocks, limiter, cut=0):        # send_meters_sysex in OpenRig's main.c
-        m = bytes([0xF0, 0x7D, 0x4E, 0x32, 0x42, guitar, pedal, *[99] * 33, *blocks, limiter, 0xF7])
+    def add(guitar, pedal, blocks, limiter, cut=0, comp=NO_COMP):     # send_meters_sysex in OpenRig's main.c
+        m = bytes([0xF0, 0x7D, 0x4E, 0x32, 0x42, guitar, pedal, *comp, 99, 99, 99, *blocks, limiter, 0xF7])
         assert len(m) == 56
         return lib.orl_parse_meters(m[:56 - cut], ct.c_size_t(56 - cut), ct.byref(s))
 
@@ -492,11 +495,20 @@ def test_meters(lib):
         lib.orl_meters_since(ct.byref(s), n, out)
         return list(out)
 
-    assert since(0) == [0] * 17 and since(2**32 - 1) == [0] * 17
-    assert add(10, 20, range(30, 44), 3) and since(0) == [10, 20, *range(30, 44), 3]
+    assert since(0) == [0] * 17 + NO_COMP and since(2**32 - 1) == [0] * 17 + NO_COMP
+    assert add(10, 20, range(30, 44), 3) and since(0) == [10, 20, *range(30, 44), 3, *NO_COMP]
     assert not add(99, 99, [99] * 14, 9, cut=1) and s.n == 1
     add(5, 50, [0] * 14, 0)
-    assert since(0)[:3] == [10, 50, 30] and since(1) == [5, 50, *[0] * 15] and since(2) == [0] * 17
+    assert since(0)[:3] == [10, 50, 30] and since(1) == [5, 50, *[0] * 15, *NO_COMP] and since(2) == [0] * 17 + NO_COMP
+    # the compressor in slot 1: its gain furthest from 64 either way, its in and out the highest
+    s.n = 0
+    add(0, 0, [0] * 14, 0, comp=[64, 58, *[64] * 8, 0, 100, *[0] * 8, 0, 90, *[0] * 8])
+    add(0, 0, [0] * 14, 0, comp=[64, 75, *[64] * 8, 0, 110, *[0] * 8, 0, 80, *[0] * 8])
+    add(0, 0, [0] * 14, 0, comp=[64, 61, *[64] * 8, 0, 90, *[0] * 8, 0, 95, *[0] * 8])
+    v = since(0)
+    assert v[17:27] == [64, 75, *[64] * 8] and v[27:37] == [0, 110, *[0] * 8] and v[37:47] == [0, 95, *[0] * 8]
+    assert since(2)[17:19] == [64, 61] and since(1)[18] == 75
+    s.n = 2
     for i in range(100):
         add(0, 127 if i == 60 else 1, [0] * 14, 0)
     assert s.n == 102 and since(0)[1] == 127 and since(62)[1] == 127 and since(63)[1] == 1
@@ -632,19 +644,19 @@ def test_firmware_versions(lib):
 
 def test_meters_68(lib):
     class Meters(ct.Structure):
-        _fields_ = [("n", ct.c_uint32), ("v", U8 * 17 * 64)]
+        _fields_ = [("n", ct.c_uint32), ("v", U8 * 47 * 64)]
     lib.orl_parse_meters.restype = ct.c_bool
     lib.orl_meters_since.argtypes = [ct.c_void_p, ct.c_uint32, ct.c_void_p]
-    s, out = Meters(), (U8 * 17)()
-    m = bytes([0xF0, 0x7D, 0x4E, 0x32, 0x42, 10, 20, *[99] * 33, *range(30, 44), 3, 64, 62, 66, 64, 0xF7])
+    s, out = Meters(), (U8 * 47)()
+    m = bytes([0xF0, 0x7D, 0x4E, 0x32, 0x42, 10, 20, *NO_COMP, 99, 99, 99, *range(30, 44), 3, 64, 62, 66, 64, 0xF7])
     assert len(m) == 60 and lib.orl_parse_meters(m, ct.c_size_t(60), ct.byref(s))
     lib.orl_meters_since(ct.byref(s), 0, out)
-    assert list(out) == [10, 20, *range(30, 44), 3]
+    assert list(out) == [10, 20, *range(30, 44), 3, *NO_COMP]
     assert not lib.orl_parse_meters(m[:58] + b"\xF7", ct.c_size_t(59), ct.byref(s))
     m73 = m[:-1] + bytes([64] * 40) + b"\xF7"                  # 1.3.73: and four bands for each of 10 blocks
     assert len(m73) == 100 and lib.orl_parse_meters(m73, ct.c_size_t(100), ct.byref(s)) and s.n == 2
     lib.orl_meters_since(ct.byref(s), 1, out)
-    assert list(out) == [10, 20, *range(30, 44), 3]
+    assert list(out) == [10, 20, *range(30, 44), 3, *NO_COMP]
     assert not lib.orl_parse_meters(m73[:-2] + b"\xF7", ct.c_size_t(99), ct.byref(s))
 
 

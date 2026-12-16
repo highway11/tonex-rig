@@ -81,7 +81,7 @@ The songs and sounds shown are examples.
 - Edit songs, parts, footswitches and setlists.
 - Sound editor: effects and their settings, amps and cabs, drag to reorder the chain, one or two
   paths with pan and blend. You hear every change live. On a wide screen it uses a desktop layout like
-  the OpenRig app's, with level meters on each block.
+  the OpenRig app's, with level meters on each block and a gain reduction meter on compressors.
 - Set the tempo while editing a sound, and keep it for the song.
 - Add files: NAM amp captures (`.nam`, A2), cab impulse responses (`.wav`) and OpenRig exports
   (`.txpreset`, `.txsetlist`, `.txbackup`). They are converted in the browser.

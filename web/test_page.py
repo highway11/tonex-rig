@@ -1158,6 +1158,27 @@ def test_wide_meters(wide):
     expect(out).to_contain_text("CLIPPING")                              # stays for a moment
     expect(out).to_contain_text("-13.5 dB, limited")
     page.screenshot(path=OUT / "desk_limited.png")
+    # a compressor: what it does to the level, and its levels in and out (the compressor block is slot 1)
+    tile(page, 1).locator(".face").click()
+    tile(page, 1).locator(".led").click()                                 # it is off in this sound
+    comp = page.locator(".compmeters")
+    expect(comp).to_be_visible()
+    assert page.locator(".panel .level", has_text="Level after this block").count() == 0
+    dev.S["levels"] = [0] * 17 + [64, 52, *[64] * 8] + [0, 110, *[0] * 8] + [0, 98, *[0] * 8]
+    expect(comp.locator("[data-gn]")).to_have_text("-6.0 dB")
+    expect(comp.locator("[data-gn]")).to_have_class("num down")
+    expect(comp).to_contain_text("-8.5 dB")                              # in
+    expect(comp).to_contain_text("-14.5 dB")                             # out
+    page.wait_for_timeout(300)                                           # its slide
+    w = comp.locator(".gmeter i").evaluate("e => e.getBoundingClientRect().width / e.parentNode.getBoundingClientRect().width")
+    assert abs(w - 0.125) < 0.02, w                                      # 6 of 24 dB, on one half
+    page.screenshot(path=OUT / "desk_comp.png")
+    dev.S["levels"] = [0] * 17 + [64, 70, *[64] * 8] + [0] * 20
+    expect(comp.locator("[data-gn]")).to_have_text("+3.0 dB")            # a lift shows at once
+    expect(comp.locator(".gmeter")).to_have_class("gmeter up")
+    dev.S["levels"] = [0] * 17 + [64] * 10 + [0] * 20
+    expect(comp.locator("[data-gn]")).to_have_text("0 dB")               # and goes back
+    tile(page, 3).locator(".face").click()
     dev.S["edit"]["hear"] = False                                        # a footswitch: another sound plays
     expect(page.get_by_role("button", name="Hear it")).to_be_visible()
     page.wait_for_timeout(400)

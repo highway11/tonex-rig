@@ -165,13 +165,17 @@ function masterPanel() {
 
 // ---- level meters. What the pedal sends is in steps of 0.5 dB: 127 = 0 dB or more, 0 = -63.5 dB or less.
 // Places: guitar in, pedal out, after each of the 14 blocks, and what the pedal's output limiter takes off.
+// Then for each effect slot (the blocks but the amps and cabs) what a compressor there does to the level,
+// as 64 + 2 x dB, and its level in and out (orl_codec.h).
 
 const IN = 0, OUT = 1, AFTER = 2, LIMITER = 16, TOP = 127, FALL = 80, KEEP_MS = 2000, METER_MS = 100;       // FALL: steps per second
+const COMP_GAIN = 17, COMP_IN = 27, COMP_OUT = 37, PLACES = 47, SLOT = [0, 1, 2, -1, -1, 3, 4, 5, 6, 7, 8, 9, -1, -1];
+const GAIN_SPAN = 24, GAIN_FALL = 40;        // dB each way on the gain meter, and dB per second back to 0 (OpenRig's)
 // The output is rounded off from 0.45 dB below the top, see limit_clean in OpenRig's dsp.c
 const tooHot = i => i < AFTER ? TOP - 1 : TOP;
 let metersOn = localStorage.getItem('meters') !== 'off';
-let meterAt = -1, meterOf = 0, levels, held;                            // held: [highest, until when]
-function noLevels() { levels = Array(17).fill(0); held = levels.map(() => [0, 0]); }
+let meterAt = -1, meterOf = 0, levels, held, gains;                     // held: [highest, until when]; gains: dB per slot
+function noLevels() { levels = Array(PLACES).fill(0); held = levels.map(() => [0, 0]); gains = Array(10).fill(0); }
 noLevels();
 const levelText = v => v ? ((v - TOP) / 2).toFixed(1) + ' dB' : '-';
 const meter = i => metersOn && h('div', {className: 'meter', 'data-m': i}, h('i'));
@@ -187,15 +191,33 @@ function drawMeters() {
     e.textContent = i === OUT && hot ? 'CLIPPING' : i === OUT && held[LIMITER][0] ? levelText(v) + ', limited' : i === IN && hot ? 'TOO HOT' : levelText(v);
     e.classList.toggle('hot', hot);
   }
+  for (const e of main.querySelectorAll('[data-g]')) {            // two ways from the middle: down orange, up green
+    const g = gains[+e.dataset.g], f = Math.min(1, Math.abs(g) / GAIN_SPAN) * 50;
+    e.firstChild.style.left = (g < 0 ? 50 - f : 50) + '%';
+    e.firstChild.style.width = f + '%';
+    e.classList.toggle('up', g > 0);
+  }
+  for (const e of main.querySelectorAll('[data-gn]')) {
+    const g = gains[+e.dataset.gn];
+    e.textContent = Math.abs(g) < 0.25 ? '0 dB' : (g > 0 ? '+' : '-') + Math.abs(g).toFixed(1) + ' dB';
+    e.className = 'num' + (Math.abs(g) < 0.25 ? '' : g < 0 ? ' down' : ' up');
+  }
 }
 let meterTime = 0;
 function takeLevels(v) {
   const t = performance.now(), fall = FALL * Math.min(1, (t - meterTime) / 1000);
   meterTime = t;
-  for (let i = 0; i < 17; i++) {
-    levels[i] = Math.max(v[i], levels[i] - fall);
-    if (v[i] >= held[i][0] || t > held[i][1]) held[i] = [v[i], t + KEEP_MS];
+  for (let i = 0; i < PLACES; i++) {
+    if (i === COMP_GAIN) i = COMP_IN;
+    const x = v[i] || 0;
+    levels[i] = Math.max(x, levels[i] - fall);
+    if (x >= held[i][0] || t > held[i][1]) held[i] = [x, t + KEEP_MS];
   }
+  const back = GAIN_FALL * Math.min(1, fall / FALL);               // OpenRig's CompMeter::follow
+  gains = gains.map((g, s) => {
+    const n = ((v[COMP_GAIN + s] ?? 64) - 64) / 2;
+    return Math.abs(n) >= Math.abs(g) || n * g < 0 || Math.abs(n - g) <= back ? n : g + back * Math.sign(n - g);
+  });
   drawMeters();
 }
 async function watchLevels() {               // only while they can be seen, and this is the sound that plays
@@ -305,9 +327,16 @@ function detail() {
   const [kind, name] = blockTitle(x), on = !!fx(x)[0] && !empty(x);
   return h('div', {className: 'panel', style: '--hue:' + HUE[catOf(x, fx(x)[1])]},
     h('div', {className: 'row'}, h('h2', {className: 'grow'}, h('b', {}, kind), name), onOff(x, on ? 'go' : '', on ? 'ON' : 'off')),
-    on && metersOn && h('div', {className: 'level'}, 'Level after this block', meter(AFTER + x), meterNumber(AFTER + x)),
+    on && metersOn && (catOf(x, fx(x)[1]) === 2 ? compMeters(SLOT[x]) : h('div', {className: 'level'}, 'Level after this block', meter(AFTER + x), meterNumber(AFTER + x))),
     h('div', {className: 'knobs'}, settings(x)));
 }
+
+// A compressor's meters, as in OpenRig's compressor card: what it does to the level against bypass, and its levels in and out
+const compMeters = s => h('div', {className: 'compmeters'},
+  h('div', {className: 'level', title: `What the compressor does to your level right now, against bypass: orange to the left is turning it down (a hard pick), green to the right is lifting it (a fading note, the sustain). Marks every 6 dB, up to ${GAIN_SPAN} dB each way.`},
+    h('span', {}, 'Gain'), h('div', {className: 'gmeter', 'data-g': s}, h('i')), h('small', {className: 'num', 'data-gn': s})),
+  h('div', {className: 'level', title: 'The level going into the compressor (peak)'}, h('span', {}, 'In'), meter(COMP_IN + s), meterNumber(COMP_IN + s)),
+  h('div', {className: 'level', title: 'The level coming out of the compressor (peak): even picking shows as a steady Out'}, h('span', {}, 'Out'), meter(COMP_OUT + s), meterNumber(COMP_OUT + s)));
 
 function soundTitle(t) {                     // with a pencil to rename it
   const name = h('h1', {}, t ? t.name : '?'), box = h('div', {className: 'row title'}, name);

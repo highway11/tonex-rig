@@ -45,6 +45,8 @@ How it works:
 - The level meters ask `/api/meters` about 10 times a second, only while a sound is open on a wide window, playing, and
   the window is visible. The pedal sends its levels over USB 25 times a second anyway; the controller keeps the
   last 2.5 s, so no peak is missed. Delay and reverb are measured after the pedal's volume when it can be put before them.
+  A compressor's panel shows what it does to the level (out against in, turned down or lifted, ±24 dB) and its
+  levels in and out, as OpenRig's compressor card does; the pedal sends these in the same message.
 - Files are converted in the browser, to the same bytes as OpenRig 1.4.96 makes. The controller names a
   capture by a hash of those bytes, so the same one is stored once. It checks size, name and numbers
   again before it keeps one.

@@ -208,7 +208,7 @@ static esp_err_t get_meters(httpd_req_t *r)
 {
     if (!allowed(r)) return ESP_FAIL;
     uint8_t v[ORL_METERS];
-    char since[16], out[128];
+    char since[16], out[32 + 4 * ORL_METERS];
     const uint32_t n = orl_levels(query(r, "since", since, sizeof(since)) ? strtoul(since, NULL, 10) : UINT32_MAX, v);
     int len = snprintf(out, sizeof(out), "{\"n\":%lu,\"v\":[", (unsigned long)n);
     for (int i = 0; i < ORL_METERS; i++) len += snprintf(out + len, sizeof(out) - len, "%s%d", i ? "," : "", v[i]);

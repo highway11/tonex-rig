@@ -1,5 +1,6 @@
 #include "orl_codec.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 static const uint8_t HEADER[4] = { 0xF0, 0x7D, 0x4E, 0x32 };
@@ -201,6 +202,7 @@ bool orl_parse_meters(const uint8_t *m, size_t len, orl_meters_t *io)
     uint8_t *v = io->v[io->n++ % ORL_METER_KEPT];
     memcpy(v, m + 5, 2);
     memcpy(v + 2, m + 40, ORL_BLOCKS + 1);
+    memcpy(v + ORL_COMP_GAIN, m + 7, 3 * ORL_COMPS);
     return true;
 }
 
@@ -210,9 +212,14 @@ void orl_meters_since(const orl_meters_t *in, uint32_t since, uint8_t out[ORL_ME
     if (count > ORL_METER_KEPT) count = ORL_METER_KEPT;
     if (count > in->n) count = in->n;
     memset(out, 0, ORL_METERS);
+    memset(out + ORL_COMP_GAIN, 64, ORL_COMPS);
     for (uint32_t i = in->n - count; i < in->n; i++) {
         const uint8_t *v = in->v[i % ORL_METER_KEPT];
-        for (int k = 0; k < ORL_METERS; k++) if (v[k] > out[k]) out[k] = v[k];
+        for (int k = 0; k < ORL_METERS; k++) {
+            if (k >= ORL_COMP_GAIN && k < ORL_COMP_IN) {
+                if (abs(v[k] - 64) > abs(out[k] - 64)) out[k] = v[k];
+            } else if (v[k] > out[k]) out[k] = v[k];
+        }
     }
 }
 

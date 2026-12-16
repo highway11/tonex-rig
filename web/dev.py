@@ -152,6 +152,9 @@ class Handler(BaseHTTPRequestHandler):
         t = time.time()
         strum = max(0, 1 - t % 1.5)
         levels = [int((60 + 40 * strum + 24 * (i % 4 == 1)) * (strum > 0)) for i in range(16)] + [0]
+        lift = 1 - strum                                    # a compressor: down on the pick, up as the note fades
+        gain = int(64 + 2 * (6 * lift - 12 * strum ** 2)) if strum > 0 else 64
+        levels += [gain] * 10 + levels[:10] + [max(0, x - 8) for x in levels[:10]]
         self.reply({"n": int(t * 25), "v": S["levels"] or levels})
 
     def get_spectrum(self, q, body):                        # orl_spectrum: a strummed chord, unless a test says what

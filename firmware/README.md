@@ -34,7 +34,8 @@ part, **Save for this part only** makes a new sound, so the other parts that sha
 change. Pressing any part switch goes back to the song's real sounds, **Hear it** returns to the edited
 one. The EQ shows the curve the pedal plays: drag a parametric band's handle for its frequency and gain,
 turn the mouse wheel over it for its width (Q); a graphic EQ has a slider per band. Behind the curve, the
-live spectrum of what goes into and comes out of the EQ while you play. Not here yet, so still in OpenRig:
+live spectrum of what goes into and comes out of the EQ while you play. On a wide screen a compressor
+shows how much it turns your level down or lifts it, and its levels in and out. Not here yet, so still in OpenRig:
 cab microphones.
 
 **Sounds > Add files** (or drop files on the page) takes amp captures (`.nam`, A2 only), cab recordings
