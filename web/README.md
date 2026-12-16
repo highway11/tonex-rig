@@ -47,6 +47,17 @@ How it works:
   last 2.5 s, so no peak is missed. Delay and reverb are measured after the pedal's volume when it can be put before them.
   A compressor's panel shows what it does to the level (out against in, turned down or lifted, ±24 dB) and its
   levels in and out, as OpenRig's compressor card does; the pedal sends these in the same message.
+- The level column beside the chain (`desk.js`): **Audition** sends `solo` (1 = path A, 2 = path B) with the sound;
+  the controller (`tweaked` in `stage.c`) gives only what the pedal plays that path alone (Blend) in the centre, so
+  Save, the draft and Undo keep the mixer as it is. **Left and right** is each path's end (the pedal's level after its
+  last block) times its mixer gain, worked out as the pedal's merge does it. **Loudness** comes from the pedal's
+  analyser, the one the EQ graph uses: `/api/meters?spec=<block>&ss=<n>` also asks the pedal for that block and
+  returns each 43 ms frame's energy, K-weighted by the controller as LUFS does (`orl_spectrum_kdb`). The page moves
+  the analyser between the ends of path A and B, the first block after the mixer (its input) and the last block on,
+  0.4 s each, and gates the frames as LUFS does. The whole sound's loudness adds the two paths' left and right
+  shares, with what they have in common taken from what the mixer measures. Everything is taken before the pedal's
+  volume (`now.volume`, `volume_before_time_fx`), so sounds compare whatever the volume knob does. While an EQ shows
+  its live spectrum, the analyser is the graph's and the loudness waits.
 - Files are converted in the browser, to the same bytes as OpenRig 1.4.96 makes. The controller names a
   capture by a hash of those bytes, so the same one is stored once. It checks size, name and numbers
   again before it keeps one.

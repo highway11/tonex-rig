@@ -54,6 +54,7 @@ def reset():                                              # captures: hash, name
     S.update(rev=1, tones=tones, lib=json.loads((LIB / "starter.json").read_text(encoding="utf-8")), set=0, pos=0,
              part=0, build="aaaaaaaa", restored={}, trial=0, away=0, home="", bad_update=False, captures=captures, edit=None, sent=0, data={},
              eq=[64, 64, 64, 42], fits=True, levels=None, asked=0, spectrum=None, spec_block=-1, tempo=None, pedal="1.3.73",
+             volume=64, loud=None, loud_asked=[], loud_n=0,
              pfw={"file": None, "auto": False, "state": "idle", "progress": 0, "why": "", "running": "", "installed": True,
                   "loader": False}, pfw_fail=False, restart_cleared=False)
 
@@ -145,7 +146,7 @@ class Handler(BaseHTTPRequestHandler):
                     "part": S["part"], "note": "Pedal CPU 81%", "cpu": 81, "bpm": own[1] if own else s["bpm"] if s else 0,
                     "tempo": "set" if own else "song",
                     "edit": S["edit"]["id"] if S["edit"] and S["edit"]["hear"] else 0, "eq": S["eq"], "eqFits": S["fits"],
-                    "pedal": S["pedal"]})
+                    "pedal": S["pedal"], "volume": S["volume"]})
 
     def get_meters(self, q, body):                          # strums, unless a test says what
         S["asked"] += 1
@@ -155,7 +156,18 @@ class Handler(BaseHTTPRequestHandler):
         lift = 1 - strum                                    # a compressor: down on the pick, up as the note fades
         gain = int(64 + 2 * (6 * lift - 12 * strum ** 2)) if strum > 0 else 64
         levels += [gain] * 10 + levels[:10] + [max(0, x - 8) for x in levels[:10]]
-        self.reply({"n": int(t * 25), "v": S["levels"] or levels})
+        out = {"n": int(t * 25), "v": S["levels"] or levels}
+        if "spec" in q:                                     # orl_loudness: two frames each time, of block `spec`
+            b = int(q["spec"])
+            S["loud_asked"].append(b)
+            S["loud_n"] = S["loud_n"] + 2 if S["spec_block"] == b else 0
+            S["spec_block"] = b
+            if S["loud"] is not None:                       # {block: [in, out]} in tenths of a dB
+                e = S["loud"].get(b, [-1000, -1000])
+            else:                                           # a strum, louder at the end of path A
+                e = [int(10 * (-24 - 20 * (1 - strum) + 3 * (b == 12) - 3 * (i == 0))) if strum > 0 else -1000 for i in (0, 1)]
+            out["s"] = {"b": b, "n": S["loud_n"], "e": [e, e] if S["loud_n"] else []}
+        self.reply(out)
 
     def get_spectrum(self, q, body):                        # orl_spectrum: a strummed chord, unless a test says what
         block = int(q.get("block", -1))

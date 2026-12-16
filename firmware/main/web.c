@@ -203,16 +203,27 @@ static esp_err_t post_tempo(httpd_req_t *r)
     return stage_tempo((uint16_t)x10) == ESP_OK ? done(r) : fail(r, BUSY, "No song is playing");
 }
 
-// The page asks about 10 times a second while its meters show
+// The page asks about 10 times a second while its meters show. With spec=<block>&ss=<number> it also gets the
+// loudness of that block's input and output (orl_loudness): "s": {"b": block, "n": newest, "e": [[in, out], ...]}
 static esp_err_t get_meters(httpd_req_t *r)
 {
     if (!allowed(r)) return ESP_FAIL;
     uint8_t v[ORL_METERS];
-    char since[16], out[32 + 4 * ORL_METERS];
+    char since[16], out[128 + 4 * ORL_METERS + 14 * ORL_SPEC_KEPT];
     const uint32_t n = orl_levels(query(r, "since", since, sizeof(since)) ? strtoul(since, NULL, 10) : UINT32_MAX, v);
     int len = snprintf(out, sizeof(out), "{\"n\":%lu,\"v\":[", (unsigned long)n);
     for (int i = 0; i < ORL_METERS; i++) len += snprintf(out + len, sizeof(out) - len, "%s%d", i ? "," : "", v[i]);
-    snprintf(out + len, sizeof(out) - len, "]}");
+    len += snprintf(out + len, sizeof(out) - len, "]");
+    const int block = query_int(r, "spec", -1);
+    if (block >= 0 && block < ORL_BLOCKS) {
+        int16_t e[ORL_SPEC_KEPT][2];
+        int frames;
+        const uint32_t sn = orl_loudness((uint8_t)block, query(r, "ss", since, sizeof(since)) ? strtoul(since, NULL, 10) : 0, e, &frames);
+        len += snprintf(out + len, sizeof(out) - len, ",\"s\":{\"b\":%d,\"n\":%lu,\"e\":[", block, (unsigned long)sn);
+        for (int i = 0; i < frames; i++) len += snprintf(out + len, sizeof(out) - len, "%s[%d,%d]", i ? "," : "", e[i][0], e[i][1]);
+        len += snprintf(out + len, sizeof(out) - len, "]}");
+    }
+    snprintf(out + len, sizeof(out) - len, "}");
     return send_json(r, strdup(out));
 }
 

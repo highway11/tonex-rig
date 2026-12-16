@@ -175,10 +175,15 @@ function takeSpectrum(m) {
     }
   });
 }
-async function watchSpectrum() {             // only while an EQ shows, is seen, and its sound plays
+// The EQ that wants the pedal's analyser: one shows, is seen, and its sound plays. The level column's
+// loudness (desk.js) uses the same analyser, so it waits meanwhile.
+function eqSpectrumBox() {
   eqBoxes = eqBoxes.filter(x => x.box.isConnected);
-  const box = eqBoxes.find(x => x.box.offsetParent), t = performance.now();
-  const run = box && specShow !== 'off' && key && lib && !covered && !document.hidden && editing() && ed.hear;
+  const box = eqBoxes.find(x => x.box.offsetParent);
+  return box && specShow !== 'off' && key && lib && !covered && !document.hidden && editing() && ed.hear ? box : null;
+}
+async function watchSpectrum() {
+  const box = eqSpectrumBox(), t = performance.now(), run = !!box;
   let wait = 250;
   if (run) {
     try {

@@ -72,7 +72,9 @@ static tweak_t s_tweak[TWEAKS_MAX];
 static uint8_t s_master[MASTER_BANDS];
 
 // The sound open in the web page's editor. While heard it plays instead of the part we are on.
-static struct { bool open, heard; tone_t t; } s_edit;
+// solo: 1 or 2 = only path A or B is heard, in the centre (the page's audition). Only what plays has it:
+// t, what is kept and shown again, keeps the mixer as it is.
+static struct { bool open, heard; uint8_t solo; tone_t t; } s_edit;
 static int s_eq_block = -1;              // where the master EQ sits in the part playing
 
 // The pedal's slots
@@ -154,6 +156,11 @@ static const tone_t *tweaked(const song_t *s, int part, orl_state_t *out)       
     const part_t *p = &s->part[part];
     if (s_edit.heard && part == s_part && s == stage_song()) {
         *out = s_edit.t.st;
+        uint8_t *split = out->b + ORL_ST_SPLIT;              // on, crossover, its frequency, levels, pans, phase, blend
+        if (s_edit.solo && split[0]) {
+            split[8] = s_edit.solo == 1 ? 0 : 127;           // blend: only A, only B
+            split[4 + s_edit.solo] = 64;                     // that path's pan
+        }
         return &s_edit.t;
     }
     const tone_t *t = part_tone(p);
@@ -739,6 +746,9 @@ char *stage_now(void)
     cJSON_AddStringToObject(o, "note", v.note);
     cJSON_AddItemToObject(o, "eq", cJSON_CreateIntArray((const int[]){ eq[0], eq[1], eq[2], eq[3] }, MASTER_BANDS));
     cJSON_AddBoolToObject(o, "eqFits", fits);
+    // The pedal's volume, 0-127: the page's level column takes it out of what it measures
+    if (link.link == ORL_READY && link.params.known) cJSON_AddNumberToObject(o, "volume", link.params.volume);
+    else cJSON_AddNullToObject(o, "volume");
     char *out = cJSON_PrintUnformatted(o);
     cJSON_Delete(o);
     return out;
@@ -838,6 +848,8 @@ esp_err_t stage_edit_set(const char *json)
         s_edit.t = t;
         s_edit.open = true;
         s_edit.heard = stage_song() && cJSON_IsTrue(cJSON_GetObjectItem(j, "hear"));
+        const cJSON *solo = cJSON_GetObjectItem(j, "solo");
+        s_edit.solo = cJSON_IsNumber(solo) && (solo->valueint == 1 || solo->valueint == 2) ? (uint8_t)solo->valueint : 0;
         update_live();
         err = ESP_OK;
     }
@@ -894,6 +906,7 @@ void stage_edit_end(void)
     lock();
     const bool heard = s_edit.heard;
     s_edit.open = s_edit.heard = false;
+    s_edit.solo = 0;
     if (heard) update_live();
     unlock();
 }

@@ -104,10 +104,19 @@ typedef struct {
     uint32_t n;                  // how many came in
     uint8_t  block;              // of the newest
     uint8_t  v[ORL_SPEC_KEPT][2][ORL_SPEC_BANDS];   // input, output
+    int16_t  k[ORL_SPEC_KEPT][2];                   // their loudness (orl_spectrum_kdb)
 } orl_spectrum_t;
 bool orl_parse_spectrum(const uint8_t *m, size_t len, orl_spectrum_t *io);  // adds one; a new block starts over
 // The highest of each band since number `since` (as orl_meters_since). Returns how many there were.
 int orl_spectrum_since(const orl_spectrum_t *in, uint32_t since, uint8_t out[2][ORL_SPEC_BANDS]);
+// The loudness of one frame's input or output, for the web page's level column: the bands' energy summed
+// with the K weighting of ITU-R BS.1770 (its two filters at 48 kHz, taken at the middle of each band), in
+// tenths of a dB against a full-scale sine. A frame covers 43 ms. ORL_SPEC_SILENT: every band at the bottom.
+#define ORL_SPEC_SILENT (-1000)
+int16_t orl_spectrum_kdb(const uint8_t bands[ORL_SPEC_BANDS]);
+// Each frame's loudness since number `since`, oldest first, [input, output]. A `since` past the newest
+// (the block changed, so the numbers started over) gives all that are kept. Returns how many.
+int orl_spectrum_loud(const orl_spectrum_t *in, uint32_t since, int16_t out[ORL_SPEC_KEPT][2]);
 
 bool orl_parse_params(const uint8_t *m, size_t len, orl_params_t *io);      // changes only what it finds
 bool orl_parse_tuner(const uint8_t *m, size_t len, orl_tuner_t *out);

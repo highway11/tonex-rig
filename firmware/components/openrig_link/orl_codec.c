@@ -1,5 +1,6 @@
 #include "orl_codec.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -230,10 +231,50 @@ bool orl_parse_spectrum(const uint8_t *m, size_t len, orl_spectrum_t *io)
     if (len != 6 + 2 * ORL_SPEC_BANDS + 1 || m[4] != ORL_RX_SPECTRUM || m[5] >= ORL_BLOCKS) return false;
     if (io->n && io->block != m[5]) io->n = 0;
     io->block = m[5];
-    uint8_t (*v)[ORL_SPEC_BANDS] = io->v[io->n++ % ORL_SPEC_KEPT];
-    memcpy(v[0], m + 6, ORL_SPEC_BANDS);
-    memcpy(v[1], m + 6 + ORL_SPEC_BANDS, ORL_SPEC_BANDS);
+    const uint32_t at = io->n++ % ORL_SPEC_KEPT;
+    memcpy(io->v[at][0], m + 6, ORL_SPEC_BANDS);
+    memcpy(io->v[at][1], m + 6 + ORL_SPEC_BANDS, ORL_SPEC_BANDS);
+    for (int side = 0; side < 2; side++) io->k[at][side] = orl_spectrum_kdb(io->v[at][side]);
     return true;
+}
+
+// |H|^2 of a biquad (b0 b1 b2, a1 a2; a0 = 1) at w radians a sample
+static double biquad_power(const double c[5], double w)
+{
+    const double c1 = cos(w), s1 = sin(w), c2 = cos(2 * w), s2 = sin(2 * w);
+    const double nr = c[0] + c[1] * c1 + c[2] * c2, ni = c[1] * s1 + c[2] * s2;
+    const double dr = 1 + c[3] * c1 + c[4] * c2, di = c[3] * s1 + c[4] * s2;
+    return (nr * nr + ni * ni) / (dr * dr + di * di);
+}
+
+int16_t orl_spectrum_kdb(const uint8_t bands[ORL_SPEC_BANDS])
+{
+    // BS.1770's K filter at 48 kHz: a high shelf (+4 dB above about 1.5 kHz), then a high-pass at about 38 Hz
+    static const double SHELF[5] = { 1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585 };
+    static const double HIGH_PASS[5] = { 1.0, -2.0, 1.0, -1.99004745483398, 0.99007225036621 };
+    static float weight[ORL_SPEC_BANDS], power[128];
+    static bool ready;
+    if (!ready) {                            // the same numbers whoever gets here first
+        for (int k = 0; k < ORL_SPEC_BANDS; k++) {
+            const double w = 2 * 3.14159265358979 * 20 * pow(1000, (k + 0.5) / ORL_SPEC_BANDS) / 48000;
+            weight[k] = (float)(biquad_power(SHELF, w) * biquad_power(HIGH_PASS, w));
+        }
+        for (int v = 1; v < 128; v++) power[v] = (float)pow(10, (v * 96.0 / 127 - 96) / 10);   // a band: 0 = -96 dB, 127 = 0 dB
+        ready = true;
+    }
+    float sum = 0;
+    for (int k = 0; k < ORL_SPEC_BANDS; k++) if (bands[k]) sum += weight[k] * power[bands[k] & 0x7F];
+    if (sum <= 0) return ORL_SPEC_SILENT;
+    const float db10 = 100 * log10f(sum);
+    return (int16_t)(db10 < ORL_SPEC_SILENT + 1 ? ORL_SPEC_SILENT + 1 : lrintf(db10));
+}
+
+int orl_spectrum_loud(const orl_spectrum_t *in, uint32_t since, int16_t out[ORL_SPEC_KEPT][2])
+{
+    uint32_t count = since > in->n ? in->n : in->n - since;
+    if (count > ORL_SPEC_KEPT) count = ORL_SPEC_KEPT;
+    for (uint32_t i = 0; i < count; i++) memcpy(out[i], in->k[(in->n - count + i) % ORL_SPEC_KEPT], sizeof(out[i]));
+    return (int)count;
 }
 
 int orl_spectrum_since(const orl_spectrum_t *in, uint32_t since, uint8_t out[2][ORL_SPEC_BANDS])

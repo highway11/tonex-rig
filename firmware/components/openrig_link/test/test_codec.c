@@ -81,6 +81,13 @@ int main(void)
         CHECK(orl_spectrum_since(&sp, 0, out) == ORL_SPEC_KEPT && out[1][6] == 88);
         CHECK(orl_spectrum_since(&sp, 99, out) == 1 && out[0][3] == 90 && out[1][6] == 81);   // from before a restart
         CHECK(orl_spectrum_since(&sp, 10, out) == 0 && out[0][3] == 0);
+        // Each frame's loudness too, oldest first; numbers from before a new block started over give all kept
+        int16_t e[ORL_SPEC_KEPT][2];
+        CHECK(orl_spectrum_loud(&sp, 8, e) == 2 && e[0][0] < e[1][0] && e[1][0] == sp.k[9 % ORL_SPEC_KEPT][0]);
+        CHECK(orl_spectrum_loud(&sp, 10, e) == 0 && orl_spectrum_loud(&sp, 99, e) == ORL_SPEC_KEPT);
+        uint8_t none[ORL_SPEC_BANDS] = { 0 }, top[ORL_SPEC_BANDS] = { 0 };
+        top[36] = 127;                                            // a full-scale sine at 1 kHz: K adds 0.7 dB there
+        CHECK(orl_spectrum_kdb(none) == ORL_SPEC_SILENT && orl_spectrum_kdb(top) >= 5 && orl_spectrum_kdb(top) <= 9);
         m[5] = 6;
         CHECK(orl_parse_spectrum(m, sizeof(m), &sp) && sp.n == 1 && sp.block == 6);
         CHECK(!orl_parse_spectrum(m, 100, &sp));                  // the USB host info reply

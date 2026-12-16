@@ -351,6 +351,35 @@ def test_sound_settings(page):
     expect(page.get_by_role("button", name="Save", exact=True)).to_be_disabled()
 
 
+def test_pitch_units(page):                        # as the OpenRig app shows them (fx.c's curves)
+    open_sound(page, "Lead Boost")
+    block(page, 7).locator(".name").click()
+    page.get_by_label("Kind of effect").select_option("Pitch")
+
+    def shows(model, name, value, text):
+        page.get_by_label("Type").select_option(str(8 << 3 | model))
+        page.get_by_role("slider", name=name).fill(str(value))
+        expect(page.locator(".slide", has=page.get_by_role("slider", name=name)).locator(".small")).to_have_text(text)
+
+    for value, text in [(95, "+1 oct"), (58, "-2 st"), (64, "0 st"), (0, "-2 oct"), (127, "+2 oct"), (69, "+2 st")]:
+        shows(7, "Interval", value, text)
+    shows(7, "Rise", 34, "148 ms")
+    shows(7, "Fall", 127, "2.00 s")
+    shows(7, "Mix", 127, "100%")
+    shows(4, "Pitch", 101, "+7.0 st")
+    shows(4, "Pitch", 0, "-12.0 st")
+    shows(5, "Drop", 11, "-1 (Eb)")
+    shows(5, "Drop", 127, "-12 (-1 oct)")
+    shows(5, "Tracking", 32, "16 ms")
+    shows(3, "Detune", 34, "±13 cents")
+    shows(6, "Key", 127, "B")
+    shows(6, "Scale", 0, "Major")
+    shows(6, "Interval", 73, "+3rd")
+    shows(6, "Mix", 64, "50% (dual)")
+    shows(0, "Octave", 72, "57%")
+    assert heard(page)[18 + 7 * 6 + 1] == 8 << 3
+
+
 def tap_unit(st, u=0):                             # block, flags, 4 x [time, feedback, pan, level]
     a = st[208 + u * 22:230 + u * 22]
     return a[0], a[1], [[a[2 + i * 5] << 7 | a[3 + i * 5], *a[4 + i * 5:7 + i * 5]] for i in range(4)]
@@ -1199,3 +1228,123 @@ def test_wide_meters(wide):
     n = dev.S["asked"]
     page.wait_for_timeout(600)
     assert dev.S["asked"] == n
+
+
+# ---- the level column: hear one amp alone, left against right, loudness
+
+def where(page):
+    return page.evaluate("(() => { const P = points(); return {a: P.a.b, b: P.b.b, ap: P.aPeak, bp: P.bPeak, mix: P.mix.b, end: P.end.b}; })()")
+
+
+def test_wide_levels(wide):
+    page = wide
+    expect.set_options(timeout=10000)
+    pick(page, "LP Vox/Match")
+    col = page.locator(".levels")
+    expect(col.get_by_role("button", name="Amp 1", exact=True)).to_be_visible()
+    w = where(page)
+    assert len({w["a"], w["b"], w["mix"], w["end"]}) == 4
+    # Left against right: path A 3 dB louder than path B, both at 0 dB in the mixer
+    dev.S["loud"] = {w["a"]: [-300, -200], w["b"]: [-300, -230], w["mix"]: [-250, -260], w["end"]: [-300, -240]}
+    v = [0] * 47
+    v[2 + w["ap"]], v[2 + w["bp"]] = 127 - 2 * 8, 127 - 2 * 11                       # -8 and -11 dB
+    dev.S["levels"] = v
+    rows = col.locator(".lvrow")
+    expect(rows.first).to_contain_text("-20.7 LUFS")
+    expect(rows.last).to_contain_text("-23.7 LUFS")
+    expect(rows.first).to_contain_text("peak -8.0 dB")
+    expect(rows.last).to_contain_text("peak -11.0 dB")
+    expect(rows.first.locator(".side")).to_have_text("L")
+    expect(col).to_contain_text("Amp 1 is 3.0 dB louder (loudness)")
+    fix = col.get_by_role("button", name="Lower Amp 1's Output: 64 → 45 (−3.1 dB)")
+    page.wait_for_timeout(300)
+    page.screenshot(path=OUT / "desk_levels.png")
+    tall = lambda: page.evaluate("[document.querySelector('.levels').scrollHeight, document.querySelector('.levels .big').offsetTop]")
+    uneven = tall()
+    fix.click()
+    assert page.evaluate("polls.length + frames.length") < 8                         # measured again from here
+    assert heard(page)[18 + 3 * 6 + 3] == 45                                         # Amp 1's Output
+    dev.S["loud"][w["a"]] = [-300, -230]
+    expect(col).to_contain_text("Even, within 0.5 dB (loudness).")
+    expect(col.locator(".fix").first).to_be_empty()
+    assert tall() == uneven                                                          # nothing below moves when the button goes
+    # Loudness of the whole sound: centred, it is what the end of the chain measures (+ the volume the pedal
+    # puts in before its delay there, -5.95 dB at volume 64)
+    tile(page, 3).locator(".face").click()
+    page.locator(".fixed", has_text="Mixer").click()
+    page.get_by_role("button", name="Centre both").click()
+    expect(col.locator(".big")).to_have_text("-18.7 LUFS")                            # -24.0 + 5.95 - 0.691
+    # Panned hard apart, with nothing in common (the mixer measures A + B as if they don't add up): 3 dB more
+    slide(page, "A pan", 0)
+    slide(page, "B pan", 127)
+    dev.S["loud"][w["mix"]] = [-260, -260]                                           # (A + B) / 2 with A = B = -23 dB: -26 dB
+    col.get_by_role("button", name="Forget what was measured and start again").click()
+    expect(col.locator(".big")).to_have_text("-15.7 LUFS")
+    # A target, and both amps to it
+    col.get_by_label("Target loudness (LUFS)").fill("-17")
+    col.get_by_label("Target loudness (LUFS)").press("Enter")
+    expect(col).to_contain_text("1.3 dB above the target.")
+    page.evaluate("document.querySelector('.levels .diff').textContent = 'A much longer amp name than any real one is 3.0 dB louder (loudness).'")
+    assert page.evaluate("document.querySelector('.levels .diff').offsetHeight") == page.evaluate("document.querySelectorAll('.levels .diff')[1].offsetHeight")
+    col.get_by_role("button", name="Lower both amps 1.3 dB").click()
+    st = heard(page)
+    assert (st[18 + 3 * 6 + 3], st[18 + 4 * 6 + 3]) == (39, 68)                       # 45 and 79, 1.26 dB down
+    assert page.evaluate("localStorage.getItem('target')") == "-17"
+
+
+def test_wide_audition(wide):
+    page = wide
+    expect.set_options(timeout=10000)
+    pick(page, "LP Vox/Match")
+    old = heard(page)
+    col = page.locator(".levels")
+    col.get_by_role("button", name="Amp 2", exact=True).click()
+    expect(col).to_contain_text("You hear Amp 2 alone, in the centre.")
+    expect(page.locator(".fixed", has_text="Mixer")).to_contain_text("B only")
+    assert dev.S["edit"]["solo"] == 2 and heard(page) == old                          # the sound itself stays as it is
+    expect(col.locator(".big")).to_have_text("Shows with Both")
+    w = where(page)
+    dev.S["loud_asked"].clear()
+    page.wait_for_timeout(1500)
+    assert set(dev.S["loud_asked"]) == {w["a"], w["b"]}                               # only the amps are measured
+    page.screenshot(path=OUT / "desk_audition.png")
+    # a change meanwhile is a change, and Save keeps the mixer as it is
+    page.locator(".fixed", has_text="Mixer").click()
+    slide(page, "B level", 80)
+    assert heard(page)[120] == 80 and dev.S["edit"]["solo"] == 2
+    page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.get_by_role("button", name="Save", exact=True)).to_be_disabled()
+    t = next(t for t in dev.S["tones"] if t["name"] == "LP Vox/Match")
+    assert bytes.fromhex(t["st"])[116:125] == bytes([1, 0, 44, 96, 80, 15, 112, 0, 64])
+    assert dev.S["edit"]["solo"] == 2
+    col.get_by_role("button", name="Both", exact=True).click()
+    expect(page.locator(".fixed", has_text="Mixer")).to_contain_text("A + B")
+    assert dev.S["edit"]["solo"] == 0
+    col.get_by_role("button", name="Amp 1", exact=True).click()
+    assert dev.S["edit"]["solo"] == 1
+    pick(page, "Crunch Rhythm")                                                       # one path: nothing to audition
+    assert dev.S["edit"]["solo"] == 0
+    expect(col.get_by_role("button", name="Both")).to_have_count(0)
+    assert col.locator(".lvrow").count() == 0
+    expect(col.get_by_role("heading", name="Loudness")).to_be_visible()
+
+
+def test_wide_levels_wait_for_the_eq(wide):
+    page = wide
+    pick(page, "LP Vox/Match")
+    page.wait_for_timeout(500)
+    assert dev.S["loud_asked"]
+    tile(page, 5).locator(".face").click()                                            # an EQ: its graph has the analyser
+    expect(page.locator(".panel")).to_contain_text("Live spectrum")
+    page.wait_for_timeout(300)
+    dev.S["loud_asked"].clear()
+    page.wait_for_timeout(800)
+    assert dev.S["loud_asked"] == []
+    page.locator(".panel").get_by_role("button", name="Off", exact=True).click()
+    page.wait_for_timeout(800)
+    assert dev.S["loud_asked"]
+    page.set_viewport_size({"width": 1280, "height": 720})                           # under the chain on a smaller window
+    page.screenshot(path=OUT / "desk_levels_small.png", full_page=True)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    f, lv = page.locator(".flow").bounding_box(), page.locator(".levels").bounding_box()
+    assert lv["y"] > f["y"] + f["height"] - 1

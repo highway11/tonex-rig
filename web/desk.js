@@ -202,11 +202,14 @@ function drawMeters() {
     e.textContent = Math.abs(g) < 0.25 ? '0 dB' : (g > 0 ? '+' : '-') + Math.abs(g).toFixed(1) + ' dB';
     e.className = 'num' + (Math.abs(g) < 0.25 ? '' : g < 0 ? ' down' : ' up');
   }
+  drawLevels();
 }
 let meterTime = 0;
 function takeLevels(v) {
   const t = performance.now(), fall = FALL * Math.min(1, (t - meterTime) / 1000);
   meterTime = t;
+  polls.push({t, v});
+  while (polls[0].t < t - HOLD_S.at(-1) * 1000) polls.shift();
   for (let i = 0; i < PLACES; i++) {
     if (i === COMP_GAIN) i = COMP_IN;
     const x = v[i] || 0;
@@ -225,9 +228,9 @@ async function watchLevels() {               // only while they can be seen, and
   let wait = 200;
   if (run) {
     try {
-      const of = ed.id, m = await api('GET', 'meters?since=' + (meterAt < 0 ? 4294967295 : meterAt));
+      const of = ed.id, m = await api('GET', 'meters?since=' + (meterAt < 0 ? 4294967295 : meterAt) + specAsk());
       meterAt = m.n;
-      if (ed?.id === of) takeLevels(m.v);
+      if (ed?.id === of) { takeLoud(m.s); takeLevels(m.v); }
       wait = Math.max(20, METER_MS - (performance.now() - t));
     } catch { wait = 2000; }
   } else if (levels.some(x => x)) { noLevels(); drawMeters(); meterAt = -1; }
@@ -238,6 +241,283 @@ const meterSwitch = () => btn(metersOn ? 'Meters: on' : 'Meters: off', () => {
   localStorage.setItem('meters', metersOn ? 'on' : 'off');
   render();
 }, '', 'Level meters');
+
+// ---- the level column, beside the chain: hear one amp alone, left against right, and the loudness.
+//
+// Left against right: the pedal measures each path at its end (its levels after each block). The mixer's
+// level, blend and pan are known, so each amp's share is worked out as the pedal's merge does it (dsp.c).
+// Loudness: the pedal's analyser (the EQ graph's) gives the energy of 43 ms of a block's input or output, and
+// the controller weighs it as LUFS does (BS.1770's K filter, orl_spectrum_kdb). The page moves the analyser
+// between the ends of path A and B, the mixer and the end of the chain, 0.4 s each, and works out the
+// loudness of the whole sound from them: L = A x its left gain + B x its left gain, the share A and B have in
+// common taken from what the mixer measures. All of it before the pedal's volume, so sounds compare
+// whatever the volume knob does.
+
+const HOLD_S = [3, 5, 10, 20], DWELL_MS = 400, GATE = -60, RELATIVE = 10, ENOUGH = 6, EVEN = 0.5;
+const LEVEL_DB = 4 * 20 * Math.log10(2) / 127;                         // a built-in amp's Level: dB a step (amp_sim.c)
+let holdS = HOLD_S.includes(+localStorage.getItem('memory')) ? +localStorage.getItem('memory') : 5;     // the memory, seconds
+let target = parseFloat(localStorage.getItem('target'));                // the loudness all sounds should have; NaN = none
+let polls = [], frames = [];                                            // {t, v}: the levels; {t, b, i, o}: loudness, dB
+const rot = {b: -1, since: 0, until: 0};                                // the block being analysed
+function forget() { polls = []; frames = []; drawLevels(); }
+
+const auditionable = () => !!ed && !!split()[0] && !split()[1];         // two paths with the full sound each
+const soloNow = () => auditionable() && ed.solo || 0;                   // sent with the sound (editor.js)
+function audition(v) {
+  ed.solo = v;
+  forget();
+  send();
+  render();
+}
+
+// Where to listen, from the sound as it is now: {b, side} (side 1 = the block's output), b -1 = nowhere
+function points() {
+  const lane = b => ed.st[AT.lane + b], on = b => !!fx(b)[0] && !empty(b), ord = order();
+  const last = (bs, f = () => true) => ({b: bs.filter(f).at(-1) ?? -1, side: 1});
+  if (!split()[0]) return {two: false, end: last(ord, on)};
+  const path = l => ord.filter(b => lane(b) === l), after = path(3);
+  const mix = {b: after[0] ?? -1, side: 0};                             // its input is what the mixer makes
+  const end = last(after, on);
+  return {two: true, a: last(path(1)), b: last(path(2)), aPeak: last(path(1), on).b, bPeak: last(path(2), on).b, mix,
+    end: end.b < 0 ? mix : end};
+}
+const isTime = b => [9, 10].includes(catOf(b, fx(b)[1]));
+// The pedal puts part of its volume in just before the first delay or reverb when it can (volume_before_time_fx
+// and run_block_dsp in dsp.c). How much of it is in at point p, in dB: taken out again
+function volumeIn(p) {
+  if (p.b < 0) return 0;
+  const lane = b => ed.st[AT.lane + b], ord = order(), two = !!split()[0];
+  const seq = two ? [0, 1, 2, 3].flatMap(l => ord.filter(b => lane(b) === l)) : ord;
+  let seen = false;
+  for (const b of seq) {
+    if (isTime(b)) seen = true;
+    else if (seen && fx(b)[0] && !(isCab(b) || [4, 6, 7].includes(catOf(b, fx(b)[1])))) return 0;
+  }
+  if (!seen) return 0;
+  const l = two ? lane(p.b) : -1, upTo = two ? seq.filter(b => l === 3 || lane(b) === 0 || lane(b) === l) : seq;
+  let reached = false;
+  for (const b of upTo) {
+    if (b === p.b) { reached ||= p.side === 1 && isTime(b); break; }
+    reached ||= isTime(b);
+  }
+  if (!reached) return 0;
+  const v = (now.volume ?? 64) / 127, og = v <= 0.002 ? 0 : v >= 1 ? 2 : v <= 0.5 ? (2 * v) ** 2 * (0.4 + 0.6 * 2 * v) : 1 + (v - 0.5) * 2;
+  return 20 * Math.log10(Math.max(1e-3, og / 2));                       // master_vol_curve / VOL_POST_GAIN
+}
+// The mixer's gains (dsp.c's merge): each path's, then [left, right] of each, with the phase of B
+function mixer() {
+  const s = split();
+  let ga = s[3] / 96, gb = s[4] / 96;
+  if (s[8] > 64) ga *= (127 - s[8]) / 63; else if (s[8] < 64) gb *= s[8] / 64;
+  if (s[7] & 1) gb = -gb;
+  const lr = (g, p) => { p /= 127; return [g * (p <= 0.5 ? 1 : 2 * (1 - p)), g * (p >= 0.5 ? 1 : 2 * p)]; };
+  return {ga, gb, a: lr(ga, s[5]), b: lr(gb, s[6])};
+}
+const dbOf = g => 20 * Math.log10(Math.abs(g));
+
+// The loudness at point p over the memory, in dB (K-weighted, before the volume): the 43 ms pieces above
+// -60 dB, then those within 10 dB of their mean, as LUFS gates. null until there are enough.
+function loudAt(p, since) {
+  if (p.b < 0) return null;
+  const xs = frames.filter(f => f.b === p.b && f.t >= since).map(f => (p.side ? f.o : f.i) / 10).filter(x => x > GATE);
+  const mean = ys => 10 * Math.log10(ys.reduce((s, x) => s + 10 ** (x / 10), 0) / ys.length);
+  if (xs.length < ENOUGH) return null;
+  const m = mean(xs);
+  return mean(xs.filter(x => x > m - RELATIVE)) - volumeIn(p);
+}
+// The highest level at the end of block b over the memory, and now, in dB before the volume; null: nothing yet
+function peakAt(b, since) {
+  if (b < 0) return null;
+  const v = polls.reduce((m, x) => x.t >= since ? Math.max(m, x.v[AFTER + b] || 0) : m, 0);
+  return v ? (v - TOP) / 2 - volumeIn({b, side: 1}) : null;
+}
+
+function measure() {
+  const P = points(), since = performance.now() - holdS * 1000, out = {P};
+  const lufs = p => p == null ? null : -0.691 + p;
+  if (!P.two) {
+    out.whole = lufs(loudAt(P.end, since));
+    return out;
+  }
+  const m = mixer(), path = (pt, peakB, g) => {
+    const l = loudAt(pt, since), pk = peakAt(peakB, since), live = peakB < 0 ? 0 : levels[AFTER + peakB];
+    if (!g) return {g, off: true, loud: null, peak: null, now: null, p: 0};              // nothing of it in the mixer
+    return {g, off: false, loud: l == null ? null : lufs(l + dbOf(g)), peak: pk == null ? null : pk + dbOf(g),
+      now: live ? (live - TOP) / 2 - volumeIn({b: peakB, side: 1}) + dbOf(g) : null, p: l == null ? null : 10 ** (l / 10)};
+  };
+  out.a = path(P.a, P.aPeak, m.ga);
+  out.b = path(P.b, P.bPeak, m.gb);
+  const [x, y] = [out.a, out.b];
+  if (x.loud != null && y.loud != null) out.diff = {db: x.loud - y.loud, by: 'loudness'};
+  else if (x.peak != null && y.peak != null) out.diff = {db: x.peak - y.peak, by: 'peaks'};
+  if (soloNow()) return out;                                            // the whole sound isn't what plays
+  const pA = x.p, pB = y.p, mix = loudAt(P.mix, since), end = loudAt(P.end, since);
+  if (pA == null || pB == null) return out;
+  const [al, ar] = m.a, [bl, br] = m.b, ca = (al + ar) / 2, cb = (bl + br) / 2, most = Math.sqrt(pA * pB);
+  if (P.mix.b >= 0 && (mix == null || end == null)) return out;          // not all of it heard yet
+  const pM = mix == null ? null : 10 ** (mix / 10);
+  const c = pM != null && Math.abs(ca * cb) > 1e-3 ? clamp((pM - ca * ca * pA - cb * cb * pB) / (2 * ca * cb), -most, most) : 0;
+  const both = (al * al * pA + bl * bl * pB + 2 * al * bl * c + ar * ar * pA + br * br * pB + 2 * ar * br * c) / 2;
+  const after = pM && end != null ? 10 ** (end / 10) / pM : 1;           // what the effects after the mixer add
+  if (both > 0) out.whole = lufs(10 * Math.log10(both * after));
+  return out;
+}
+
+// Turning path `l` (1 = A, 2 = B; 0 = the only one) down or up by dB: its amp's Output (a capture) or Level
+// (a built-in amp), or else its level in the mixer. {name, from, to, got, set}; null when nothing moves.
+function turn(l, dB) {
+  const lane = b => ed.st[AT.lane + b], on = b => !!fx(b)[0] && !empty(b);
+  const amp = order().find(b => isAmp(b) && on(b) && (l === 0 || lane(b) === l));
+  let put, name, to, got, from;
+  if (amp >= 0) {
+    const nam = fx(amp)[1] === 0, i = nam ? 1 : 3;
+    from = fx(amp)[2 + i];
+    to = clamp(Math.round(nam ? from * 10 ** (dB / 20) : from + dB / LEVEL_DB), nam ? 1 : 0, 127);
+    got = nam ? dbOf(to / from) : (to - from) * LEVEL_DB;
+    name = `${blockTitle(amp)[0]}'s ${nam ? 'Output' : 'Level'}`;
+    put = () => { fx(amp)[2 + i] = to; };
+  } else if (l) {
+    from = split()[2 + l];
+    to = clamp(Math.round(from * 10 ** (dB / 20)), 1, 127);
+    got = from ? dbOf(to / from) : 0;
+    name = `${l === 1 ? 'A' : 'B'} level`;
+    put = () => { split()[2 + l] = to; };
+  } else return null;
+  return to !== from && from > 0 ? {name, from, to, got, set: put} : null;
+}
+const signedDb1 = x => (x > 0 ? '+' : x < 0 ? '−' : '') + Math.abs(x).toFixed(1) + ' dB';
+function apply(moves) {
+  change(() => moves.forEach(m => m.set()));
+  forget();
+}
+
+let lv = null;                                // the column's parts that change as levels come in
+function levelsBox() {
+  if (!auditionable()) ed.solo = 0;
+  const P = points(), lane = b => ed.st[AT.lane + b];
+  const ampIn = l => order().find(b => isAmp(b) && !empty(b) && lane(b) === l);
+  const who = l => { const amp = ampIn(l); return amp >= 0 ? blockTitle(amp) : [`Path ${l === 1 ? 'A' : 'B'}`, '']; };
+  const side = p => p < 64 ? 'L' : p > 64 ? 'R' : 'C';
+  const parts = [h('div', {className: 'row lvtop'}, h('h2', {className: 'grow'}, 'Levels'),
+    btn('Clear', forget, '', 'Forget what was measured and start again')),
+    choice('Memory', HOLD_S.map(s => [s, s + ' s', `Peaks and loudness over the last ${s} seconds`]), holdS, v => {
+      holdS = v;
+      localStorage.setItem('memory', v);
+      render();
+    })];
+  lv = {};
+  if (auditionable()) {
+    const [a, b] = [who(1)[0], who(2)[0]], s = soloNow();
+    parts.push(h('div', {className: 'lvsec aud'}, choice('Audition', [
+      [1, a, `Hear only ${a}, in the centre. The mixer stays as it is, and is saved as it is.`],
+      [0, 'Both', 'Hear the mixer as it is'],
+      [2, b, `Hear only ${b}, in the centre. The mixer stays as it is, and is saved as it is.`]], s, audition),
+      s ? h('p', {className: 'warn'}, `You hear ${s === 1 ? a : b} alone, in the centre. The mixer is kept as it is: Both brings it back.`) : null));
+  }
+  if (!metersOn) {
+    parts.push(h('p', {}, 'The meters are off.'));
+    return h('div', {className: 'levels', role: 'complementary', 'aria-label': 'Levels'}, parts);
+  }
+  if (!ed.hear) parts.push(h('p', {}, 'The pedal plays the song\'s part, not this sound.'));
+  const row = (l, title, name) => {
+    const box = h('div', {className: 'lvrow'}, h('div', {className: 'row'}, h('b', {className: 'side'}, side(split()[4 + l])),
+      h('span', {className: 'grow'}, title, name && h('small', {}, ' ' + name))),
+    h('div', {className: 'meter'}, h('i'), h('b', {className: 'hold'})), h('div', {className: 'row nums'}, h('span', {className: 'pk'}), h('span', {className: 'lu'})));
+    box.dataset.path = l;
+    return box;
+  };
+  if (P.two && !split()[1]) {
+    lv.a = row(1, ...who(1));
+    lv.b = row(2, ...who(2));
+    lv.diff = h('p', {className: 'diff'});
+    lv.fix = h('div', {className: 'fix'});
+    parts.push(h('div', {className: 'lvsec', title: 'Each amp\'s path as it leaves the mixer, with its level, blend and pan: the highest level over the memory, and the loudness (LUFS, as if that path were alone in the centre)'},
+      h('h3', {}, 'Left and right'), lv.a, lv.b, lv.diff, lv.fix));
+  }
+  lv.whole = h('div', {className: 'big'});
+  lv.vs = h('p', {className: 'diff'});
+  lv.fix2 = h('div', {className: 'fix'});
+  const field = h('input', {type: 'number', step: 0.5, min: -60, max: 0, value: isNaN(target) ? '' : target, 'aria-label': 'Target loudness (LUFS)',
+    onchange: () => { target = field.value === '' ? NaN : clamp(+field.value, -60, 0); localStorage.setItem('target', target); drawLevels(); }});
+  lv.field = field;
+  parts.push(h('div', {className: 'lvsec', title: 'The whole sound, as LUFS measures it (K-weighted, over the memory, the quiet moments left out), before the pedal\'s volume. Play the same thing on each sound and match them.'},
+    h('h3', {}, 'Loudness'), lv.whole,
+    h('div', {className: 'row target'}, h('span', {}, 'Target'), field, h('span', {className: 'small'}, 'LUFS'),
+      btn('Use this sound\'s', () => { const w = measure().whole; if (w != null) { target = Math.round(w * 2) / 2; localStorage.setItem('target', target); field.value = target; drawLevels(); } }, '', 'Make this sound\'s loudness the target')),
+    lv.vs, lv.fix2));
+  return h('div', {className: 'levels', role: 'complementary', 'aria-label': 'Levels'}, parts);
+}
+
+const dbText = x => x == null ? '–' : x.toFixed(1);
+function fixButton(box, moves, text) {        // the same button stays while it says the same
+  const k = moves ? text + moves.map(m => m.to).join() : '';
+  if (box.dataset.k === k) return;
+  box.dataset.k = k;
+  box.replaceChildren(...moves ? [btn(text, () => apply(moves), 'grow', text)] : []);
+}
+function drawLevels() {
+  if (!lv?.whole?.isConnected || !editing()) return;
+  const m = measure(), names = l => (ampName(l) || `Path ${l === 1 ? 'A' : 'B'}`);
+  const bar = (box, x) => {
+    const at = y => y == null ? 0 : clamp((y + 54) / 54, 0, 1), [cover, hold] = box.querySelector('.meter').children;
+    cover.style.transform = `scaleX(${1 - at(x.now)})`;
+    hold.style.left = `calc(${at(x.peak) * 100}% - 1px)`;
+    hold.hidden = x.peak == null;
+    box.querySelector('.pk').textContent = x.off ? 'off in the mixer' : `peak ${dbText(x.peak)} dB`;
+    box.querySelector('.lu').textContent = x.off ? '' : `${dbText(x.loud)} LUFS`;
+  };
+  if (lv.a && m.a) {
+    bar(lv.a, m.a);
+    bar(lv.b, m.b);
+    const d = m.diff, louder = d && (d.db > 0 ? 1 : 2), by = d && Math.abs(d.db);
+    lv.diff.textContent = m.a.off || m.b.off ? `${names(m.a.off ? 1 : 2)} is off in the mixer.` : !d ? 'Play to compare them.' : by < EVEN ? `Even, within ${EVEN} dB (${d.by}).`
+      : `${names(louder)} is ${by.toFixed(1)} dB louder (${d.by}).`;
+    lv.diff.title = lv.diff.textContent;         // the box keeps two lines: a long amp name is cut, in full here
+    const mv = d && by >= EVEN && turn(louder, -by);
+    fixButton(lv.fix, mv && [mv], mv && `Lower ${mv.name}: ${mv.from} → ${mv.to} (${signedDb1(mv.got)})`);
+  }
+  lv.whole.textContent = soloNow() ? 'Shows with Both' : m.whole == null ? '– LUFS' : `${m.whole.toFixed(1)} LUFS`;
+  lv.whole.classList.toggle('dim', m.whole == null || !!soloNow());
+  const off = m.whole != null && !isNaN(target) ? m.whole - target : null;
+  lv.vs.textContent = soloNow() ? 'You hear one amp alone.' : isNaN(target) ? 'Set a target to match your sounds to.'
+    : off == null ? 'Play to measure.' : Math.abs(off) < EVEN ? 'On the target.' : `${Math.abs(off).toFixed(1)} dB ${off > 0 ? 'above' : 'below'} the target.`;
+  lv.vs.title = lv.vs.textContent;
+  let moves = null;
+  if (off != null && Math.abs(off) >= EVEN && !soloNow()) {
+    moves = (m.P.two ? [1, 2] : [0]).map(l => turn(l, -off)).filter(Boolean);
+    if (!moves.length) moves = null;
+  }
+  const what = moves && (moves.length > 1 ? 'both amps' : moves[0].name);
+  fixButton(lv.fix2, moves, moves && `${off > 0 ? 'Lower' : 'Raise'} ${what} ${Math.abs(off).toFixed(1)} dB`);
+}
+function ampName(l) {
+  const amp = order().find(b => isAmp(b) && !empty(b) && ed.st[AT.lane + b] === l);
+  return amp >= 0 ? blockTitle(amp)[0] : '';
+}
+
+// Which block the analyser looks at now: each in turn, DWELL_MS each, while nothing else needs it
+function listenTo() {
+  const P = points(), pts = !P.two ? [P.end] : soloNow() ? [P.a, P.b] : [P.a, P.b, P.mix, P.end];
+  return [...new Set(pts.map(p => p.b).filter(b => b >= 0))];
+}
+function specAsk() {
+  const bs = metersOn && !eqSpectrumBox() ? listenTo() : [];
+  if (!bs.length) { rot.b = -1; return ''; }
+  const t = performance.now();
+  if (!bs.includes(rot.b) || (bs.length > 1 && t >= rot.until)) {
+    rot.b = bs[(bs.indexOf(rot.b) + 1) % bs.length];
+    rot.since = 0;
+    rot.until = t + DWELL_MS;
+  }
+  return `&spec=${rot.b}&ss=${rot.since}`;
+}
+function takeLoud(s) {
+  if (!s || s.b !== rot.b) return;
+  const t = performance.now(), keep = t - HOLD_S.at(-1) * 1000;
+  if (s.n) rot.since = s.n;
+  for (const [i, o] of s.e) frames.push({t, b: s.b, i, o});
+  while (frames.length && frames[0].t < keep) frames.shift();
+}
 
 // ---- the chain
 
@@ -267,7 +547,8 @@ function flow() {
   const box = h('div', {className: 'flow'}, two ? [
     lane(0, 'Before', [input, ...tiles(0), fixed('mix', 'Split', split()[1] ? 'Lows / highs' : 'A + B', '#45d0c5', true)]),
     h('div', {className: 'fork'}, lane(1, 'Path A', tiles(1)), lane(2, 'Path B', tiles(2))),
-    lane(3, 'After', [fixed('mix', 'Mixer', 'A + B', '#e0b040'), ...tiles(3), eq, out])] : lane(-1, '', [input, ...tiles(-1), eq, out]));
+    lane(3, 'After', [fixed('mix', 'Mixer', soloNow() ? h('span', {className: 'warn'}, `${soloNow() === 1 ? 'A' : 'B'} only`) : 'A + B', '#e0b040'), ...tiles(3), eq, out])]
+    : lane(-1, '', [input, ...tiles(-1), eq, out]));
   dragTiles(box, two);
   return box;
 }
@@ -362,7 +643,7 @@ function soundTitle(t) {                     // with a pencil to rename it
 
 function viewDesk() {
   const t = tone(ed.id), from = ed.from, s = from && song(from.song);
-  if (meterOf !== ed.id) { meterOf = ed.id; noLevels(); }
+  if (meterOf !== ed.id) { meterOf = ed.id; noLevels(); polls = []; frames = []; }
   barBox = h('div', {className: 'tools'});
   bar();
   return [
@@ -372,5 +653,5 @@ function viewDesk() {
     barBox,
     ed.own && h('p', {}, 'Includes the settings this part had of its own.'),
     h('div', {className: 'row paths'}, pathsPicker(), h('span', {className: 'small'}, 'Drag a tile to move it, click it for its settings'), h('span', {className: 'grow'}), meterSwitch()),
-    flow(), detail()];
+    h('div', {className: 'work'}, flow(), levelsBox(), detail())];
 }

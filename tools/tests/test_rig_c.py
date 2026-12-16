@@ -515,6 +515,61 @@ def test_meters(lib):
     assert since(2**32 - 1)[1] == 1                        # first time: only the last few
 
 
+def k_weight(f):
+    """|H|^2 of ITU-R BS.1770's K filter at f Hz (48 kHz), worked out with complex numbers."""
+    import cmath
+    z = cmath.exp(-2j * cmath.pi * f / 48000)
+
+    def h(b, a):
+        return (b[0] + b[1] * z + b[2] * z * z) / (1 + a[0] * z + a[1] * z * z)
+    g = h([1.53512485958697, -2.69169618940638, 1.19839281085285], [-1.69065929318241, 0.73248077421585]) * \
+        h([1, -2, 1], [-1.99004745483398, 0.99007225036621])
+    return abs(g) ** 2
+
+
+def test_spectrum_loudness(lib):
+    import math
+    lib.orl_spectrum_kdb.restype = ct.c_int16
+    lib.orl_parse_spectrum.restype = ct.c_bool
+
+    def kdb(bands):
+        return lib.orl_spectrum_kdb((U8 * 64)(*bands))
+
+    def ref(bands):
+        e = sum(k_weight(20 * 1000 ** ((k + 0.5) / 64)) * 10 ** ((v * 96 / 127 - 96) / 10) for k, v in enumerate(bands) if v)
+        return round(100 * math.log10(e))
+
+    db = lambda f: 10 * math.log10(k_weight(f))                       # the K curve as published: flat-ish, +4 dB up high
+    assert 0.5 < db(1000) < 0.9 and 3.5 < db(10000) < 4.3 and db(30) < -3 and abs(db(200)) < 0.5
+    assert kdb([0] * 64) == -1000
+    one = [0] * 64
+    one[36] = 127                                                     # a full-scale sine near 1 kHz
+    assert kdb(one) == ref(one) and 5 <= kdb(one) <= 9            # K is +0.7 dB there
+    pink = [max(0, 100 - abs(k - 30)) for k in range(64)]
+    assert abs(kdb(pink) - ref(pink)) <= 1
+    quiet = [1] + [0] * 63                                            # the quietest there is
+    assert kdb(quiet) > -1000
+
+    class Spec(ct.Structure):
+        _fields_ = [("n", ct.c_uint32), ("block", U8), ("v", U8 * 64 * 2 * 8), ("k", ct.c_int16 * 2 * 8)]
+    s, out = Spec(), (ct.c_int16 * 2 * 8)()
+
+    def add(block, level):                                            # spectrum_tick in OpenRig's main.c
+        m = bytes([0xF0, 0x7D, 0x4E, 0x32, 0x7A, block, *[level] * 64, *[max(0, level - 10)] * 64, 0xF7])
+        return lib.orl_parse_spectrum(m, ct.c_size_t(len(m)), ct.byref(s))
+
+    def loud(since):
+        n = lib.orl_spectrum_loud(ct.byref(s), ct.c_uint32(since), out)
+        return [tuple(out[i]) for i in range(n)]
+
+    for lv in range(60, 72):
+        assert add(9, lv)
+    assert s.n == 12 and loud(12) == [] and len(loud(0)) == 8
+    assert loud(10) == [(kdb([70] * 64), kdb([60] * 64)), (kdb([71] * 64), kdb([61] * 64))]
+    assert loud(99) == loud(4)                                        # numbers from before they started over: all that is kept
+    assert add(11, 80) and s.n == 1 and loud(0) == [(kdb([80] * 64), kdb([70] * 64))]     # another block starts over
+
+
 # ---- firmware 1.3.68 (OpenRig v1.5.11)
 
 def extras_used(st):

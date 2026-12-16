@@ -38,6 +38,13 @@ live spectrum of what goes into and comes out of the EQ while you play. On a wid
 shows how much it turns your level down or lifts it, and its levels in and out. Not here yet, so still in OpenRig:
 cab microphones.
 
+On a wide screen a **Levels** column stays beside the chain. **Audition** plays one amp alone, in the centre, while
+you dial it in; **Both** brings the mixer back, and the sound is saved with the mixer as it was. **Left and right**
+shows each amp's path as it leaves the mixer: its highest level over the last few seconds (**Memory**) and its
+loudness, which amp is louder, and a button that turns the louder amp's Output (or Level) down by that much.
+**Loudness** is the whole sound's, in LUFS, measured before the pedal's volume: set a **Target** (or **Use this
+sound's**), then play the same thing on each sound and press the button to match it.
+
 **Sounds > Add files** (or drop files on the page) takes amp captures (`.nam`, A2 only), cab recordings
 (`.wav`) and OpenRig's exports (`.txpreset`, `.txsetlist`, `.txbackup`). The page converts them, says why
 a file can't be used, and lists what is stored, with rename and delete. They stay on the controller and

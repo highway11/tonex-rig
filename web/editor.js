@@ -35,8 +35,32 @@ function delayMs(sub, v) {                   // fx_curves.h
 const percent = v => Math.round(v * 100 / 127) + '%';
 const db = v => v ? (20 * Math.log10(v / 96)).toFixed(1).replace('-0.0', '0.0') + ' dB' : 'off';
 const pan = v => v === 64 ? 'centre' : v < 64 ? Math.round((64 - v) / 0.64) + '% left' : Math.round((v - 64) / 0.63) + '% right';
+const step = (v, n) => Math.min(n, Math.floor((v * n + 63) / 127));   // a setting with n + 1 choices
+const signed = (x, digits = 0) => (x > 0 ? '+' : '') + x.toFixed(digits);
+const KEYS = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+const SCALES = ['Major', 'Nat Minor', 'Harm Minor', 'Dorian', 'Mixolydian', 'Pent Minor'];
+const HARMONY = ['-6th', '-5th', '-4th', '-3rd', '+3rd', '+4th', '+5th', '+6th'];
+const DROP = ['Std (0)', '-1 (Eb)', '-2 (D)', '-3 (C#)', '-4 (C)', '-5 (B)', '-6 (Bb)', '-7 (A)', '-8 st', '-9 st', '-10 st', '-11 st', '-12 (-1 oct)'];
+function pitch(sub, i, v) {                  // fx.c pitch_block, shown as the OpenRig app shows it
+  if (sub === 3 && i === 0) return '±' + Math.round(5 + v * 30 / 127) + ' cents';
+  if (sub === 4 && i === 0) return signed((v - 64) * 12 / (v < 64 ? 64 : 63), 1) + ' st';
+  if (sub === 5 && i === 0) return DROP[step(v, 12)];
+  if (sub === 5 && i === 1) return Math.round((512 + v * 1024 / 127) / 48) + ' ms';
+  if (sub === 6) return i === 0 ? KEYS[step(v, 11)] : i === 1 ? SCALES[step(v, 5)] : i === 2 ? HARMONY[step(v, 7)]
+    : step(v, 100) === 50 ? '50% (dual)' : step(v, 100) + '%';
+  if (sub === 7 && i === 0) {
+    const st = Math.max(-24, Math.min(24, Math.floor((v * 48 + 63.5) / 127) - 24));
+    return st && st % 12 === 0 ? signed(st / 12) + ' oct' : signed(st) + ' st';
+  }
+  if (sub === 7 && (i === 1 || i === 2)) {
+    const ms = 5 + 1995 * (v / 127) ** 2;
+    return ms < 1000 ? Math.round(ms) + ' ms' : (ms / 1000).toFixed(2) + ' s';
+  }
+  return percent(v);
+}
 function meaning(b, i, v) {
   const cat = catOf(b, fx(b)[1]), sub = fx(b)[1] & 7;
+  if (cat === 8) return pitch(sub, i, v);
   if (cat === 9 && i === 0) return Math.round(delayMs(sub, v)) + ' ms';
   if (cat === 6 && i === 0) return (0.12 + v * (sub === 4 ? 8.5 : 5.5) / 127).toFixed(1) + ' Hz';
   if (cat === 7 && i === 0) return (sub === 5 ? 0.8 + v * 7.2 / 127 : 0.15 + v * (sub === 3 || sub === 4 ? 10.5 : 6.5) / 127).toFixed(1) + ' Hz';
@@ -53,8 +77,8 @@ async function send() {                      // always the newest; one at a time
   sending = true;
   while (again && ed) {
     again = false;
-    const {id, hear} = ed, s = ed.compare ? ed.saved : snapshot();
-    try { await api('POST', 'edit', JSON.stringify({id, hear, ...s})); } catch (e) {
+    const {id, hear} = ed, s = ed.compare ? ed.saved : snapshot(), solo = soloNow();     // solo: only what plays has it (desk.js)
+    try { await api('POST', 'edit', JSON.stringify({id, hear, ...s, solo})); } catch (e) {
       if (e.status !== 401) toast(e.status ? e.message : 'Not heard yet: ' + e.message);
       ok = false;
       break;

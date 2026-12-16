@@ -94,6 +94,26 @@ header{display:flex;align-items:center}nav{margin:0}nav button{padding:13px 22px
 .knobs{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:4px 32px;align-items:end}
 .knobs>.row,.knobs>p{grid-column:1/-1}.knobs>.row{max-width:640px}
 .knobs>.wide,.taprows>.wide{grid-column:1/-1}
+.work{display:grid;grid-template-columns:minmax(0,1fr) 330px;grid-template-rows:auto 1fr;grid-template-areas:"flow lv" "detail lv";column-gap:20px;align-items:start}
+.work>.flow{grid-area:flow}.work>.panel{grid-area:detail}
+.levels{grid-area:lv;position:sticky;top:64px;max-height:calc(100vh - 80px);overflow-y:auto;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:8px 14px 12px;margin-top:8px}
+.levels h2{margin:0;font-size:18px;color:var(--text)}.levels h3{margin:12px 0 4px;font-size:14px;font-weight:600;color:var(--soft)}
+.levels .lvtop button{min-height:32px;padding:4px 12px}.levels .seg{margin:6px 0}.levels .seg button{min-height:32px;padding:4px 10px}
+.levels .seg button[aria-pressed=true]{background:#20344a;border-color:var(--fx)}.levels p{font-size:14px;margin:6px 0}
+.lvsec{border-top:1px solid var(--line);margin-top:8px;padding-top:2px}
+.lvrow{margin:6px 0 10px}.lvrow .row{margin:2px 0;font-size:15px}.lvrow small{color:var(--soft);font-size:13px}
+.lvrow .side{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:6px;background:#20344a;font-size:13px}
+.lvrow .meter{position:relative;inset:auto;height:12px;margin:4px 0}
+.lvrow .hold{position:absolute;top:0;bottom:0;width:2px;background:var(--text)}
+.lvrow .nums{justify-content:space-between;font-size:13px;color:var(--soft);font-variant-numeric:tabular-nums}.lvrow .lu{color:var(--text)}
+.levels .diff{color:var(--text);line-height:1.35;height:2.7em;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.levels .fix{height:42px}.levels .fix button{display:block;width:100%;height:36px;min-height:0;padding:6px 10px;margin:2px 0 4px;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.levels .big{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums;margin:2px 0;height:40px;line-height:40px}.levels .big.dim{color:var(--soft);font-size:20px}
+.lvrow .row>.grow{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.levels .target{flex-wrap:wrap;font-size:14px;color:var(--soft)}.levels .target input{width:84px;flex:none;min-height:34px;padding:4px 8px;background:var(--bg)}
+.levels .target button{min-height:34px;padding:4px 10px;font-size:14px}
+@media (max-width:1499px){.work{grid-template-columns:minmax(0,1fr);grid-template-rows:none;grid-template-areas:"flow" "lv" "detail"}
+.levels{position:static;max-height:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));column-gap:24px}.levels>.lvtop,.levels>.seg,.levels>.aud{grid-column:1/-1}}
 .seg{gap:6px}.seg button{min-height:36px;padding:6px 14px}.seg button[aria-pressed=true]{background:#20344a;border-color:var(--fx)}
 .check{display:flex;align-items:center;gap:10px;color:var(--text);font-size:16px;margin:10px 0}.check input{width:22px;height:22px;min-height:0;flex:none;accent-color:var(--play)}
 .taps{margin:8px 0}.taps svg{display:block;width:100%;height:140px;background:var(--bg);border:1px solid var(--line);border-radius:8px;touch-action:none;user-select:none;cursor:grab}

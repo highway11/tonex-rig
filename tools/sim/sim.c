@@ -531,10 +531,12 @@ static void load_presets(const char *path)
 
 // ---- the web page's editor
 
+static int s_solo;                       // what the page's audition sends with each change
+
 static esp_err_t edit_send(int id, const tone_t *t, bool hear)
 {
     char js[900];
-    int n = sprintf(js, "{\"id\":%d,\"hear\":%s,\"st\":\"", id, hear ? "true" : "false");
+    int n = sprintf(js, "{\"id\":%d,\"hear\":%s,\"solo\":%d,\"st\":\"", id, hear ? "true" : "false", s_solo);
     for (int i = 0; i < ORL_STATE_LEN; i++) n += sprintf(js + n, "%02x", t->st.b[i]);
     n += sprintf(js + n, "\",\"a\":[");
     for (int k = 0; k < 4; k++) {
@@ -624,6 +626,39 @@ static void edit_sounds(void)
     run(1500);
     check_edit("many changes", &t);
     shot("26_editing");
+
+    // The page's audition: only path A or B is heard, in the centre, at once. What is kept stays as it is.
+    tone_t two = t;
+    uint8_t *sp = two.st.b + ORL_ST_SPLIT;
+    sp[0] = 1; sp[1] = 0; sp[3] = 90; sp[4] = 100; sp[5] = 12; sp[6] = 115; sp[8] = 64;
+    CHECK(edit_send(id, &two, true) == ESP_OK, "two paths"); run(1000);
+    check_edit("two paths", &two);
+    sel = s_selects;
+    const uint8_t *live = s_live.b + ORL_ST_SPLIT;
+    s_solo = 1;
+    CHECK(edit_send(id, &two, true) == ESP_OK, "only A"); run(300);
+    CHECK(s_selects == sel && live[8] == 0 && live[5] == 64 && live[6] == 115 && live[3] == 90 && live[4] == 100,
+          "only A, in the centre (blend %d, pans %d %d)", live[8], live[5], live[6]);
+    js = stage_edit_get(id);
+    char want[20], *st = js ? strstr(strstr(js, "\"draft\""), "\"st\":\"") : NULL;
+    for (int i = 0; i < 9; i++) sprintf(want + 2 * i, "%02x", sp[i]);
+    CHECK(st && !strncmp(st + 6 + 2 * ORL_ST_SPLIT, want, 18), "the page finds the mixer as it is");
+    free(js);
+    s_solo = 2;
+    CHECK(edit_send(id, &two, true) == ESP_OK, "only B"); run(300);
+    CHECK(s_selects == sel && live[8] == 127 && live[6] == 64 && live[5] == 12, "only B (blend %d, pans %d %d)", live[8], live[5], live[6]);
+    sp[4] = 110;                                                            // changed meanwhile
+    CHECK(edit_send(id, &two, true) == ESP_OK, "B's level"); run(300);
+    CHECK(live[4] == 110 && live[8] == 127, "a change while auditioning is heard");
+    s_solo = 0;
+    CHECK(edit_send(id, &two, true) == ESP_OK, "both"); run(300);
+    CHECK(s_selects == sel && !memcmp(live, sp, 9), "both again, as they were");
+    check_edit("after the audition", &two);
+    s_solo = 1;
+    CHECK(edit_send(id, &two, false) == ESP_OK, "not heard"); run(300);
+    s_solo = 0;
+    CHECK(edit_send(id, &t, true) == ESP_OK, "one path again"); run(1000);
+    check_edit("one path again", &t);
 
     tone_t bad = t;
     orl_fx(&bad.st, 0)[1] = orl_fx(&bad.st, 1)[1] = orl_fx(&bad.st, 2)[1] = FX_DELAY << 3;

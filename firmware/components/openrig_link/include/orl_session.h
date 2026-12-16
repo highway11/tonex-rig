@@ -31,6 +31,10 @@ uint32_t orl_levels(uint32_t since, uint8_t out[ORL_METERS]);     // orl_meters_
 // being sent, and at least once a second, so it stops 3 s after the last call. Returns the newest
 // number; *frames = how many were in `out` (0 = none yet, or no pedal).
 uint32_t orl_spectrum(uint8_t block, uint32_t since, uint8_t out[2][ORL_SPEC_BANDS], int *frames);
+// The same analysis as loudness for the page's level column (orl_spectrum_loud): each frame of `block`
+// since number `since`. Asks the pedal as orl_spectrum does, so the two are never used at the same time.
+// Returns the newest number, 0 while the frames are another block's; *frames = how many are in `out`.
+uint32_t orl_loudness(uint8_t block, uint32_t since, int16_t out[ORL_SPEC_KEPT][2], int *frames);
 
 // Plays a stored preset. Returns at once; safe from any task.
 esp_err_t orl_select(uint8_t slot);

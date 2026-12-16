@@ -241,24 +241,39 @@ uint32_t orl_levels(uint32_t since, uint8_t out[ORL_METERS])
     return n;
 }
 
+// Keeps the pedal analysing `block`: asks when it is another block, and at least once a second.
+// False while there is no pedal. Call with s_mux held.
+static bool spectrum_of_locked(uint8_t block)
+{
+    if (s_st.link != ORL_READY || block >= ORL_BLOCKS) return false;
+    const int64_t now = esp_timer_get_time();
+    if (s_spec_asked != block || now - s_spec_at > 1000000) {
+        if (send_locked(ORL_READ, 0x53, &block, 1) == ESP_OK) {
+            if (s_spec_asked != block) s_spec.n = 0;        // what came in was another block's
+            s_spec_asked = block;
+            s_spec_at = now;
+        }
+    }
+    return s_spec.n && s_spec.block == block;
+}
+
 uint32_t orl_spectrum(uint8_t block, uint32_t since, uint8_t out[2][ORL_SPEC_BANDS], int *frames)
 {
     xSemaphoreTake(s_mux, portMAX_DELAY);
-    const int64_t now = esp_timer_get_time();
-    *frames = 0;
-    if (s_st.link == ORL_READY && block < ORL_BLOCKS) {
-        if (s_spec_asked != block || now - s_spec_at > 1000000) {
-            if (send_locked(ORL_READ, 0x53, &block, 1) == ESP_OK) {
-                if (s_spec_asked != block) s_spec.n = 0;    // what came in was another block's
-                s_spec_asked = block;
-                s_spec_at = now;
-            }
-        }
-        if (s_spec.n && s_spec.block == block) *frames = orl_spectrum_since(&s_spec, since, out);
-    }
+    *frames = spectrum_of_locked(block) ? orl_spectrum_since(&s_spec, since, out) : 0;
     const uint32_t n = s_spec.n;
     xSemaphoreGive(s_mux);
     if (!*frames) memset(out, 0, 2 * ORL_SPEC_BANDS);
+    return n;
+}
+
+uint32_t orl_loudness(uint8_t block, uint32_t since, int16_t out[ORL_SPEC_KEPT][2], int *frames)
+{
+    xSemaphoreTake(s_mux, portMAX_DELAY);
+    const bool ours = spectrum_of_locked(block);
+    *frames = ours ? orl_spectrum_loud(&s_spec, since, out) : 0;
+    const uint32_t n = ours ? s_spec.n : 0;
+    xSemaphoreGive(s_mux);
     return n;
 }
 
