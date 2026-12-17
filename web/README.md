@@ -37,7 +37,8 @@ How it works:
 - The master EQ (`desk.js`) uses the same graph through an EQ source (`soundEq` in `extras.js`, `masterSrc` in
   `desk.js`). `/api/now` gives it as `eq`, `master_eq_t` in hex (`rig_tone.h`: the pedal's band set, then the
   low and high cut and their slopes), with `eqFits` and `eqBlock`, where it plays (its spectrum); the page sends
-  the whole of it back as the body of `POST /api/master`, the newest one at a time.
+  the whole of it back as the body of `POST /api/master`, the newest one at a time. `eqOn` false: switched off to
+  compare (plays as if flat, the settings kept); the body `on` or `off` switches it.
 - The 4-tap timeline snaps a dragged tap to note values (Alt places it between them). In Sync the taps are
   shares of Time, so they stay on the notes when Time follows the tempo; with Time set by hand, or in Free,
   the notes are worked out at the tempo now.

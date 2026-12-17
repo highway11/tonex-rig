@@ -185,10 +185,15 @@ static esp_err_t post_play(httpd_req_t *r)
     return done(r);
 }
 
-static esp_err_t post_master(httpd_req_t *r)             // the whole master EQ: master_eq_t as hex
+static esp_err_t post_master(httpd_req_t *r)     // the whole master EQ: master_eq_t as hex; or on / off
 {
     if (!allowed(r)) return ESP_FAIL;
     char *b = body(r, MASTER_LEN * 2 + 2);
+    if (b && (!strcmp(b, "on") || !strcmp(b, "off"))) {
+        stage_master_on(b[1] == 'n');
+        free(b);
+        return done(r);
+    }
     master_eq_t eq;
     uint8_t *d = (uint8_t *)&eq;
     bool ok = b && strlen(b) == MASTER_LEN * 2 && strspn(b, "0123456789abcdef") == MASTER_LEN * 2;

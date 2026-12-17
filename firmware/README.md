@@ -21,7 +21,8 @@ the bands that boost or cut. The pedal keeps one set of bands per sound, so the 
 part whose own parametric or graphic EQ can play. Its cuts are its own on pedal firmware 1.3.68 and later
 (1.3.60 shares the cuts between all EQs: there it also steps aside where another EQ plays and either one
 has cuts). On the touchscreen: the five gains; on the web page (wide layout, Master EQ): everything, on a
-curve with the live spectrum.
+curve with the live spectrum. Both have an on/off switch to compare: off, it plays as if flat (so switching
+never reloads the sound) and the settings stay; kept over a restart (NVS `master_off`).
 
 ## WiFi and the web page
 

@@ -195,8 +195,8 @@ static void on_master(lv_event_t *e)
         return;
     }
     master_eq_t eq;
-    bool fits;
-    stage_master(&eq, &fits);
+    bool fits, on;
+    stage_master(&eq, &fits, &on);
     eq.ext[DATA(e) * 3 + 1] = (uint8_t)v;
     stage_master_set(&eq);
 }
@@ -205,10 +205,20 @@ static void on_flat(lv_event_t *e)
 {
     (void)e;
     master_eq_t eq;
-    bool fits;
-    stage_master(&eq, &fits);
+    bool fits, on;
+    stage_master(&eq, &fits, &on);
     master_eq_level(&eq);
     stage_master_set(&eq);
+    page_master();
+}
+
+static void on_eq_on(lv_event_t *e)           // to hear it with and without, the settings kept
+{
+    (void)e;
+    master_eq_t eq;
+    bool fits, on;
+    stage_master(&eq, &fits, &on);
+    stage_master_on(!on);
     page_master();
 }
 
@@ -216,11 +226,11 @@ static void on_flat(lv_event_t *e)
 void page_master(void)
 {
     master_eq_t eq;
-    bool fits;
+    bool fits, on;
     char name[32];
     orl_status_t st;
     orl_get_status(&st);
-    stage_master(&eq, &fits);
+    stage_master(&eq, &fits, &on);
     lv_obj_t *p = ui_panel("Volume and EQ for every song");
     opened(MASTER);
     s_volume = slider(p, 86, "Volume", VOLUME, st.params.volume, on_master);
@@ -235,11 +245,14 @@ void page_master(void)
         else snprintf(name, sizeof(name), "%d.%d kHz", (int)(hz / 100 + 0.5f) / 10, (int)(hz / 100 + 0.5f) % 10);
         slider(p, 140 + 54 * i, name, i, eq.ext[i * 3 + 1], on_master);
     }
-    ui_button(p, "EQ flat", LV_ALIGN_BOTTOM_LEFT, 12, -10, on_flat, 0, NULL);
-    s_info = ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_BOTTOM_LEFT, 156, -28, 630);
+    lv_obj_t *b = ui_button(p, on ? "EQ on" : "EQ off", LV_ALIGN_BOTTOM_LEFT, 12, -10, on_eq_on, 0, NULL);
+    lv_obj_set_style_bg_color(b, lv_color_hex(on ? C_FX : C_OFF), 0);
+    ui_button(p, "EQ flat", LV_ALIGN_BOTTOM_LEFT, 148, -10, on_flat, 0, NULL);
+    s_info = ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_BOTTOM_LEFT, 290, -18, 500);
     lv_label_set_text(s_info, !st.params.known ? "No pedal connected"
-                            : !st.params.one_volume ? "Volume is set per preset in OpenRig, so there is no master volume."
-                            : !fits ? "No room in this part (no free effect block, or its own band EQ): the EQ doesn't reach it."
+                            : !st.params.one_volume ? "Volume is set per preset in OpenRig: no master volume."
+                            : !fits ? "No room in this part (no free block, or its own band EQ): the EQ can't reach it."
+                            : !on ? "Off: every song plays without the EQ. The settings stay."
                             : "Volume is the pedal's knob. Frequencies, widths and cuts: on the web page.");
 }
 

@@ -4,6 +4,7 @@ tools/probe/.venv/Scripts/python.exe -m pytest -q web      pictures: web/out
 """
 import base64
 import json
+import re
 import struct
 import sys
 import threading
@@ -1016,6 +1017,22 @@ def test_wide_master_eq(wide):
     assert eq[32:35] == bytes([40, 100, 3])
     assert page.evaluate("response(masterSrc)(30)") < -6             # the curve shows the low cut
     page.screenshot(path=OUT / "desk_master.png")
+    kept = dev.S["eq"]                                               # off to compare, the settings kept
+    page.get_by_role("button", name="Turn the master EQ off").click()
+    expect(master).to_contain_text("Off")
+    expect(page.get_by_text("Off: every sound plays without the master EQ")).to_have_count(0)
+    page.wait_for_timeout(300)
+    assert dev.S["eq_on"] is False and dev.S["eq"] == kept and heard(page) == before
+    expect(master).to_have_class(re.compile(r"\boff\b"))
+    page.screenshot(path=OUT / "desk_master_off.png")
+    page.get_by_role("button", name="Turn the master EQ back on").click()
+    expect(master).to_contain_text("On")
+    page.wait_for_timeout(300)
+    assert dev.S["eq_on"] is True and dev.S["eq"] == kept
+    dev.S["eq_on"] = False                                          # switched on the touchscreen
+    expect(master).to_contain_text("Off")
+    dev.S["eq_on"] = True
+    expect(master).to_contain_text("On")
     page.get_by_role("button", name="Edit band 2").click()
     dev.S["eq"] = (eq[:4] + bytes([100]) + eq[5:]).hex()            # band 2 on the touchscreen
     expect(page.get_by_role("slider", name="Band 2 gain")).to_have_value("100")

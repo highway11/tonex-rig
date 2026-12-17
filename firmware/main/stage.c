@@ -70,6 +70,7 @@ static uint16_t s_tw_song;               // 0 = none
 static uint8_t s_tw_part, s_tweaks;
 static tweak_t s_tweak[TWEAKS_MAX];
 static master_eq_t s_master;
+static bool s_master_on = true;         // off: plays as if flat, the settings kept to compare
 static bool s_own_cuts = true;          // the pedal keeps cuts for each EQ block (1.3.68 and later)
 
 // The sound open in the web page's editor. While heard it plays instead of the part we are on.
@@ -172,13 +173,22 @@ static const tone_t *tweaked(const song_t *s, int part, orl_state_t *out)       
     return t;
 }
 
+static const master_eq_t *master_playing(master_eq_t *off)    // what plays: flat while switched off
+{
+    if (s_master_on) return &s_master;
+    *off = s_master;
+    master_eq_level(off);
+    return off;
+}
+
 static const tone_t *resolve(const song_t *s, int part, bool current, orl_state_t *out)
 {
     const tone_t *t = tweaked(s, part, out);
     if (t) {
         const tone_tempo_t tempo = tempo_of(s, current);
         tone_tempo(out, &tempo);
-        const int eq = tone_master_eq(out, &s_master, switched(s), s_own_cuts);
+        master_eq_t off;
+        const int eq = tone_master_eq(out, master_playing(&off), switched(s), s_own_cuts);
         if (current && part == s_part) s_eq_block = eq;
         tone_knobs_out(out);
     }
@@ -600,9 +610,10 @@ void stage_part_reset(void)
     unlock();
 }
 
-void stage_master(master_eq_t *eq, bool *fits)
+void stage_master(master_eq_t *eq, bool *fits, bool *on)
 {
     lock();
+    *on = s_master_on;
     const song_t *s = stage_song();
     orl_state_t st;
     *eq = s_master;
@@ -618,6 +629,18 @@ void stage_master_set(const master_eq_t *eq)
     s_master_dirty = true;
     s_master_at = esp_timer_get_time();
     update_live();
+    unlock();
+}
+
+void stage_master_on(bool on)
+{
+    lock();
+    if (on != s_master_on) {
+        s_master_on = on;
+        s_master_dirty = true;
+        s_master_at = esp_timer_get_time();
+        update_live();
+    }
     unlock();
 }
 
@@ -731,10 +754,10 @@ char *stage_now(void)
 {
     stage_view_t v;
     master_eq_t eq;
-    bool fits;
+    bool fits, on;
     char hex[MASTER_LEN * 2 + 1];
     stage_view(&v);
-    stage_master(&eq, &fits);
+    stage_master(&eq, &fits, &on);
     for (int i = 0; i < MASTER_LEN; i++) snprintf(hex + i * 2, 3, "%02x", ((const uint8_t *)&eq)[i]);
     cJSON *o = cJSON_CreateObject();
     lock();
@@ -758,6 +781,7 @@ char *stage_now(void)
     cJSON_AddStringToObject(o, "note", v.note);
     cJSON_AddStringToObject(o, "eq", hex);                   // master_eq_t
     cJSON_AddBoolToObject(o, "eqFits", fits);
+    cJSON_AddBoolToObject(o, "eqOn", on);
     // The pedal's volume, 0-127: the page's level column takes it out of what it measures
     if (link.link == ORL_READY && link.params.known) cJSON_AddNumberToObject(o, "volume", link.params.volume);
     else cJSON_AddNullToObject(o, "volume");
@@ -1484,6 +1508,7 @@ static void save_if_due(void)
     }
     const bool master = s_master_dirty && now - s_master_at > SAVE_AFTER_US;
     const master_eq_t eq = s_master;
+    const uint8_t off = !s_master_on;
     if (master) s_master_dirty = false;
     s_saving = json || moved || master;
     unlock();
@@ -1506,6 +1531,7 @@ static void save_if_due(void)
     }
     if (moved) save_blob("at", at, sizeof(at));        // to carry on here after a restart
     if (master) save_blob("master_eq", &eq, sizeof(eq));
+    if (master) save_blob("master_off", &off, 1);
     s_saving = false;
 }
 
@@ -1571,6 +1597,10 @@ esp_err_t stage_start(void)
         } else if ((n = sizeof(old), nvs_get_blob(h, "master", old, &n)) == ESP_OK && n == sizeof(old)) {
             master_eq_from_old(old, &s_master);              // 3.13 and before: the 3-band master EQ
         }
+        uint8_t off = 0;
+        n = 1;
+        nvs_get_blob(h, "master_off", &off, &n);
+        s_master_on = !off;
         nvs_close(h);
     }
     stage_goto(at[0], at[1]);

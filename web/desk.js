@@ -110,16 +110,33 @@ addEventListener('keydown', e => {           // up and down: the next sound
 
 // ---- the master EQ: on every sound, kept by the controller. `now.eq` is what it has, master_eq_t (rig_tone.h)
 // as hex: the pedal's band set (OpenRig's Param EQ 5/10 with 5 bands), then the low and high cut and their slopes.
-// It edits like a sound's parametric EQ (extras.js), with masterSrc as the source.
+// It edits like a sound's parametric EQ (extras.js), with masterSrc as the source. `now.eqOn` false: switched
+// off to compare, every sound plays as if it were flat and the settings stay.
 
 const M_LEN = 35, M_CUT = 32, M_SLOPES = 34;
 let master = null, masterEdits = 0, seenEq = '', masterGesture = null;     // master: ours, until the controller has it
 let masterSending = false, masterAgain = false;
 const masterEq = () => master || (now.eq && now.eq.length === M_LEN * 2 ? unhex(now.eq) : null);
 const masterFlat = e => [0, 1, 2, 3, 4].every(i => e[i * 3 + 1] === 64) && e[30] === 64 && e[M_CUT] === 0 && e[M_CUT + 1] === 127;
+const masterOn = () => now.eqOn !== false;
+const eqSeen = () => JSON.stringify([now.eq, now.eqFits, now.eqOn]);
 function masterState() {
   const eq = masterEq();
-  return !eq ? '...' : masterFlat(eq) ? 'Flat' : now.eqFits ? 'On' : 'No room here';
+  return !eq ? '...' : !masterOn() ? 'Off' : masterFlat(eq) ? 'Flat' : now.eqFits ? 'On' : 'No room here';
+}
+async function masterSwitch() {             // on and off to hear the difference
+  const on = !masterOn();
+  now.eqOn = on;
+  seenEq = eqSeen();
+  render();
+  try {
+    await api('POST', 'master', on ? 'on' : 'off');
+  } catch (e) {
+    if (e.status !== 401) toast('The master EQ was not switched: ' + e.message);
+    now.eqOn = !on;
+    seenEq = '';
+    render();
+  }
 }
 async function sendMaster() {                // always the newest; one at a time
   masterAgain = true;
@@ -131,7 +148,7 @@ async function sendMaster() {                // always the newest; one at a time
     try {
       await api('POST', 'master', sent);
       now.eq = sent;
-      seenEq = JSON.stringify([now.eq, now.eqFits]);
+      seenEq = eqSeen();
     } catch (e) {
       if (e.status !== 401) { toast('The master EQ was not changed: ' + e.message); seenEq = ''; }
       break;
@@ -162,7 +179,7 @@ const masterSrc = {
   block: () => now.eqFits && now.eqBlock >= 0 ? now.eqBlock : -1, live: () => true,
 };
 function deskNow() {                         // after each look at the controller: its touchscreen changes the EQ too
-  const eq = JSON.stringify([now.eq, now.eqFits]);
+  const eq = eqSeen();
   if (!desk() || !editing() || master || eq === seenEq || pressed || (typing() && document.activeElement.type !== 'range')) return;
   seenEq = eq;
   render();
@@ -173,11 +190,13 @@ function masterPanel() {
     (pedalAtLeast(1, 3, 68) ? '' : ', or with pedal firmware 1.3.60 another EQ while either has a low or high cut');
   return h('div', {className: 'panel', style: '--hue:#5fcf80'},
     h('div', {className: 'row'}, h('h2', {className: 'grow'}, h('b', {}, 'Every sound'), 'Master EQ'),
+      btn(masterOn() ? 'ON' : 'off', masterSwitch, masterOn() ? 'go' : '',
+        masterOn() ? 'Turn the master EQ off to hear every sound without it. The settings stay' : 'Turn the master EQ back on', !eq),
       btn('Flat', () => editMaster(() => { const e = src.own(); for (let i = 0; i < 5; i++) e[i * 3 + 1] = 64; e[30] = 64; e[M_CUT] = 0; e[M_CUT + 1] = 127; }),
         '', 'Make the master EQ flat: every gain, the level and both cuts. The bands stay where they are', !eq)),
     h('p', {}, 'Five bands and a low and high cut at the very end of every sound. The gains are on the controller\'s screen too. ' +
       'It isn\'t part of this sound and is saved by itself. The pedal only works on the bands that boost or cut.'),
-    eq && !now.eqFits && !masterFlat(eq) && h('p', {className: 'warn'}, `The master EQ doesn't reach this sound: ${why}.`),
+    eq && masterOn() && !now.eqFits && !masterFlat(eq) && h('p', {className: 'warn'}, `The master EQ doesn't reach this sound: ${why}.`),
     eq && h('div', {className: 'knobs'}, eqGraph(src), eqSlider(src, 'EQ level', eq[30], signedDb, v => { src.own()[30] = v; }), ...cutRows(src)));
 }
 
@@ -560,6 +579,7 @@ function flow() {
   const two = !!split()[0], lane = (n, name, kids) => h('div', {className: 'lane l' + n, 'data-lane': n}, two && h('b', {}, name), h('div', {className: 'nodes'}, kids));
   const tiles = n => order().filter(b => n < 0 || ed.st[AT.lane + b] === n).map(tile);
   const input = fixed('', 'Input', 'Guitar', '#8fa3b5'), eq = fixed('master', 'Master EQ', h('span', {id: 'master'}, masterState()), '#5fcf80', true);
+  eq.classList.toggle('off', !masterOn());
   const out = fixed('', 'Output', 'Pedal', '#8fa3b5', true);
   out.classList.add('out');
   const box = h('div', {className: 'flow'}, two ? [

@@ -1182,7 +1182,7 @@ int main(int argc, char **argv)
     CHECK(abs(s_status.params.volume - 50) < 6, "volume %d", s_status.params.volume);
     int sel = s_selects;
     drag(140 + 17, 196 + 430 * 64 / 127, 196 + 430 * 90 / 127);
-    stage_master(&s_eq, &(bool){ 0 });
+    stage_master(&s_eq, &(bool){ 0 }, &(bool){ 0 });
     CHECK(abs(s_eq.ext[1] - 90) < 6, "band 1 %d", s_eq.ext[1]);
     {
         char want[100] = "\"eq\":\"", *js = stage_now();      // what the web page shows
@@ -1200,6 +1200,27 @@ int main(int argc, char **argv)
     check_sound("EQ cuts while playing");
     CHECK(s_selects == sel || !s_fw68, "the cuts restarted the sound");
     if (s_fw68) CHECK(s_live.b[ORL_ST_CUT_BLOCK] != ORL_NO_BLOCK || orl_fx(&s_live, 5)[1] >> 3 == 4, "cuts sent");
+    // Off to compare: plays as if flat, the settings stay
+    {
+        const master_eq_t kept = s_eq;
+        master_eq_t got;
+        bool on = true;
+        tap_on("EQ on"); run(300); shot("19b_master_off");
+        s_eq = kept; master_eq_level(&s_eq);
+        check_sound("EQ off");
+        CHECK(s_selects == sel || !s_fw68, "switching it off restarted the sound");
+        stage_master(&got, &(bool){ 0 }, &on);
+        CHECK(!on && !memcmp(&got, &kept, sizeof(got)), "off, settings kept");
+        char *js = stage_now();
+        CHECK(js && strstr(js, "\"eqOn\":false"), "the page knows it's off");
+        free(js);
+        tap_on("EQ off"); run(300);
+        s_eq = kept;
+        check_sound("EQ on again");
+        CHECK(s_selects == sel || !s_fw68, "switching it on restarted the sound");
+        stage_master(&got, &(bool){ 0 }, &on);
+        CHECK(on, "on again");
+    }
     run(3500);
     run(3500);
     press(3); check_sound("EQ on the other part");
