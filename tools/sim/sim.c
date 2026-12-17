@@ -75,7 +75,7 @@ void xTaskNotifyGive(TaskHandle_t t) { SetEvent(t); }
 uint32_t ulTaskNotifyTake(int c, uint32_t ms) { (void)c; return WaitForSingleObject(t_event, ms) == WAIT_OBJECT_0; }
 void vTaskDelay(uint32_t ms) { Sleep(ms); }
 
-static struct { char key[8]; uint8_t v[64]; size_t n; } s_nvs[4];
+static struct { char key[16]; uint8_t v[64]; size_t n; } s_nvs[4];
 esp_err_t nvs_open(const char *ns, int m, nvs_handle_t *h) { (void)ns; (void)m; *h = 1; return ESP_OK; }
 esp_err_t nvs_commit(nvs_handle_t h) { (void)h; return ESP_OK; }
 void nvs_close(nvs_handle_t h) { (void)h; }
@@ -140,7 +140,8 @@ static void x_used(uint8_t *x)
     x[X_REV] = 2, x[X_DQN] = 3;          // +1 oct & +5th; three Dynamic EQ blocks make a reply of 437 bytes
 }
 // Ducking, motion and the reverb extras are the preset's own, kept by the library since 3.7 and 3.9
-static bool x_is_neutral(const uint8_t *x) { uint8_t n[57]; x_neutral(n); return !memcmp(x, n, X_DUCK); }
+// The EQ cuts are checked as they play: the master EQ may have its own (check_sound)
+static bool x_is_neutral(const uint8_t *x) { uint8_t n[57]; x_neutral(n); return !memcmp(x, n, X_CUTS); }
 static uint8_t dyneq_blocks(const orl_state_t *st)       // dsp_block_is_dyneq
 {
     uint8_t n = 0;
@@ -168,6 +169,20 @@ void orl_get_status(orl_status_t *o)
     ReleaseSemaphore(s_pm, 1, 0);
 }
 
+// The cuts of an EQ block other than 5 that plays, in the bytes a resolved state carries them in
+static void live_cut(const uint8_t *cuts)
+{
+    uint8_t *b = s_live.b;
+    b[ORL_ST_CUT_BLOCK] = ORL_NO_BLOCK, b[ORL_ST_CUT_LO] = 0, b[ORL_ST_CUT_HI] = 127, b[ORL_ST_CUT_SLOPES] = 0;
+    for (int i = 0; s_fw68 && i < 3; i++) {
+        if (cuts[i * 4] == 0x7F) continue;
+        b[ORL_ST_CUT_BLOCK] = cuts[i * 4], b[ORL_ST_CUT_LO] = cuts[i * 4 + 1], b[ORL_ST_CUT_HI] = cuts[i * 4 + 2];
+        b[ORL_ST_CUT_SLOPES] = cuts[i * 4 + 3];
+        return;
+    }
+}
+static uint8_t s_live_cuts[12];          // the preset playing's own, changed by 0x5B 0x7F
+
 static void live_from(const pslot_t *s)  // the slot now playing, as orl_parse_state reads it
 {
     s_live = s->st;
@@ -175,6 +190,8 @@ static void live_from(const pslot_t *s)  // the slot now playing, as orl_parse_s
     s_live.b[ORL_ST_DUCK] = s_fw68 ? s->x[X_DUCK] : 0;
     s_live.b[ORL_ST_MOTION] = s_fw68 ? s->x[X_MOTION] : 0;
     s_live.b[ORL_ST_REV_EXT] = s_fw73 ? s->x[X_REV] : 0;
+    memcpy(s_live_cuts, s->x + X_CUTS, 12);
+    live_cut(s_live_cuts);
 }
 
 static void plug(void)                   // power on: RAM is what flash holds
@@ -312,6 +329,8 @@ static size_t pedal(uint8_t cmd, const uint8_t *p, size_t n, uint8_t *r)
         break;
     case 0x57: case 0x59: case 0x5B: case 0x5C:
         if (!s_fw68) { CHECK(0, "command %02x sent to firmware 1.3.60", cmd); return 0; }
+        static pslot_t live;
+        if (p[0] == 0x7F) s = &live, memcpy(live.x + X_CUTS, s_live_cuts, 12);
         r[k++] = p[0];
         if (cmd == 0x57) { r[4] = 0x4C; memcpy(s->x + X_DYNEQ, p + 1, 32); memcpy(r + k, s->x + X_DYNEQ, 32); k += 32; break; }
         if (cmd == 0x59) { r[4] = 0x4D; memcpy(s->x + X_CAL, p + 1, 9); memcpy(r + k, s->x + X_CAL, 9); k += 9; break; }
@@ -325,6 +344,7 @@ static size_t pedal(uint8_t cmd, const uint8_t *p, size_t n, uint8_t *r)
             bool off = p[2] == 0 && p[3] == 127 && p[4] == 0;
             if (off && at >= 0) memcpy(s->x + X_CUTS + at * 4, (uint8_t[]){ 0x7F, 0, 127, 0 }, 4);
             if (!off) memcpy(s->x + X_CUTS + (at >= 0 ? at : free_at >= 0 ? free_at : 2) * 4, p + 1, 4);
+            if (p[0] == 0x7F) { memcpy(s_live_cuts, s->x + X_CUTS, 12); live_cut(s_live_cuts); s_live_msgs++; return 0; }
         }
         r[4] = 0x4E; memcpy(r + k, s->x + X_CUTS, 12); k += 12;
         break;
@@ -390,6 +410,7 @@ esp_err_t orl_live_settings(const orl_state_t *s, int i)     // as orl_session.c
     size_t n = orl_state_msg(s, ORL_PLAYING, i, &cmd, p, &ack);
     return talk(ORL_LIVE, cmd, p, n, NULL, NULL);
 }
+esp_err_t orl_live_eq_cut(uint8_t b, uint8_t lo, uint8_t hi, uint8_t sl) { return talk(ORL_LIVE, 0x5B, (uint8_t[]){ 0x7F, b, lo, hi, sl }, 5, NULL, NULL); }
 esp_err_t orl_volume(uint8_t v) { return talk(ORL_LIVE, 0x26, (uint8_t[]){ 18, v }, 2, NULL, NULL); }
 esp_err_t orl_tuner(bool on) { return talk(ORL_LIVE, 0x26, (uint8_t[]){ 30, on ? 127 : 0 }, 2, NULL, NULL); }
 
@@ -462,7 +483,12 @@ static void nav(bool next) { ui_nav(next, true); run(60); ui_nav(next, false); r
 
 // ---- checks
 
-static uint8_t s_eq[4] = { 64, 64, 64, 42 };         // the master EQ the test asked for
+static master_eq_t s_eq;                 // the master EQ the test asked for
+
+static bool same_cut(const orl_state_t *a, const orl_state_t *b)
+{
+    return !memcmp(a->b + ORL_ST_CUT_BLOCK, b->b + ORL_ST_CUT_BLOCK, 3) && a->b[ORL_ST_CUT_SLOPES] == b->b[ORL_ST_CUT_SLOPES];
+}
 
 // What the pedal sounds like must be what the song asks for.
 static void check_sound(const char *where)
@@ -498,9 +524,12 @@ static void check_sound(const char *where)
             btn_t bt[6];
             song_buttons(s, bt);
             for (int k = 0; k < 6; k++) if (bt[k].type == BTN_TOGGLE || bt[k].type == BTN_HOLD) keep |= 1 << bt[k].arg;
-            CHECK(tone_master_eq(&want, s_eq, keep) >= 0, "%s: no room for the EQ", where);
+            // 1.3.60 shares the cuts between all EQs: with cuts the master EQ steps aside where another one plays
+            const bool cuts = s_eq.cut[0] != 0 || s_eq.cut[1] != 127;
+            CHECK(tone_master_eq(&want, &s_eq, keep, s_fw68) >= 0 || (!s_fw68 && cuts), "%s: no room for the EQ", where);
             tone_knobs_out(&want);
             CHECK(tone_key(t, &want) == tone_key(t, &s_live), "%s: %s settings differ", where, t->name);
+            CHECK(same_cut(&want, &s_live), "%s: %s plays EQ cuts %d %d %d", where, t->name, s_live.b[0], s_live.b[1], s_live.b[2]);
         }
         stage_unlock();
     }
@@ -548,7 +577,7 @@ static esp_err_t edit_send(int id, const tone_t *t, bool hear)
     return stage_edit_set(js);
 }
 
-static void check_edit(const char *where, const tone_t *t)
+static orl_state_t played(const tone_t *t)      // the sound being edited, as the pedal should play it
 {
     orl_state_t want = t->st;
     const song_t *s = stage_song();
@@ -557,9 +586,15 @@ static void check_edit(const char *where, const tone_t *t)
     btn_t bt[6];
     song_buttons(s, bt);
     for (int k = 0; k < 6; k++) if (bt[k].type == BTN_TOGGLE || bt[k].type == BTN_HOLD) keep |= 1 << bt[k].arg;
-    tone_master_eq(&want, s_eq, keep);
+    tone_master_eq(&want, &s_eq, keep, s_fw68);
     tone_knobs_out(&want);
-    CHECK(tone_key(t, &want) == tone_key(t, &s_live), "%s: the edited sound isn't what plays", where);
+    return want;
+}
+
+static void check_edit(const char *where, const tone_t *t)
+{
+    orl_state_t want = played(t);
+    CHECK(tone_key(t, &want) == tone_key(t, &s_live) && same_cut(&want, &s_live), "%s: the edited sound isn't what plays", where);
     for (int k = 0; k < 4; k++) {
         const pslot_t *p = &s_ram[s_active];
         CHECK(p->a[k].present == t->asset[k].a.present, "%s: capture %d", where, k);
@@ -593,15 +628,20 @@ static void edit_sounds(void)
     CHECK(edit_send(id, &t, true) == ESP_OK && s_selects == sel, "settings change while it plays");
     check_edit("settings", &t);
     const int msgs = s_live_msgs;
+    const orl_state_t was = played(&t);
     t.st.b[ORL_ST_FX_TONE] = 40; t.st.b[ORL_ST_FX_TONE + 3] = 90; t.st.b[ORL_ST_FX_TONE + 4] ^= 1;   // cuts, kill dry
     if (s_fw68) t.st.b[ORL_ST_DUCK] = 50, t.st.b[ORL_ST_MOTION] = 30;
     if (s_fw73) t.st.b[ORL_ST_REV_EXT] = 3;                                                       // -1 oct
     t.st.b[ORL_ST_MTAP] = 7; t.st.b[ORL_ST_MTAP + 2] = 20; t.st.b[ORL_ST_MTAP + 6] = 0;             // taps of block 7
-    t.st.b[ORL_ST_EQ_EXT + 1] = 80; t.st.b[ORL_ST_EQ_EXT + 31] |= 4;                               // EQ bands
+    t.st.b[ORL_ST_EQ_EXT + 1] = 80; t.st.b[ORL_ST_EQ_EXT + 31] |= 4;                              // EQ bands
+    if (s_fw68) t.st.b[ORL_ST_EQ_CUT] = 20;   // low cut (1.3.60's cuts are global: the master EQ would step aside)
+    // The master EQ's bands, and its cuts where they are the preset's, stand in for the sound's own
+    const orl_state_t now = played(&t);
+    const int eq = memcmp(was.b + ORL_ST_EQ_EXT, now.b + ORL_ST_EQ_EXT, 32) || memcmp(was.b + ORL_ST_EQ_CUT, now.b + ORL_ST_EQ_CUT, 2);
     CHECK(edit_send(id, &t, true) == ESP_OK && s_selects == sel, "the whole preset's settings change while it plays");
-    CHECK(s_live_msgs == msgs + 4, "one message each, two for the taps (%d)", s_live_msgs - msgs);
+    CHECK(s_live_msgs == msgs + 3 + eq, "one message each, two for the taps (%d)", s_live_msgs - msgs);
     check_edit("the whole preset's settings", &t);
-    CHECK(edit_send(id, &t, true) == ESP_OK && s_live_msgs == msgs + 4, "nothing again when nothing changed");
+    CHECK(edit_send(id, &t, true) == ESP_OK && s_live_msgs == msgs + 3 + eq, "nothing again when nothing changed");
     run(2500);
     CHECK(s_selects == sel, "still the same");
     tone_knobs_out(&t.st);
@@ -840,6 +880,7 @@ int main(int argc, char **argv)
     if (s_fw68) printf("== pedal firmware 1.3.%d\n", s_fw73 ? 73 : 68);
     setvbuf(stdout, NULL, _IONBF, 0);
     s_pm = CreateSemaphoreA(0, 1, 1, 0);
+    s_eq = MASTER_FLAT;
     load_presets("presets.bin");
     foot_load();
     if (foot_learning()) for (int i = 0; i < SWITCHES; i++) foot_learn_press((uint8_t)i);
@@ -1140,23 +1181,36 @@ int main(int argc, char **argv)
     drag(90 + 17, 196 + 430 * 80 / 127, 196 + 430 * 50 / 127);
     CHECK(abs(s_status.params.volume - 50) < 6, "volume %d", s_status.params.volume);
     int sel = s_selects;
-    drag(154 + 17, 196 + 430 * 64 / 127, 196 + 430 * 90 / 127);
-    stage_master(s_eq, &(bool){ 0 });
-    CHECK(abs(s_eq[0] - 90) < 6, "bass %d", s_eq[0]);
+    drag(140 + 17, 196 + 430 * 64 / 127, 196 + 430 * 90 / 127);
+    stage_master(&s_eq, &(bool){ 0 });
+    CHECK(abs(s_eq.ext[1] - 90) < 6, "band 1 %d", s_eq.ext[1]);
     {
-        char want[40], *js = stage_now();                // what the web page shows
-        sprintf(want, "\"eq\":[%d,64,64,42],\"eqFits\":true", s_eq[0]);
+        char want[100] = "\"eq\":\"", *js = stage_now();      // what the web page shows
+        for (int i = 0; i < MASTER_LEN; i++) sprintf(want + 6 + i * 2, "%02x", ((uint8_t *)&s_eq)[i]);
+        strcat(want, "\",\"eqFits\":true");
         CHECK(js && strstr(js, want), "the page knows the EQ: %s", js);
         free(js);
     }
     shot("19_master_moved");
     check_sound("EQ while playing");
     CHECK(s_selects == sel, "the EQ restarted the sound");
+    // Its own low and high cut, from the web page: in its own block (1.3.68) or the preset's (1.3.60)
+    s_eq.cut[0] = 40, s_eq.cut[1] = 100, s_eq.slopes = 1 | 3 << 2;
+    stage_master_set(&s_eq); run(300);
+    check_sound("EQ cuts while playing");
+    CHECK(s_selects == sel || !s_fw68, "the cuts restarted the sound");
+    if (s_fw68) CHECK(s_live.b[ORL_ST_CUT_BLOCK] != ORL_NO_BLOCK || orl_fx(&s_live, 5)[1] >> 3 == 4, "cuts sent");
+    run(3500);
     run(3500);
     press(3); check_sound("EQ on the other part");
     nav(true); check_sound("EQ on the next song");
     run(2500);
     nav(false);
+    if (!s_fw68) {                       // so the rest still plays it everywhere
+        s_eq.cut[0] = 0, s_eq.cut[1] = 127;
+        stage_master_set(&s_eq); run(2500);
+        check_sound("EQ without cuts again");
+    }
     WaitForSingleObject(s_pm, INFINITE); s_status.params.volume = 100; ReleaseSemaphore(s_pm, 1, 0);   // the pedal's knob
     shot("20_master_knob");
     tap_on("Close");

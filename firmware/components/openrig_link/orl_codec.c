@@ -82,6 +82,10 @@ bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint16_t sound
     if (ONE_OF(cmd, 0x3B, 0x3F, 0x4B) && n > 0 && p[0] == 0x7F) {
         return level >= ORL_LIVE && n == (cmd == 0x3B ? 35u : cmd == 0x3F ? 9u : 24u);
     }
+    // 1.3.68: the cuts of one EQ block of the preset playing (dsp_set_eq_cut_block with -1), RAM only
+    if (cmd == 0x5B && n > 0 && p[0] == 0x7F) {
+        return level >= ORL_LIVE && n == 5 && p[1] < 12 && p[1] != 3 && p[1] != 4;
+    }
 
     // Slot writes
     if (level < ORL_SLOT || n == 0) return false;

@@ -14,8 +14,14 @@ brings its own presets back.
   order, update from a PC.
 - **Edit**: tap a button to change what it does or which sound a part uses.
 
-The master volume is the pedal's own volume knob. The master EQ borrows an effect block that the part
-leaves off and that none of the song's buttons switch. It is off while flat.
+The master volume is the pedal's own volume knob. The master EQ is OpenRig's Param EQ 5/10 with 5 bands,
+its level and its own low and high cut, at the very end of every sound. It borrows an effect block that the
+part leaves off and that none of the song's buttons switch, and is off while flat; the pedal only works on
+the bands that boost or cut. The pedal keeps one set of bands per sound, so the master EQ steps aside in a
+part whose own parametric or graphic EQ can play. Its cuts are its own on pedal firmware 1.3.68 and later
+(1.3.60 shares the cuts between all EQs: there it also steps aside where another EQ plays and either one
+has cuts). On the touchscreen: the five gains; on the web page (wide layout, Master EQ): everything, on a
+curve with the live spectrum.
 
 ## WiFi and the web page
 

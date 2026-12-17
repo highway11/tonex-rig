@@ -18,6 +18,9 @@ from urllib.parse import parse_qs, urlparse
 ROOT = Path(__file__).resolve().parent.parent
 KEY = "0123456789abcdef" * 2
 S = {}
+# master_eq_t (rig_tone.h): OpenRig's 5-band start, the other bands at the 10-band places, level, flags; cuts off
+MASTER_FLAT = bytes([25, 64, 24, 46, 64, 42, 68, 64, 42, 88, 64, 42, 106, 64, 24, 72, 64, 50, 85, 64, 50, 97, 64, 50,
+                     110, 64, 50, 123, 64, 50, 64, 0x47, 0, 127, 0]).hex()
 
 
 def fnv(*parts):                                          # store_asset_hash
@@ -53,7 +56,7 @@ def reset():                                              # captures: hash, name
             at += 31 + n
     S.update(rev=1, tones=tones, lib=json.loads((LIB / "starter.json").read_text(encoding="utf-8")), set=0, pos=0,
              part=0, build="aaaaaaaa", restored={}, trial=0, away=0, home="", bad_update=False, captures=captures, edit=None, sent=0, data={},
-             eq=[64, 64, 64, 42], fits=True, levels=None, asked=0, spectrum=None, spec_block=-1, tempo=None, pedal="1.3.73",
+             eq=MASTER_FLAT, eq_block=10, fits=True, levels=None, asked=0, spectrum=None, spec_block=-1, tempo=None, pedal="1.3.73",
              volume=64, loud=None, loud_asked=[], loud_n=0,
              pfw={"file": None, "auto": False, "state": "idle", "progress": 0, "why": "", "running": "", "installed": True,
                   "loader": False}, pfw_fail=False, restart_cleared=False)
@@ -145,7 +148,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply({"rev": S["rev"], "set": S["set"], "pos": S["pos"], "song": s["id"] if s else 0,
                     "part": S["part"], "note": "Pedal CPU 81%", "cpu": 81, "bpm": own[1] if own else s["bpm"] if s else 0,
                     "tempo": "set" if own else "song",
-                    "edit": S["edit"]["id"] if S["edit"] and S["edit"]["hear"] else 0, "eq": S["eq"], "eqFits": S["fits"],
+                    "edit": S["edit"]["id"] if S["edit"] and S["edit"]["hear"] else 0, "eq": S["eq"], "eqFits": S["fits"], "eqBlock": S["eq_block"] if S["fits"] else -1,
                     "pedal": S["pedal"], "volume": S["volume"]})
 
     def get_meters(self, q, body):                          # strums, unless a test says what
@@ -192,14 +195,11 @@ class Handler(BaseHTTPRequestHandler):
         S["tempo"] = (s["id"], x10 / 10) if x10 else None
         self.reply({})
 
-    def post_master(self, q, body):
-        band = int(q["band"])
-        if band < 0:
-            S["eq"] = [64, 64, 64, 42]
-        elif band < 4 and 0 <= int(q["value"]) < 128:
-            S["eq"][band] = int(q["value"])
-        else:
+    def post_master(self, q, body):                         # master_eq_t as hex
+        b = body.decode()
+        if len(b) != 70 or any(x not in "0123456789abcdef" for x in b) or max(bytes.fromhex(b)) > 127:
             return self.fail(400, "The page sent nonsense")
+        S["eq"] = b
         self.reply({})
 
     def post_play(self, q, body):

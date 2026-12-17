@@ -51,13 +51,35 @@ extern const char *const TONE_DIV_NAME[TONE_DIVS];
 void tone_tempo(orl_state_t *st, const tone_tempo_t *tempo);
 bool tone_follows_tempo(const orl_state_t *st, int block, const tone_tempo_t *tempo);    // before tone_tempo
 
-// The master EQ: a 3-band EQ in an effect block this tone leaves unused, at the very end. It is
-// off, and costs nothing, while flat. `keep`: categories (bits) the song's buttons can switch on.
-// Returns that block, or -1 when there is no room and nothing was changed.
-#define MASTER_BANDS 4           // bass, mid, treble, presence
-extern const uint8_t MASTER_FLAT[MASTER_BANDS];
-int tone_master_eq(orl_state_t *st, const uint8_t eq[MASTER_BANDS], uint16_t keep);
-float master_eq_db(int band, uint8_t value);
+// The master EQ: OpenRig's Param EQ 5/10 with 5 bands, its level and its own low and high cut, in an
+// effect block this tone leaves unused, at the very end. The pedal runs only the bands that boost or
+// cut; while flat the block is off and costs nothing.
+// `ext` is the pedal's band set (ORL_ST_EQ_EXT): 10 x { frequency, gain, Q }, of which 5 play, the
+// level and the flags. One set per preset, shared by every parametric and graphic EQ in it, so the
+// master EQ only goes where no other one can play.
+#define MASTER_BANDS     5
+#define MASTER_LEN       35      // as the web page sends it: ext, cut, slopes
+#define EQ_LOW_SHELF     0x01    // band 1 a shelf instead of a bell
+#define EQ_HIGH_SHELF    0x02    // band 5
+#define EQ_PARAM5        0x04
+#define EQ_VALID         0x40
+typedef struct {
+    uint8_t ext[32];
+    uint8_t cut[2];              // low cut (0 = off), high cut (127 = off)
+    uint8_t slopes;              // bits 0-1 low, 2-3 high: 0 = 12, 1 = 6, 2 = 18, 3 = 24 dB/oct (as 0x5B)
+} master_eq_t;
+_Static_assert(sizeof(master_eq_t) == MASTER_LEN, "the page's layout");
+extern const master_eq_t MASTER_FLAT;
+bool master_eq_flat(const master_eq_t *eq);
+void master_eq_level(master_eq_t *eq);                        // every gain, the level and the cuts to flat
+void master_eq_clean(master_eq_t *eq);                        // into what the pedal can play
+void master_eq_from_old(const uint8_t old[4], master_eq_t *eq);   // the 3-band master EQ of 3.13 and before
+float master_band_db(uint8_t gain);
+float master_band_hz(uint8_t freq);
+// Places it. `keep`: categories (bits) the song's buttons can switch on. `own_cuts`: the pedal keeps
+// cuts for each EQ block (1.3.68 and later); before, the preset's cuts are every EQ's. Returns that
+// block, or -1 when there is no room and nothing was changed but the cut bytes below.
+int tone_master_eq(orl_state_t *st, const master_eq_t *eq, uint16_t keep, bool own_cuts);
 
 // The pedal keeps Amp 1's Input and block 5's first three settings twice, and plays the second copy
 // after every preset change. Here the blocks count: take the copy over from a preset that comes from

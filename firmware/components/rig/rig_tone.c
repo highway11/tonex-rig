@@ -80,14 +80,72 @@ void tone_tempo(orl_state_t *st, const tone_tempo_t *tempo)
     }
 }
 
-// Equal bands pass the signal unchanged (fx_process_eq in fx.c); Presence does so at 42.
-const uint8_t MASTER_FLAT[MASTER_BANDS] = { 64, 64, 64, 42 };
+// The 5-band layout OpenRig starts from (settings::eq_start "p5"): 80 Hz low shelf, 250, 800 and
+// 2400 Hz bells, 6.5 kHz high shelf; the other five bands where the 10-band one has them.
+const master_eq_t MASTER_FLAT = {
+    .ext = { 25, 64, 24,  46, 64, 42,  68, 64, 42,  88, 64, 42,  106, 64, 24,
+             72, 64, 50,  85, 64, 50,  97, 64, 50,  110, 64, 50,  123, 64, 50,
+             64, EQ_VALID | EQ_PARAM5 | EQ_LOW_SHELF | EQ_HIGH_SHELF },
+    .cut = { 0, 127 },
+};
 
-float master_eq_db(int band, uint8_t value)
+bool master_eq_flat(const master_eq_t *eq)
 {
-    float n = value / 127.0f;
-    float gain = band == 3 ? 0.5f + n * 1.5f : n <= 0.5f ? 0.25f + n * 1.5f : 1.0f + (n - 0.5f) * 3.0f;
-    return 20.0f * log10f(gain);
+    for (int i = 0; i < MASTER_BANDS; i++) if (eq->ext[i * 3 + 1] != 64) return false;
+    return eq->ext[30] == 64 && eq->cut[0] == 0 && eq->cut[1] == 127;
+}
+
+void master_eq_level(master_eq_t *eq)
+{
+    for (int i = 0; i < MASTER_BANDS; i++) eq->ext[i * 3 + 1] = 64;
+    eq->ext[30] = 64;
+    eq->cut[0] = 0;
+    eq->cut[1] = 127;
+}
+
+void master_eq_clean(master_eq_t *eq)
+{
+    for (size_t i = 0; i < sizeof(*eq); i++) ((uint8_t *)eq)[i] &= 0x7F;
+    eq->ext[31] = (eq->ext[31] & (EQ_LOW_SHELF | EQ_HIGH_SHELF)) | EQ_PARAM5 | EQ_VALID;
+    eq->slopes &= 0x0F;
+}
+
+float master_band_db(uint8_t gain)                       // eq_cc_to_db in fx.c
+{
+    return gain == 64 ? 0.0f : (gain - 64) * 12.0f / (gain < 64 ? 64 : 63);
+}
+
+float master_band_hz(uint8_t freq) { return 20.0f * powf(1000.0f, freq / 127.0f); }
+
+static uint8_t to_freq(float hz) { return (uint8_t)lroundf(log10f(hz / 20.0f) / 3.0f * 127.0f); }
+
+static uint8_t to_gain(float db)
+{
+    db = db < -12 ? -12 : db > 12 ? 12 : db;
+    return (uint8_t)lroundf(64 + db * (db < 0 ? 64 : 63) / 12.0f);
+}
+
+// The old master EQ was the 3-Band EQ (fx_process_eq's tone stack): shelves near 180 Hz and 2.5 kHz,
+// presence above about 4.6 kHz. Close enough: a low shelf, two wide bells and a high shelf.
+void master_eq_from_old(const uint8_t old[4], master_eq_t *eq)
+{
+    *eq = MASTER_FLAT;
+    static const uint8_t FLAT[4] = { 64, 64, 64, 42 };
+    if (!memcmp(old, FLAT, 4)) return;
+    float db[4];
+    for (int i = 0; i < 4; i++) {
+        const float n = (old[i] & 0x7F) / 127.0f;
+        db[i] = 20.0f * log10f(i == 3 ? 0.5f + n * 1.5f : n <= 0.5f ? 0.25f + n * 1.5f : 1.0f + (n - 0.5f) * 3.0f);
+    }
+    static const struct { uint8_t band, old; float hz; uint8_t q; } MAP[] = {
+        { 0, 0, 180, 24 }, { 2, 1, 670, 9 }, { 3, 2, 3000, 9 }, { 4, 3, 5000, 24 },
+    };
+    for (size_t i = 0; i < sizeof(MAP) / sizeof(MAP[0]); i++) {
+        uint8_t *b = eq->ext + MAP[i].band * 3;
+        b[0] = to_freq(MAP[i].hz);
+        b[1] = to_gain(db[MAP[i].old]);
+        b[2] = MAP[i].q;
+    }
 }
 
 static bool on_a_knob(const orl_state_t *st, int block)      // the pedal's own knobs: { block, setting } pairs
@@ -97,25 +155,46 @@ static bool on_a_knob(const orl_state_t *st, int block)      // the pedal's own 
     return false;
 }
 
-int tone_master_eq(orl_state_t *st, const uint8_t eq[MASTER_BANDS], uint16_t keep)
+int tone_master_eq(orl_state_t *st, const master_eq_t *eq, uint16_t keep, bool own_cuts)
 {
     // Least missed first. Block 5 last: the pedal's Bass, Mid and Treble knobs write to it.
     static const uint8_t TRY[] = { 10, 11, 6, 1, 9, 0, 2, 8, 7, 5 };
-    // The low and high cut belong to every EQ in the preset: ours would apply them once more.
-    if (st->b[ORL_ST_EQ_CUT] != 0 || st->b[ORL_ST_EQ_CUT + 1] != 127) return -1;
+    uint8_t *const b0 = st->b;
+    b0[ORL_ST_CUT_BLOCK] = ORL_NO_BLOCK, b0[ORL_ST_CUT_LO] = 0, b0[ORL_ST_CUT_HI] = 127, b0[ORL_ST_CUT_SLOPES] = 0;
+    // Other EQs that can play: one with bands would play ours (one set per preset); before 1.3.68 one
+    // with cuts would put them on ours, and ours on it.
+    bool other = false;
+    for (int b = 0; b < ORL_BLOCKS; b++) {
+        const uint8_t *fx = orl_fx_c(st, b);
+        if (tone_category(b, fx[1]) != FX_EQ || !(fx[0] || keep >> FX_EQ & 1)) continue;
+        if ((fx[1] & 7) >= 4) return -1;
+        other = true;
+    }
+    const bool cuts = eq->cut[0] != 0 || eq->cut[1] != 127;
+    if (!own_cuts && other && (cuts || b0[ORL_ST_EQ_CUT] != 0 || b0[ORL_ST_EQ_CUT + 1] != 127)) return -1;
     for (size_t i = 0; i < sizeof(TRY); i++) {
         const int b = TRY[i];
-        uint8_t *fx = orl_fx(st, b), *order = st->b + ORL_ST_ORDER;
+        uint8_t *fx = orl_fx(st, b), *order = b0 + ORL_ST_ORDER;
         if (fx[0] || keep >> tone_category(b, fx[1]) & 1 || on_a_knob(st, b)) continue;
         uint8_t *at = memchr(order, b, ORL_BLOCKS);
         if (!at) continue;
         memmove(at, at + 1, order + ORL_BLOCKS - 1 - at);
         order[ORL_BLOCKS - 1] = b;
-        fx[0] = memcmp(eq, MASTER_FLAT, MASTER_BANDS) != 0;
-        fx[1] = FX_EQ << 3;
-        memcpy(fx + 2, eq, MASTER_BANDS);
-        st->b[ORL_ST_LANES + b] = 3;                         // after the two amp paths merge
-        st->b[ORL_ST_TEMPO_DIV + b] = 0;
+        fx[0] = !master_eq_flat(eq);
+        fx[1] = FX_EQ << 3 | 6;                              // Param EQ 5/10; its four knobs do nothing
+        memset(fx + 2, 64, 4);
+        memcpy(b0 + ORL_ST_EQ_EXT, eq->ext, 32);
+        b0[ORL_ST_LANES + b] = 3;                            // after the two amp paths merge
+        b0[ORL_ST_TEMPO_DIV + b] = 0;
+        if (b == 5 || !own_cuts) {                           // the preset's cuts, slopes in fx_tone's flags
+            memcpy(b0 + ORL_ST_EQ_CUT, eq->cut, 2);
+            uint8_t *flags = b0 + ORL_ST_FX_TONE + 4;
+            *flags = (uint8_t)((*flags & ~0x3C) | (eq->slopes & 3) << 2 | (eq->slopes >> 2 & 3) << 4);
+        } else if (cuts) {
+            b0[ORL_ST_CUT_BLOCK] = (uint8_t)b;
+            memcpy(b0 + ORL_ST_CUT_LO, eq->cut, 2);
+            b0[ORL_ST_CUT_SLOPES] = eq->slopes & 0x0F;
+        }
         return b;
     }
     return -1;

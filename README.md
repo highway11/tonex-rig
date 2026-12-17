@@ -74,7 +74,8 @@ The songs and sounds shown are examples.
 - Delays follow the song's tempo. Tap tempo is on a switch.
 - Hold a button on the touchscreen to adjust that part or effect with sliders. Keep the change for
   this part, the whole song, or everywhere the sound is used.
-- Master volume (the pedal's own knob) and a master EQ.
+- Master volume (the pedal's own knob) and a master EQ on every sound: OpenRig's 5-band parametric with
+  its own low and high cut, edited on a curve like the sound editor's EQ (gains on the touchscreen too).
 - Tuner (hold NEXT).
 
 **Web page** (the controller's own WiFi, or your home network at `http://tonex.local`)

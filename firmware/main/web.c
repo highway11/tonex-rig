@@ -185,12 +185,21 @@ static esp_err_t post_play(httpd_req_t *r)
     return done(r);
 }
 
-static esp_err_t post_master(httpd_req_t *r)             // one band of the master EQ, or band -1 = flat
+static esp_err_t post_master(httpd_req_t *r)             // the whole master EQ: master_eq_t as hex
 {
     if (!allowed(r)) return ESP_FAIL;
-    const int band = query_int(r, "band", -2), value = query_int(r, "value", -1);
-    if (band < -1 || band >= MASTER_BANDS || (band >= 0 && (value < 0 || value > 127))) return fail(r, BAD, "The page sent nonsense");
-    stage_master_set(band, (uint8_t)value);
+    char *b = body(r, MASTER_LEN * 2 + 2);
+    master_eq_t eq;
+    uint8_t *d = (uint8_t *)&eq;
+    bool ok = b && strlen(b) == MASTER_LEN * 2 && strspn(b, "0123456789abcdef") == MASTER_LEN * 2;
+    for (int i = 0; ok && i < MASTER_LEN; i++) {
+        const char two[3] = { b[i * 2], b[i * 2 + 1], 0 };
+        d[i] = (uint8_t)strtoul(two, NULL, 16);
+        ok = d[i] <= 127;
+    }
+    free(b);
+    if (!ok) return fail(r, BAD, "The page sent nonsense");
+    stage_master_set(&eq);
     return done(r);
 }
 

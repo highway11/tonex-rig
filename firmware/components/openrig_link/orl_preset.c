@@ -165,6 +165,16 @@ size_t orl_clear_eq_cut(uint8_t slot, uint8_t block, uint8_t *cmd, uint8_t *p, u
     return 5;
 }
 
+size_t orl_eq_cut_msg(const orl_state_t *s, uint8_t slot, uint8_t *cmd, uint8_t *p, uint8_t *ack)
+{
+    const uint8_t blk = s->b[ORL_ST_CUT_BLOCK];
+    if (blk >= 12 || blk == 3 || blk == 4 || blk == 5) return 0;  // 5 keeps its cuts in the settings
+    *cmd = 0x5B, *ack = 0x4E;
+    p[0] = slot, p[1] = blk, p[2] = s->b[ORL_ST_CUT_LO] & 0x7F, p[3] = s->b[ORL_ST_CUT_HI] & 0x7F;
+    p[4] = s->b[ORL_ST_CUT_SLOPES] & 0x0F;
+    return 5;
+}
+
 bool orl_parse_assets(const uint8_t *m, size_t len, orl_asset_t out[ORL_KINDS])
 {
     if (len < 8 || m[4] != 0x1E) return false;

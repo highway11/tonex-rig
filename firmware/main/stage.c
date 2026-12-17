@@ -69,7 +69,8 @@ static bool s_held[SONG_BUTTONS];
 static uint16_t s_tw_song;               // 0 = none
 static uint8_t s_tw_part, s_tweaks;
 static tweak_t s_tweak[TWEAKS_MAX];
-static uint8_t s_master[MASTER_BANDS];
+static master_eq_t s_master;
+static bool s_own_cuts = true;          // the pedal keeps cuts for each EQ block (1.3.68 and later)
 
 // The sound open in the web page's editor. While heard it plays instead of the part we are on.
 // solo: 1 or 2 = only path A or B is heard, in the centre (the page's audition). Only what plays has it:
@@ -177,7 +178,7 @@ static const tone_t *resolve(const song_t *s, int part, bool current, orl_state_
     if (t) {
         const tone_tempo_t tempo = tempo_of(s, current);
         tone_tempo(out, &tempo);
-        const int eq = tone_master_eq(out, s_master, switched(s));
+        const int eq = tone_master_eq(out, &s_master, switched(s), s_own_cuts);
         if (current && part == s_part) s_eq_block = eq;
         tone_knobs_out(out);
     }
@@ -205,6 +206,14 @@ static void sync_live(const orl_state_t *want)
     if (take(want, ORL_ST_MTAP, 44)) {
         orl_live_settings(want, 6);
         orl_live_settings(want, 7);
+    }
+    // The master EQ's own cuts (1.3.68 and later), off first where they were if it moved
+    const uint8_t was_cut = s_programmed.b[ORL_ST_CUT_BLOCK], cut = want->b[ORL_ST_CUT_BLOCK];
+    if (take(want, ORL_ST_CUT_BLOCK, 3) | take(want, ORL_ST_CUT_SLOPES, 1)) {
+        if (was_cut != ORL_NO_BLOCK && was_cut != cut) orl_live_eq_cut(was_cut, 0, 127, 0);
+        if (cut != ORL_NO_BLOCK) {
+            orl_live_eq_cut(cut, want->b[ORL_ST_CUT_LO], want->b[ORL_ST_CUT_HI], want->b[ORL_ST_CUT_SLOPES]);
+        }
     }
     for (int b = 0; b < ORL_BLOCKS; b++) {
         const uint8_t *w = orl_fx_c(want, b);
@@ -591,21 +600,21 @@ void stage_part_reset(void)
     unlock();
 }
 
-void stage_master(uint8_t eq[MASTER_BANDS], bool *fits)
+void stage_master(master_eq_t *eq, bool *fits)
 {
     lock();
     const song_t *s = stage_song();
     orl_state_t st;
-    memcpy(eq, s_master, MASTER_BANDS);
-    *fits = !s || !tweaked(s, s_part, &st) || tone_master_eq(&st, s_master, switched(s)) >= 0;
+    *eq = s_master;
+    *fits = !s || !tweaked(s, s_part, &st) || tone_master_eq(&st, &s_master, switched(s), s_own_cuts) >= 0;
     unlock();
 }
 
-void stage_master_set(int band, uint8_t value)
+void stage_master_set(const master_eq_t *eq)
 {
     lock();
-    if (band < 0) memcpy(s_master, MASTER_FLAT, sizeof(s_master));
-    else if (band < MASTER_BANDS && value <= 127) s_master[band] = value;
+    s_master = *eq;
+    master_eq_clean(&s_master);
     s_master_dirty = true;
     s_master_at = esp_timer_get_time();
     update_live();
@@ -721,13 +730,16 @@ esp_err_t stage_library_set(const char *json, uint32_t *rev)
 char *stage_now(void)
 {
     stage_view_t v;
-    uint8_t eq[MASTER_BANDS];
+    master_eq_t eq;
     bool fits;
+    char hex[MASTER_LEN * 2 + 1];
     stage_view(&v);
-    stage_master(eq, &fits);
+    stage_master(&eq, &fits);
+    for (int i = 0; i < MASTER_LEN; i++) snprintf(hex + i * 2, 3, "%02x", ((const uint8_t *)&eq)[i]);
     cJSON *o = cJSON_CreateObject();
     lock();
     const song_t *s = stage_song();
+    cJSON_AddNumberToObject(o, "eqBlock", fits ? s_eq_block : -1);     // where the master EQ plays
     cJSON_AddNumberToObject(o, "rev", s_rev);
     cJSON_AddNumberToObject(o, "set", s_set);
     cJSON_AddNumberToObject(o, "pos", s_pos);
@@ -744,7 +756,7 @@ char *stage_now(void)
     if (link.link == ORL_READY) snprintf(fw, sizeof(fw), "%d.%d.%d", link.ping.fw[0], link.ping.fw[1], link.ping.fw[2]);
     cJSON_AddStringToObject(o, "pedal", fw);
     cJSON_AddStringToObject(o, "note", v.note);
-    cJSON_AddItemToObject(o, "eq", cJSON_CreateIntArray((const int[]){ eq[0], eq[1], eq[2], eq[3] }, MASTER_BANDS));
+    cJSON_AddStringToObject(o, "eq", hex);                   // master_eq_t
     cJSON_AddBoolToObject(o, "eqFits", fits);
     // The pedal's volume, 0-127: the page's level column takes it out of what it measures
     if (link.link == ORL_READY && link.params.known) cJSON_AddNumberToObject(o, "volume", link.params.volume);
@@ -1330,6 +1342,9 @@ static esp_err_t look_at_pedal(void)
         unlock();
         return ESP_OK;
     }
+    lock();
+    s_own_cuts = orl_fw(fw) != ORL_FW_60;
+    unlock();
     ESP_RETURN_ON_ERROR(orl_request(ORL_READ, 0x2A, NULL, 0, ORL_RX_PRESETS, -1, 0, reply, NULL), TAG, "names");
     orl_get_status(&st);
     bool autosave = false;
@@ -1468,8 +1483,7 @@ static void save_if_due(void)
         at[1] = s_pos;
     }
     const bool master = s_master_dirty && now - s_master_at > SAVE_AFTER_US;
-    uint8_t eq[MASTER_BANDS];
-    memcpy(eq, s_master, sizeof(eq));
+    const master_eq_t eq = s_master;
     if (master) s_master_dirty = false;
     s_saving = json || moved || master;
     unlock();
@@ -1491,7 +1505,7 @@ static void save_if_due(void)
         }
     }
     if (moved) save_blob("at", at, sizeof(at));        // to carry on here after a restart
-    if (master) save_blob("master", eq, sizeof(eq));
+    if (master) save_blob("master_eq", &eq, sizeof(eq));
     s_saving = false;
 }
 
@@ -1542,15 +1556,21 @@ esp_err_t stage_start(void)
     if (s_job) s_job->buf = heap_caps_malloc(ORL_ASSET_MAX, MALLOC_CAP_SPIRAM);
     ESP_RETURN_ON_FALSE(s_mux && s_slot_st && s_found && s_ref && s_job && s_job->buf, ESP_ERR_NO_MEM, TAG, "memory");
 
-    memcpy(s_master, MASTER_FLAT, sizeof(s_master));
+    s_master = MASTER_FLAT;
     int at[2] = { lib.sets ? 0 : -1, 0 };
     size_t n = sizeof(at);
     nvs_handle_t h;
     if (nvs_open("rig", NVS_READONLY, &h) == ESP_OK) {
         nvs_get_blob(h, "at", at, &n);
-        uint8_t eq[MASTER_BANDS];
+        master_eq_t eq;
+        uint8_t old[4];
         n = sizeof(eq);
-        if (nvs_get_blob(h, "master", eq, &n) == ESP_OK && n == sizeof(eq)) memcpy(s_master, eq, sizeof(eq));
+        if (nvs_get_blob(h, "master_eq", &eq, &n) == ESP_OK && n == sizeof(eq)) {
+            s_master = eq;
+            master_eq_clean(&s_master);
+        } else if ((n = sizeof(old), nvs_get_blob(h, "master", old, &n)) == ESP_OK && n == sizeof(old)) {
+            master_eq_from_old(old, &s_master);              // 3.13 and before: the 3-band master EQ
+        }
         nvs_close(h);
     }
     stage_goto(at[0], at[1]);

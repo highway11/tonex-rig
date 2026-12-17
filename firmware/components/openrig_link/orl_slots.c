@@ -116,7 +116,11 @@ esp_err_t orl_slot_write(uint8_t slot, const orl_slot_write_t *w)
     orl_status_t st;
     orl_get_status(&st);
     const orl_fw_t fw = orl_fw(st.ping.fw);
-    if (fw == ORL_FW_68 || fw == ORL_FW_73) ESP_RETURN_ON_ERROR(reset_extras(slot), TAG, "slot %d", slot + 1);
+    if (fw == ORL_FW_68 || fw == ORL_FW_73) {
+        ESP_RETURN_ON_ERROR(reset_extras(slot), TAG, "slot %d", slot + 1);
+        n = orl_eq_cut_msg(w->state, slot, &cmd, p, &ack);         // the master EQ's cuts, in its own block
+        if (n) ESP_RETURN_ON_ERROR(orl_request(ORL_SLOT, cmd, p, n, ack, 5, slot, s_reply, NULL), TAG, "EQ cut");
+    }
     // So the session knows at once that this slot can be selected.
     return orl_request(ORL_READ, 0x01, NULL, 0, ORL_RX_PING, -1, 0, s_reply, NULL);
 }

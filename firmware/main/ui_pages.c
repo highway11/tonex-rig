@@ -12,7 +12,7 @@ static lv_obj_t *s_on;                   // the panel s_page belongs to
 static int s_block;
 static bool s_unsaved;                   // what the open page shows
 static uint32_t s_where;
-static lv_obj_t *s_volume, *s_value[5], *s_info;
+static lv_obj_t *s_volume, *s_value[MASTER_BANDS + 1], *s_info;
 
 #define VOLUME MASTER_BANDS              // row number of the volume slider
 
@@ -31,8 +31,8 @@ static void opened(int page)
 static void show_value(int row, int v)
 {
     if (s_page == MASTER && row < MASTER_BANDS) {
-        int tenths = (int)(master_eq_db(row, v) * 10 + (master_eq_db(row, v) < 0 ? -0.5f : 0.5f));
-        if (tenths >= -1 && tenths <= 1) tenths = 0;         // "flat" is off by less than 0.1 dB
+        const float db = master_band_db((uint8_t)v);
+        const int tenths = (int)(db * 10 + (db < 0 ? -0.5f : 0.5f));
         lv_label_set_text_fmt(s_value[row], "%s%d.%d dB", tenths < 0 ? "-" : tenths > 0 ? "+" : "", LV_ABS(tenths) / 10, LV_ABS(tenths) % 10);
     } else {
         lv_label_set_text_fmt(s_value[row], "%d%%", (v * 100 + 63) / 127);
@@ -190,40 +190,57 @@ static void on_master(lv_event_t *e)
 {
     const int v = lv_slider_get_value(lv_event_get_target(e));
     show_value(DATA(e), v);
-    if (DATA(e) == VOLUME) orl_volume(v);
-    else stage_master_set(DATA(e), v);
+    if (DATA(e) == VOLUME) {
+        orl_volume(v);
+        return;
+    }
+    master_eq_t eq;
+    bool fits;
+    stage_master(&eq, &fits);
+    eq.ext[DATA(e) * 3 + 1] = (uint8_t)v;
+    stage_master_set(&eq);
 }
 
 static void on_flat(lv_event_t *e)
 {
     (void)e;
-    stage_master_set(-1, 0);
+    master_eq_t eq;
+    bool fits;
+    stage_master(&eq, &fits);
+    master_eq_level(&eq);
+    stage_master_set(&eq);
     page_master();
 }
 
+// The gain of each band, named by its frequency. The rest (frequencies, widths, shapes, cuts) on the web page.
 void page_master(void)
 {
-    static const char *const NAME[] = { "Bass", "Mid", "Treble", "Presence" };
-    uint8_t eq[MASTER_BANDS];
+    master_eq_t eq;
     bool fits;
+    char name[32];
     orl_status_t st;
     orl_get_status(&st);
-    stage_master(eq, &fits);
+    stage_master(&eq, &fits);
     lv_obj_t *p = ui_panel("Volume and EQ for every song");
     opened(MASTER);
-    s_volume = slider(p, 90, "Volume", VOLUME, st.params.volume, on_master);
+    s_volume = slider(p, 86, "Volume", VOLUME, st.params.volume, on_master);
     if (!st.params.known || !st.params.one_volume) {
         lv_obj_add_state(s_volume, LV_STATE_DISABLED);
         lv_obj_clear_flag(s_volume, LV_OBJ_FLAG_CLICKABLE);
         lv_label_set_text(s_value[VOLUME], "-");
     }
-    for (int i = 0; i < MASTER_BANDS; i++) slider(p, 154 + 62 * i, NAME[i], i, eq[i], on_master);
+    for (int i = 0; i < MASTER_BANDS; i++) {
+        const float hz = master_band_hz(eq.ext[i * 3]);
+        if (hz < 1000) snprintf(name, sizeof(name), "%d Hz", (int)(hz + 0.5f));
+        else snprintf(name, sizeof(name), "%d.%d kHz", (int)(hz / 100 + 0.5f) / 10, (int)(hz / 100 + 0.5f) % 10);
+        slider(p, 140 + 54 * i, name, i, eq.ext[i * 3 + 1], on_master);
+    }
     ui_button(p, "EQ flat", LV_ALIGN_BOTTOM_LEFT, 12, -10, on_flat, 0, NULL);
     s_info = ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_BOTTOM_LEFT, 156, -28, 630);
     lv_label_set_text(s_info, !st.params.known ? "No pedal connected"
                             : !st.params.one_volume ? "Volume is set per preset in OpenRig, so there is no master volume."
-                            : !fits ? "No free effect block in this part: the EQ doesn't reach it."
-                            : "The volume is the same one as the pedal's knob.");
+                            : !fits ? "No room in this part (no free effect block, or its own band EQ): the EQ doesn't reach it."
+                            : "Volume is the pedal's knob. Frequencies, widths and cuts: on the web page.");
 }
 
 // ---- WiFi

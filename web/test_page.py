@@ -987,22 +987,47 @@ def test_wide_master_eq(wide):
     master = page.locator("button.node", has_text="Master EQ")
     expect(master).to_contain_text("Flat")
     master.click()
-    slide(page, "Treble", 80)
-    slide(page, "Bass", 50)
+    graph = page.locator(".eqbox")
+    expect(graph.locator("svg circle")).to_have_count(5)            # OpenRig's 5-band parametric, its handles
+    expect(graph.locator(".spec-out")).to_have_count(1)             # the spectrum of the block it plays in
+    assert dev.S["spec_block"] == 10
+    page.get_by_role("button", name="Edit band 1").click()
+    slide(page, "Band 1 gain", 90)
     expect(master).to_contain_text("On")
     page.wait_for_timeout(300)
-    assert dev.S["eq"] == [50, 64, 80, 42] and heard(page) == before and dots(page) == []
+    eq = bytes.fromhex(dev.S["eq"])
+    assert eq[1] == 90 and eq[3:] == bytes.fromhex(dev.MASTER_FLAT)[3:] and heard(page) == before and dots(page) == []
+    page.get_by_role("button", name="Edit band 3").click()          # dragged: higher and louder
+    x, y = centre(page.locator(".eqbox svg circle").last)
+    page.mouse.move(x, y)
+    page.mouse.down()
+    for i in range(1, 9):
+        page.mouse.move(x + 60 * i / 8, y - 40 * i / 8)
+    page.mouse.up()
+    page.wait_for_timeout(300)
+    eq = bytes.fromhex(dev.S["eq"])
+    assert eq[6] > 68 and eq[7] > 70
+    expect(page.get_by_role("slider", name="Band 3 gain")).to_have_value(str(eq[7]))
+    slide(page, "Low cut", 40)                                       # its own cuts, with their slopes
+    page.get_by_role("combobox", name="Low cut slope").select_option("3")
+    slide(page, "High cut", 100)
+    page.wait_for_timeout(300)
+    eq = bytes.fromhex(dev.S["eq"])
+    assert eq[32:35] == bytes([40, 100, 3])
+    assert page.evaluate("response(masterSrc)(30)") < -6             # the curve shows the low cut
     page.screenshot(path=OUT / "desk_master.png")
-    dev.S["eq"][1] = 90                                            # on the touchscreen
-    expect(page.get_by_role("slider", name="Mid")).to_have_value("90")
+    page.get_by_role("button", name="Edit band 2").click()
+    dev.S["eq"] = (eq[:4] + bytes([100]) + eq[5:]).hex()            # band 2 on the touchscreen
+    expect(page.get_by_role("slider", name="Band 2 gain")).to_have_value("100")
     dev.S["fits"] = False
-    expect(page.get_by_text("doesn't reach it")).to_be_visible()
+    expect(page.get_by_text("doesn't reach this sound")).to_be_visible()
     expect(master).to_contain_text("No room")
-    slide(page, "Presence", 60)
     page.get_by_role("button", name="Make the master EQ flat").click()
     expect(master).to_contain_text("Flat")
     page.wait_for_timeout(300)
-    assert dev.S["eq"] == [64, 64, 64, 42]
+    eq = bytes.fromhex(dev.S["eq"])
+    assert all(eq[i * 3 + 1] == 64 for i in range(5)) and eq[30] == 64 and eq[32:34] == bytes([0, 127])
+    assert eq[6] > 68 and eq[34] == 3                                # the bands stay where they are
 
 
 def test_wide_for_one_part(wide):
@@ -1056,9 +1081,9 @@ def test_wide_eq(wide):
     pick(page, "Lead Boost")
     tile(page, 5).locator(".face").click()                         # the EQ, a tone stack: its curve over the knobs
     expect(page.locator(".eqbox svg path")).to_have_count(2)
-    flat = page.evaluate("[100, 1000, 5000].map(response(5))")
+    flat = page.evaluate("[100, 1000, 5000].map(response(soundEq(5)))")
     page.get_by_role("slider", name="Treble").fill("127")
-    assert page.evaluate("response(5)(5000)") > flat[2] + 3        # the curve follows the knob
+    assert page.evaluate("response(soundEq(5))(5000)") > flat[2] + 3        # the curve follows the knob
     graph = page.locator(".eqbox")                                  # the live spectrum of what goes in and out
     expect(graph.locator(".spec-in")).to_have_count(1)
     expect(graph.locator(".spec-out")).to_have_count(1)
@@ -1085,7 +1110,7 @@ def test_wide_eq(wide):
     st = heard(page)
     assert st[151 + 3] > 68 and st[151 + 4] > 70                   # higher and louder
     expect(page.get_by_role("slider", name="Band 2 gain")).to_have_value(str(st[151 + 4]))
-    assert abs(page.evaluate(f"response(5)(bandHz({st[154]}))") - page.evaluate(f"ccDb({st[155]})")) < 0.6
+    assert abs(page.evaluate(f"response(soundEq(5))(bandHz({st[154]}))") - page.evaluate(f"ccDb({st[155]})")) < 0.6
     q = st[151 + 5]
     x, y = centre(page.locator(".eqbox svg circle").last)
     page.mouse.move(x, y)
@@ -1112,7 +1137,7 @@ def test_wide_eq(wide):
     page.get_by_role("slider", name="EQ level").fill("64")
     page.get_by_role("slider", name="Low cut", exact=True).fill("0")
     page.get_by_role("slider", name="High cut", exact=True).fill("127")
-    assert abs(page.evaluate("response(5)(1000)") - 100 * 0 - (100 - 64) * 12 / 63) < 0.05
+    assert abs(page.evaluate("response(soundEq(5))(1000)") - 100 * 0 - (100 - 64) * 12 / 63) < 0.05
     page.screenshot(path=OUT / "wide_eq_graphic.png")
     page.get_by_role("button", name="Every band and the EQ level to 0 dB").click()
     assert all(heard(page)[151 + i * 3 + 1] == 64 for i in range(10))

@@ -63,8 +63,8 @@ void stage_part_reset(void);                                 // drop the part's 
 int  stage_box_block(int box);                               // the effect a button switches; -1 = none
 
 // The master EQ on everything. Kept over a restart.
-void stage_master(uint8_t eq[MASTER_BANDS], bool *fits);     // fits: the part playing has room for it
-void stage_master_set(int band, uint8_t value);              // band -1 = flat
+void stage_master(master_eq_t *eq, bool *fits);              // fits: the part playing has room for it
+void stage_master_set(const master_eq_t *eq);
 
 // ---- for the web page
 // The whole library apart from the tones' contents. `rev` goes up with every change made anywhere.

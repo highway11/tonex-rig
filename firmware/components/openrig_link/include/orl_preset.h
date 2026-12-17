@@ -35,6 +35,17 @@ enum {
     ORL_ST_MOTION     = 267,     // 0 = the pedal's default (25%)
 };
 #define ORL_LIB_MARK 3
+// Only in a state worked out to play, never in one the library keeps: the cuts of one EQ block other
+// than 5, which 1.3.68 and later keep apart (0x5B, after the settings). In bytes that hold the slot
+// number and "capture loaded" flags in what the pedal sends, and that no message sends back.
+// tone_key leaves them out: they are put right live (orl_live_eq_cut) whenever a slot plays.
+enum {
+    ORL_ST_CUT_BLOCK  = 0,       // ORL_NO_BLOCK: none
+    ORL_ST_CUT_LO     = 1,       // 0 = off
+    ORL_ST_CUT_HI     = 2,       // 127 = off
+    ORL_ST_CUT_SLOPES = 125,     // bits 0-1 low, 2-3 high
+};
+#define ORL_NO_BLOCK 0x7F
 typedef struct { uint8_t b[ORL_STATE_LEN]; } orl_state_t;
 void orl_lib_layout(orl_state_t *s);
 
@@ -88,6 +99,8 @@ size_t orl_reset_msg(uint8_t slot, int i, uint8_t *cmd, uint8_t *payload, uint8_
 // Returns how many blocks, -1 for a reply that isn't one.
 int orl_parse_eq_cuts(const uint8_t *m, size_t len, uint8_t slot, uint8_t blocks[3]);
 size_t orl_clear_eq_cut(uint8_t slot, uint8_t block, uint8_t *cmd, uint8_t *payload, uint8_t *ack);
+// Then the state's own (ORL_ST_CUT_BLOCK), to the slot or with ORL_PLAYING live: 0 when it has none.
+size_t orl_eq_cut_msg(const orl_state_t *s, uint8_t slot, uint8_t *cmd, uint8_t *payload, uint8_t *ack);
 
 // Captures and IRs. kind: 0 amp 1, 1 amp 2, 2 cab 1, 3 cab 2.
 #define ORL_KINDS        4

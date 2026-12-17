@@ -322,6 +322,11 @@ esp_err_t orl_live_settings(const orl_state_t *s, int i)
     return live(cmd, p, n);
 }
 
+esp_err_t orl_live_eq_cut(uint8_t block, uint8_t lo, uint8_t hi, uint8_t slopes)
+{
+    return live(0x5B, (const uint8_t[]){ ORL_PLAYING, block, lo, hi, slopes }, 5);
+}
+
 esp_err_t orl_volume(uint8_t value)
 {
     esp_err_t err = live(0x26, (const uint8_t[]){ ORL_P_VOLUME, value }, 2);

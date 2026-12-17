@@ -44,6 +44,8 @@ esp_err_t orl_block_on(uint8_t block, bool on);
 esp_err_t orl_block_param(uint8_t block, uint8_t index, uint8_t value);
 // orl_state_msg's message i (1, 3, 6 or 7) of `s`, for the preset playing.
 esp_err_t orl_live_settings(const orl_state_t *s, int i);
+// 1.3.68 and later: the low and high cut of one EQ block other than 5 (as ORL_ST_CUT_*)
+esp_err_t orl_live_eq_cut(uint8_t block, uint8_t lo, uint8_t hi, uint8_t slopes);
 
 // For the whole pedal, not a preset. None of these are written to the pedal's flash.
 esp_err_t orl_split(const uint8_t split[9]);       // of the sound playing, as in orl_state_t
