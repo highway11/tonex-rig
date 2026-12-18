@@ -22,6 +22,9 @@ How it works:
 - A device trades the six digits on the screen for a key, and sends that as `X-Key` with every request.
 - The page loads the whole library with its revision number and sends the whole library back. If the
   controller changed it meanwhile, it refuses (409) and the page loads the newer one.
+- A part's `tone` is a sound's id, left out to follow the sound for its kind (`roles`), or 65535 (`NO_SOUND`,
+  `TONE_NONE` in `rig_song.h`) for no sound yet. `order` in the library is the sounds' ids as the player sorted them;
+  the controller sends `tones` in that order, those not in it last.
 - The sound editor works on the preset's raw bytes as the pedal stores them, and sends the whole sound
   with every change. The controller (`stage_edit_*` in `stage.c`) checks it, then changes the playing
   sound directly where it can (settings, on/off, path levels, and with `orl_live_settings` the EQ bands and

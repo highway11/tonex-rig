@@ -1390,3 +1390,153 @@ def test_wide_levels_wait_for_the_eq(wide):
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     f, lv = page.locator(".flow").bounding_box(), page.locator(".levels").bounding_box()
     assert lv["y"] > f["y"] + f["height"] - 1
+
+
+# ---- deleting and sorting sounds, parts without a sound
+
+NONE = dev.NO_SOUND
+
+
+def parts():
+    return [p for s in dev.S["lib"]["songs"] for p in s["parts"]]
+
+
+def test_parts_without_a_sound(page):
+    own = [dict(p) for p in parts() if p.get("tone")]
+    total = len(parts())
+    assert 0 < len(own) < total
+    page.get_by_role("button", name="Sounds").click()
+    go = page.get_by_role("button", name="Take the sound off")
+    expect(go).to_have_text(f"Take the sound off {total - len(own)} parts")        # those with their own choice stay
+    page.get_by_label("Chosen for the part:").first.check()
+    expect(go).not_to_have_text(f"Take the sound off {total - len(own)} parts")
+    page.get_by_label("Chosen for the part:").first.uncheck()
+    go.scroll_into_view_if_needed()
+    page.screenshot(path=OUT / "take_off.png")
+    go.click()
+    saved(page)
+    assert [p for p in parts() if p.get("tone") != NONE] == own and len(parts()) == total
+    page.get_by_role("button", name="Songs", exact=True).click()
+    only = page.get_by_label("Only songs with parts without a sound")
+    rows = page.locator("li[data-song]")
+    only.check()
+    todo = [s for s in dev.S["lib"]["songs"] if any(p.get("tone") == NONE for p in s["parts"])]
+    expect(rows).to_have_count(len(todo))
+    page.screenshot(path=OUT / "songs_todo.png")
+    s = todo[0]
+    open_song(page, s["name"])
+    i = next(i for i, p in enumerate(s["parts"]) if p.get("tone") == NONE)
+    box, edit = page.get_by_label("Sound of ").nth(i), page.get_by_role("button", name="Edit the sound of").nth(i)
+    expect(box).to_have_value("none")
+    expect(edit).to_be_disabled()
+    page.screenshot(path=OUT / "song_todo.png")
+    box.select_option("Lead Boost")
+    expect(edit).to_be_enabled()
+    saved(page)
+    assert song(s["name"])["parts"][i]["tone"] == tone("Lead Boost")["id"]
+    box.select_option("none")
+    saved(page)
+    assert song(s["name"])["parts"][i]["tone"] == NONE
+
+
+def test_wide_delete_sound(wide):
+    page = wide
+    t = tone("Lead Boost")
+    uses = page.evaluate("usedBy(%d)" % t["id"])
+    others = page.evaluate("lib.songs.flatMap(s => s.parts.map(p => partSound(p)))")
+    pick(page, "Lead Boost")
+    tile(page, 2).locator(".led").click()                          # unsaved changes: they go too
+    heard(page)
+    page.screenshot(path=OUT / "desk_delete.png")
+    page.get_by_role("button", name="Delete this sound").click()
+    expect(page.get_by_text('"Lead Boost" is deleted')).to_be_visible()
+    assert f"{uses} parts use it" in page.asked[-1] and "every Lead part" in page.asked[-1]
+    expect(page.locator(".names li", has_text="Lead Boost")).to_have_count(0)
+    expect(page.get_by_role("heading", name="Sounds", level=1)).to_be_visible()
+    assert tone_gone("Lead Boost") and dots(page) == [] and page.evaluate("localStorage.getItem('drafts') || '{}'") == "{}"
+    now = page.evaluate("lib.songs.flatMap(s => s.parts.map(p => partSound(p) ?? null))")
+    assert now == [None if x == t["id"] else x for x in others] and sum(p.get("tone") == NONE for p in parts()) == uses
+    pick(page, "Ambient Stereo")                                   # the page goes on working
+
+
+def tone_gone(name):
+    return all(t["name"] != name for t in dev.S["tones"])
+
+
+def test_wide_delete_sound_refused(wide):
+    page = wide
+    pick(page, "Lead Boost")
+    page.evaluate("window.confirm = () => false")
+    page.get_by_role("button", name="Delete this sound").click()
+    page.wait_for_timeout(200)
+    expect(page.get_by_role("heading", name="Lead Boost", level=1)).to_be_visible()
+    assert tone("Lead Boost") and not any(p.get("tone") == NONE for p in parts())
+
+
+def drag_sound(page, name, to, below):
+    rows = page.locator(".names li")
+    a, b = rows.filter(has_text=name).first.bounding_box(), rows.filter(has_text=to).first.bounding_box()
+    y, end = a["y"] + a["height"] / 2, b["y"] + b["height"] * (0.9 if below else 0.1)
+    page.mouse.move(a["x"] + 60, y)
+    page.mouse.down()
+    for i in range(1, 11):
+        page.mouse.move(a["x"] + 60, y + (end - y) * i / 10)
+    page.mouse.up()
+
+
+def test_wide_sort_sounds(wide):
+    page = wide
+    names = lambda: [x.strip() for x in page.locator(".names li span").all_inner_texts()]
+    order = lambda: [next(t["name"] for t in dev.S["tones"] if t["id"] == i) for i in dev.S["lib"]["order"]]
+    was = names()
+    pick(page, was[1])
+    tile(page, 2).locator(".led").click()                          # sorting keeps the changes of the open sound
+    heard(page)
+    drag_sound(page, was[3], was[0], False)
+    want = [was[3], *was[:3], *was[4:]]
+    assert names() == want
+    saved(page)
+    assert order() == want
+    expect(page.get_by_role("heading", name=was[1], level=1)).to_be_visible()       # the drag's end isn't a click
+    assert dots(page) == [was[1]]
+    page.locator(".names button", has_text=was[-1]).first.click()  # a click still opens
+    expect(page.get_by_role("heading", name=was[-1], level=1)).to_be_visible()
+    drag_sound(page, want[0], want[-1], True)
+    want = [*want[1:], want[0]]
+    saved(page)
+    assert names() == want == order()
+    page.reload()
+    page.get_by_role("button", name="Sounds", exact=True).click()
+    expect(page.locator(".names li")).to_have_count(len(was))
+    assert names() == want
+    page.get_by_label("Search sounds").fill("test")                # among the found ones: next to its new neighbour
+    some = names()
+    assert len(some) > 2
+    drag_sound(page, some[-1], some[0], False)
+    saved(page)
+    rest = [x for x in want if x != some[-1]]
+    rest.insert(rest.index(some[0]), some[-1])
+    assert order() == rest
+
+
+def test_wide_parts_tooltip(wide):
+    page = wide
+    tip = page.locator("#tip")
+    count = lambda name: page.locator(".names li", has_text=name).first.locator("small")
+    count("LP Vox/Match").hover()                                  # the most used: all of it is on the screen
+    uses = page.evaluate("id => sorted().map(s => [s.name, s.parts.filter(p => partSound(p) === id).map(p => p.name)]).filter(x => x[1].length)",
+                         tone("LP Vox/Match")["id"])
+    expect(tip.locator("li")).to_have_count(len(uses))
+    assert tip.locator("li").all_text_contents() == [s + ", ".join(ps) for s, ps in uses]
+    box = tip.bounding_box()
+    assert box["y"] >= 0 and box["y"] + box["height"] <= 1100 and box["x"] + box["width"] <= 2048
+    page.screenshot(path=OUT / "desk_tip.png")
+    count("LP Vox/Match (5)").hover()
+    expect(tip).to_have_text("Not used by any part")
+    page.get_by_label("Search sounds").hover()
+    expect(tip).to_have_count(0)
+    count("Lead Boost").hover()
+    count("Lead Boost").click()                                    # opening it redraws the list
+    expect(page.get_by_role("heading", name="Lead Boost", level=1)).to_be_visible()
+    page.get_by_label("Search sounds").hover()
+    expect(tip).to_have_count(0)

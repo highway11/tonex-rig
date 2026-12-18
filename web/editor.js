@@ -250,7 +250,7 @@ function pathSettings() {                    // with two paths
 }
 const paths = () => h('div', {className: 'card'}, pathsPicker(), split()[0] ? pathSettings() : []);
 
-const partSound = p => (tone(p.tone) || tone(lib.roles[p.role]) || tone(lib.roles[0]) || {}).id;
+const partSound = p => p.tone === NO_SOUND ? undefined : (tone(p.tone) || tone(lib.roles[p.role]) || tone(lib.roles[0]) || {}).id;
 const usedBy = id => lib.songs.flatMap(s => s.parts.filter(p => partSound(p) === id)).length;
 const editing = () => ed && view.tab === 'edit';
 const unkept = () => editing() && ed.undo.length > 0 && !same(ed.saved, snapshot());

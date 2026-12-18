@@ -65,10 +65,26 @@ const draftUses = hash => Object.values(drafts).some(d => d.s.a.includes(hash));
 let seek = '', sideList, wanted = 0;         // wanted: being opened
 const isChanged = id => ed?.id === id ? !same(ed.saved, snapshot()) : !!drafts[id];
 const partsText = n => n ? `Used by ${n} ${n === 1 ? 'part' : 'parts'}` : 'Not used by any part';
+
+const TIP_ROWS = 24;                         // songs in a column
+let tip;                                     // which song parts use a sound, while the mouse is on its number
+function hideTip() { tip?.remove(); tip = null; }
+function showTip(at) {
+  hideTip();
+  const id = +at.closest('li').dataset.tone, r = at.getBoundingClientRect();
+  const rows = sorted().map(s => [s.name, s.parts.filter(p => partSound(p) === id).map(p => p.name)]).filter(x => x[1].length);
+  const cols = Math.max(1, Math.min(Math.ceil(rows.length / TIP_ROWS), Math.floor((innerWidth - r.right - 60) / 290)));
+  tip = h('div', {id: 'tip', role: 'tooltip'}, h('b', {}, partsText(usedBy(id))),
+    rows.length > 0 && h('ul', {style: `columns:${cols};width:${cols * 290}px`}, rows.map(([s, ps]) => h('li', {}, s, h('span', {}, ps.join(', '))))));
+  document.body.append(tip);
+  tip.style.left = r.right + 18 + 'px';
+  tip.style.top = Math.max(8, Math.min(r.top - 10, innerHeight - tip.offsetHeight - 8)) + 'px';
+}
 function fillSide() {
+  hideTip();
   sideList.replaceChildren(...tones.filter(t => lower(t.name).includes(lower(seek))).map(t =>
     h('li', {'data-tone': t.id}, h('button', {type: 'button', onclick: () => choose(t.id)}, h('span', {}, t.name), h('i', {title: 'Unsaved changes'}),
-      h('small', {title: partsText(usedBy(t.id))}, usedBy(t.id))))));
+      h('small', {title: '', onmouseenter: e => showTip(e.target), onmouseleave: hideTip}, usedBy(t.id))))));
   markSide();
 }
 function markSide() {
@@ -81,6 +97,45 @@ function markSide() {
     if (here) li.firstChild.setAttribute('aria-current', 'true'); else li.firstChild.removeAttribute('aria-current');
   }
 }
+function dragSounds(list) {                  // a sound dragged up or down keeps its new place, on the controller's screen too
+  list.addEventListener('pointerdown', e => {
+    const li = e.target.closest('li');
+    if (!li || e.button) return;
+    let moving = false;
+    const step = m => {
+      if (!moving && Math.abs(m.clientY - e.clientY) < 6) return;
+      moving = paused = true;
+      hideTip();
+      li.classList.add('drag');
+      const before = [...list.children].filter(x => x !== li).find(x => { const r = x.getBoundingClientRect(); return m.clientY < r.top + r.height / 2; }) || null;
+      if (before !== li.nextElementSibling) list.insertBefore(li, before);
+      const r = list.getBoundingClientRect();
+      if (m.clientY < r.top + 30) list.scrollTop -= 12;
+      if (m.clientY > r.bottom - 30) list.scrollTop += 12;
+    };
+    const end = () => {
+      removeEventListener('pointermove', step);
+      removeEventListener('pointerup', end);
+      removeEventListener('pointercancel', end);
+      if (!moving) return;
+      const stop = c => { c.stopPropagation(); c.preventDefault(); };                // the click that ends a drag
+      addEventListener('click', stop, true);
+      setTimeout(() => removeEventListener('click', stop, true));
+      paused = false;
+      const t = tone(+li.dataset.tone), place = x => x ? rest.findIndex(o => o.id === +x.dataset.tone) : -1;
+      const rest = tones.filter(x => x !== t), next = place(li.nextElementSibling), was = tones.map(x => x.id).join();
+      if (t) rest.splice(next >= 0 ? next : place(li.previousElementSibling) + 1, 0, t);           // a search shows only some: next to those
+      tones = rest;
+      fillSide();
+      if (tones.map(x => x.id).join() === was) return;
+      lib.order = tones.map(x => x.id);
+      edited(!editing());
+    };
+    addEventListener('pointermove', step);
+    addEventListener('pointerup', end);
+    addEventListener('pointercancel', end);
+  });
+}
 function choose(id) {
   if (wanted || !editing() || ed.id !== id) return openEditor(id);
   if (!ed.hear) { ed.hear = true; send(); render(); }
@@ -88,7 +143,8 @@ function choose(id) {
 function side() {
   const box = h('input', {type: 'search', placeholder: `Search ${tones.length} sounds`, value: seek, 'aria-label': 'Search sounds',
     oninput: () => { seek = box.value; fillSide(); }});
-  sideList = h('ul', {className: 'names'});
+  sideList = h('ul', {className: 'names', title: 'Drag a sound to sort the list'});
+  dragSounds(sideList);
   fillSide();
   return h('aside', {}, box, h('div', {className: 'cols'}, h('span', {}, 'Sound'), h('span', {}, 'Parts')), sideList, btn('Files and all sounds', () => show({tab: 'sounds'})));
 }
@@ -657,9 +713,10 @@ const compMeters = s => h('div', {className: 'compmeters'},
   h('div', {className: 'level', title: 'The level going into the compressor (peak)'}, h('span', {}, 'In'), meter(COMP_IN + s), meterNumber(COMP_IN + s)),
   h('div', {className: 'level', title: 'The level coming out of the compressor (peak): even picking shows as a steady Out'}, h('span', {}, 'Out'), meter(COMP_OUT + s), meterNumber(COMP_OUT + s)));
 
-function soundTitle(t) {                     // with a pencil to rename it
+function soundTitle(t) {                     // with a pencil to rename it, and Delete
   const name = h('h1', {}, t ? t.name : '?'), box = h('div', {className: 'row title'}, name);
-  const back = () => box.replaceChildren(name, pen);
+  const back = () => box.replaceChildren(name, pen, del);
+  const del = btn('Delete', () => deleteSound(t), 'del', 'Delete this sound', !t);
   const pen = btn('✎', () => {
     let done = false;
     const end = save => {                    // taking the field away makes it lose the focus too

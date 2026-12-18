@@ -22,13 +22,15 @@ typedef struct {
     tone_t    *tone;
     capture_t *capture;
     int        songs, sets, tones, captures;
-    uint16_t   role[ROLES];      // tone for parts without one of their own
+    uint16_t   role[ROLES];      // tone for parts that follow their role
+    uint16_t   order[MAX_TONES]; // tone ids as the player sorted them; 0 = nothing. Tones not in it come last
 } library_t;
 extern library_t lib;
 
 esp_err_t store_start(void);     // first start: fills the library from library/starter.*
 song_t *lib_song(uint16_t id);   // NULL if there is none
 tone_t *lib_tone(uint16_t id);
+void lib_tone_order(uint8_t at[MAX_TONES]);      // places in lib.tone, lib.tones of them, as the player sorted them
 
 char *store_songs_json(void);                    // free() it
 esp_err_t store_write_songs(const char *json);

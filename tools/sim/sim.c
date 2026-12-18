@@ -872,6 +872,14 @@ static int playing_part(void)
     return part;
 }
 
+static int s_part_box(int part)          // the button of a part of the song that is on
+{
+    btn_t b[SONG_BUTTONS];
+    song_buttons(stage_song(), b);
+    for (int i = 0; i < SONG_BUTTONS; i++) if (b[i].type == BTN_PART && b[i].arg == part) return i;
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const bool second = argc > 1 && !strcmp(argv[1], "again");
@@ -1321,7 +1329,49 @@ int main(int argc, char **argv)
     check_sound("new tone from the page");
     free(js);
     CHECK(stage_tone_rename(other, "Lead Boost") == ESP_ERR_INVALID_ARG && stage_tone_rename(other, "My Clean") == ESP_OK, "rename");
+    // The order the player gave them, then a part without a sound
+    uint8_t at[MAX_TONES];
+    const uint16_t last = lib.tone[lib.tones - 1].id, first = lib.tone[0].id;
+    memset(lib.order, 0, sizeof(lib.order));
+    lib.order[0] = last, lib.order[1] = 888, lib.order[2] = first, lib.order[3] = last;    // one that is gone, one twice
+    lib_tone_order(at);
+    CHECK(lib.tone[at[0]].id == last && lib.tone[at[1]].id == first && at[2] == 1 && at[lib.tones - 1] == lib.tones - 2, "sorted");
+    js = store_songs_json();
+    memset(lib.order, 0, sizeof(lib.order));
+    CHECK(store_replace_songs(js) && lib.order[0] == last && lib.order[1] == first && lib.order[lib.tones] == 0, "the order is kept");
+    free(js);
+    js = stage_library();
+    cJSON *sorted = cJSON_Parse(js);
+    free(js);
+    CHECK(cJSON_GetObjectItem(cJSON_GetArrayItem(cJSON_GetObjectItem(sorted, "tones"), 0), "id")->valueint == last, "the page gets them sorted");
+    cJSON_Delete(sorted);
+    const int box = s_part_box(1), sel4 = s_selects;
+    press(s_part_box(0)); run(1500);
+    CHECK(s_selects == sel4 + 1, "the first part");
+    stage_lock(); stage_set_tone(1, TONE_NONE); stage_edited(); stage_unlock();
+    run(1500);
+    const int sel5 = s_selects;
+    press(box); run(2500);
+    stage_view(&v);
+    CHECK(s_selects == sel5 && v.box[box].on && !v.box[box].wait && !strcmp(v.box[box].sub, "no sound yet"), "a part without a sound: what played plays on (%s)", v.box[box].sub);
+    js = store_songs_json();
+    CHECK(store_replace_songs(js) && stage_song()->part[1].tone == TONE_NONE, "kept in the songs file");
+    free(js);
+    stage_lock(); stage_set_tone(1, other); stage_edited(); stage_unlock();
+    run(1500);
+    check_sound("it has a sound again");
+    int played = 0, none = 0, follow = -1;
+    for (int r = 0; r < ROLES; r++) if (lib.role[r] == gone) follow = r;
+    for (int i = 0; i < lib.songs; i++) {
+        for (int p = 0; p < lib.song[i].parts; p++) {
+            const part_t *o = &lib.song[i].part[p];
+            played += o->tone == gone || (o->tone == 0 && o->role == follow);
+        }
+    }
     CHECK(stage_tone_delete(gone) == ESP_OK && stage_tone_delete(gone) == ESP_ERR_NOT_FOUND && lib.tones == 8, "delete");
+    for (int i = 0; i < lib.songs; i++) for (int p = 0; p < lib.song[i].parts; p++) none += lib.song[i].part[p].tone == TONE_NONE;
+    CHECK(played > 0 && none == played, "%d parts played it, %d have no sound", played, none);
+    for (int i = 0; i < MAX_TONES; i++) CHECK(lib.order[i] != gone, "its place in the order is free");
     run(1500);
     check_sound("renamed");
     run(2500);
@@ -1382,6 +1432,13 @@ int main(int argc, char **argv)
     for (int i = 0; i < lib.tones; i++) if (!strcmp(lib.tone[i].name, "My Clean")) stage_tone_delete(lib.tone[i].id);
     run(3000);
     CHECK(stage_saved() && lib.tones == 7, "saved");
+    stage_lock();                                          // what is played next needs sounds again
+    for (int i = 0; i < lib.songs; i++) {
+        for (int p = 0; p < lib.song[i].parts; p++) if (lib.song[i].part[p].tone == TONE_NONE) lib.song[i].part[p].tone = lib.tone[0].id;
+    }
+    stage_edited();
+    stage_unlock();
+    run(3000);
 
     printf("== pedal unplugged mid-song, and a refused preset\n");
     unplug(); run(300);

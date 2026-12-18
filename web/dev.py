@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, urlparse
 ROOT = Path(__file__).resolve().parent.parent
 KEY = "0123456789abcdef" * 2
 S = {}
+NO_SOUND = 65535                                          # TONE_NONE in rig_song.h
 # master_eq_t (rig_tone.h): OpenRig's 5-band start, the other bands at the 10-band places, level, flags; cuts off
 MASTER_FLAT = bytes([25, 64, 24, 46, 64, 42, 68, 64, 42, 88, 64, 42, 106, 64, 24, 72, 64, 50, 85, 64, 50, 97, 64, 50,
                      110, 64, 50, 123, 64, 50, 64, 0x47, 0, 127, 0]).hex()
@@ -121,8 +122,10 @@ class Handler(BaseHTTPRequestHandler):
     do_GET = do_POST = do_PUT = do_DELETE = handle_any
 
     def get_library(self, q, body):
-        self.reply({"rev": S["rev"], "tones": [{k: t[k] for k in ("id", "name", "a")} for t in S["tones"]],
-                    "captures": list(S["captures"].values()), "lib": S["lib"]})
+        order = S["lib"].get("order", [])                   # lib_tone_order: those not in it come last
+        tones = sorted(S["tones"], key=lambda t: order.index(t["id"]) if t["id"] in order else len(order))
+        self.reply({"rev": S["rev"], "tones": [{k: t[k] for k in ("id", "name", "a")} for t in tones],
+                    "captures": list(S["captures"].values()), "lib": {**S["lib"], "order": [t["id"] for t in tones]}})
 
     def post_library(self, q, body):
         if int(q["rev"]) != S["rev"]:
@@ -301,9 +304,13 @@ class Handler(BaseHTTPRequestHandler):
         if not t:
             return self.fail(404, "That sound is gone")
         if self.command == "DELETE":
+            ids, roles = {o["id"] for o in S["tones"]}, S["lib"]["roles"]
+            for p in (p for s in S["lib"]["songs"] for p in s["parts"] if p.get("tone") != NO_SOUND):
+                if next((i for i in (p.get("tone"), roles[p["role"]], roles[0]) if i in ids), 0) == tone_id:    # part_tone
+                    p["tone"] = NO_SOUND
+                    p.pop("tweaks", 0)
             S["tones"].remove(t)
-            for p in (p for s in S["lib"]["songs"] for p in s["parts"] if p.get("tone") == tone_id):
-                p.pop("tone"), p.pop("tweaks", 0)
+            S["lib"]["order"] = [i for i in S["lib"].get("order", []) if i != tone_id]
             S["lib"]["roles"] = [0 if r == tone_id else r for r in S["lib"]["roles"]]
         elif any(o is not t and o["name"] == name for o in S["tones"]):
             return self.fail(400, "Another sound has that name")

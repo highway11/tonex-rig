@@ -52,6 +52,12 @@ loudness, which amp is louder, and a button that turns the louder amp's Output (
 **Loudness** is the whole sound's, in LUFS, measured before the pedal's volume: set a **Target** (or **Use this
 sound's**), then play the same thing on each sound and press the button to match it.
 
+A song part can have **No sound yet**: on stage, the sound that played before it plays on. The song list and the
+setlists show which songs have such parts. Deleting a sound (**Delete** beside its name on a wide screen, or the
+list under **Sounds**) leaves every part that played it without one. **Sounds > Take sounds off song parts** does
+that for many parts at once, without deleting a sound. On a wide screen, drag the sounds on the left to sort them;
+the touchscreen lists them in the same order.
+
 **Sounds > Add files** (or drop files on the page) takes amp captures (`.nam`, A2 only), cab recordings
 (`.wav`) and OpenRig's exports (`.txpreset`, `.txsetlist`, `.txbackup`). The page converts them, says why
 a file can't be used, and lists what is stored, with rename and delete. They stay on the controller and

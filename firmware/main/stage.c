@@ -130,8 +130,9 @@ static song_t *neighbour(int step)       // the nearest song that way, past any 
 
 song_t *stage_song(void) { return song_at(s_pos); }
 
-static const tone_t *part_tone(const part_t *p)
+static const tone_t *part_tone(const part_t *p)      // NULL = none: what played before plays on
 {
+    if (p->tone == TONE_NONE) return NULL;
     const tone_t *t = lib_tone(p->tone);
     if (!t) t = lib_tone(lib.role[p->role]);
     return t ? t : lib_tone(lib.role[ROLE_CLEAN]);
@@ -700,13 +701,16 @@ char *stage_library(void)
     lock();
     cJSON *root = cJSON_CreateObject(), *a = cJSON_AddArrayToObject(root, "tones");
     cJSON_AddNumberToObject(root, "rev", s_rev);
+    uint8_t at[MAX_TONES];
+    lib_tone_order(at);
     for (int i = 0; i < lib.tones; i++) {
+        const tone_t *from = &lib.tone[at[i]];
         cJSON *t = cJSON_CreateObject();
         cJSON_AddItemToArray(a, t);
-        cJSON_AddNumberToObject(t, "id", lib.tone[i].id);
-        cJSON_AddStringToObject(t, "name", lib.tone[i].name);
+        cJSON_AddNumberToObject(t, "id", from->id);
+        cJSON_AddStringToObject(t, "name", from->name);
         cJSON *h = cJSON_AddArrayToObject(t, "a");
-        for (int k = 0; k < ORL_KINDS; k++) add_hash(h, &lib.tone[i].asset[k]);
+        for (int k = 0; k < ORL_KINDS; k++) add_hash(h, &from->asset[k]);
     }
     cJSON_AddItemToObject(root, "captures", captures_json());
     char *songs = store_songs_json();
@@ -1107,18 +1111,24 @@ esp_err_t stage_tone_delete(uint16_t id)
     lock();
     tone_t *t = lib_tone(id);
     if (t && s_gone < MAX_TONES) {
+        // Every part that played it has no sound now, also those that followed their role to it:
+        // another sound in its place would hide that they need one.
+        for (int i = 0; i < lib.songs; i++) {
+            for (int p = 0; p < lib.song[i].parts; p++) {
+                part_t *o = &lib.song[i].part[p];
+                if (part_tone(o) != t) continue;
+                o->tone = TONE_NONE;
+                o->tweaks = 0;
+                if (s_tw_song == lib.song[i].id && s_tw_part == p) tweaks_gone();
+            }
+        }
+        for (int r = 0; r < ROLES; r++) if (lib.role[r] == id) lib.role[r] = 0;
+        for (int i = 0; i < MAX_TONES; i++) if (lib.order[i] == id) lib.order[i] = 0;        // the id may be used again
         const int at = (int)(t - lib.tone), after = lib.tones - at - 1;
         memmove(t, t + 1, after * sizeof(*t));
         memmove(&s_tone_dirty[at], &s_tone_dirty[at + 1], after * sizeof(s_tone_dirty[0]));
         s_tone_dirty[--lib.tones] = false;
         s_tone_gone[s_gone++] = id;
-        for (int i = 0; i < lib.songs; i++) {
-            for (int p = 0; p < lib.song[i].parts; p++) {
-                part_t *o = &lib.song[i].part[p];
-                if (o->tone == id) o->tone = 0, o->tweaks = 0;
-            }
-        }
-        for (int r = 0; r < ROLES; r++) if (lib.role[r] == id) lib.role[r] = 0;
         if (s_edit.t.id == id) s_edit.open = s_edit.heard = false;
         edited();
     }

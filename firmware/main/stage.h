@@ -88,7 +88,7 @@ bool stage_saved(void);                          // nothing waits to be written
 // A sound made elsewhere: { name, st, a }. Replaces the one with that name, or is a new one.
 esp_err_t stage_tone_put(const char *json, uint16_t *id);
 esp_err_t stage_tone_rename(uint16_t id, const char *name);
-esp_err_t stage_tone_delete(uint16_t id);        // parts that used it fall back to the sound of their role
+esp_err_t stage_tone_delete(uint16_t id);        // parts that played it have no sound then (TONE_NONE)
 
 // Captures and IRs. `d`: name (24 bytes), scale and loudness (floats; NAN = not known), then the data.
 // Only one task may add and rename.

@@ -204,9 +204,15 @@ static void open_tones(int pick)
         const tone_t *d = lib_tone(lib.role[role]);
         snprintf(t, sizeof(t), "Same as other %s parts (%s)", ROLE_NAME[role], d ? d->name : "none yet");
         ui_item(t, now == 0, on_tone, 0);
+        ui_item("No sound yet", now == TONE_NONE, on_tone, TONE_NONE);
     }
     if (lib.tones == 0) ui_heading("No sounds yet. Use Menu > Sounds > Copy the pedal's presets.");
-    for (int i = 0; i < lib.tones; i++) ui_item(lib.tone[i].name, lib.tone[i].id == now, on_tone, lib.tone[i].id);
+    uint8_t at[MAX_TONES];
+    lib_tone_order(at);
+    for (int i = 0; i < lib.tones; i++) {
+        const tone_t *o = &lib.tone[at[i]];
+        ui_item(o->name, o->id == now, on_tone, o->id);
+    }
     stage_unlock();
 }
 
@@ -226,7 +232,7 @@ static void open_sounds(void)
     ui_list("Sounds");
     ui_item(LV_SYMBOL_DOWNLOAD "  Copy the pedal's presets", false, on_copy, 0);
     ui_heading("A preset replaces the sound that has the same name here.");
-    ui_heading("Used by every part that has no sound of its own");
+    ui_heading("Used by every part that follows its kind");
     for (int r = 0; r < ROLES; r++) {
         const tone_t *d = lib_tone(lib.role[r]);
         snprintf(t, sizeof(t), "%s:  %s", ROLE_NAME[r], d ? d->name : r == ROLE_CLEAN ? "not chosen" : "same as Clean");

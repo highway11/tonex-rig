@@ -6,6 +6,7 @@ import json
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -30,15 +31,31 @@ def presets():
     return out
 
 
+# Folder: the runs in it, one after the other. "again" is a restart with the library the first one left.
+RUNS = {"fw60": [[], ["again"]], "fw68": [["fw68"]], "fw73": [["fw73"]]}       # pedal firmware 1.3.60 / 68 / 73
+
+
+def play(exe, d):
+    ok = True
+    for args in RUNS[d]:
+        r = subprocess.run([exe, *args], cwd=OUT / d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        print(f"######## {d} {' '.join(args)}\n" + r.stdout.decode(errors="replace"), flush=True)
+        ok &= r.returncode == 0
+    return ok
+
+
 def main():
     mc = FW / "managed_components"
     lv = mc / "lvgl__lvgl"
     cjson = next(mc.glob("espressif__cjson")) / "cJSON"
     exe = OUT / "sim.exe"
-    for d in ("lib", "shots"):
+    shutil.rmtree(OUT / "shots", ignore_errors=True)
+    (OUT / "shots").mkdir(parents=True)
+    for d in RUNS:
         shutil.rmtree(OUT / d, ignore_errors=True)
-        (OUT / d).mkdir(parents=True)
-    (OUT / "presets.bin").write_bytes(presets())
+        for s in ("lib", "shots"):
+            (OUT / d / s).mkdir(parents=True)
+        (OUT / d / "presets.bin").write_bytes(presets())
     src = [HERE / "sim.c", *(FW / "main" / f for f in ("stage.c", "store.c", "ui.c", "ui_pages.c", "note_glyphs.c", "foot.c")),
            *(FW / "components/openrig_link" / f for f in ("orl_codec.c", "orl_preset.c", "orl_slots.c")),
            *sorted((FW / "components/rig").glob("*.c"))]
@@ -52,12 +69,11 @@ def main():
     rsp = OUT / "files.rsp"
     rsp.write_text("\n".join(f'"{f.as_posix()}"' for f in src))
     subprocess.run([sys.executable, "-m", "ziglang", "cc", *flags, "-w", '-DROOT="lib"', f"@{rsp}", "-o", exe], check=True)
-    ok = True
-    for args in ([], ["again"], ["fw68"], ["fw73"]):
-        if args in (["fw68"], ["fw73"]):   # from the start again, with the pedal on OpenRig firmware 1.3.68 / 1.3.73
-            shutil.rmtree(OUT / "lib")
-            (OUT / "lib").mkdir()
-        ok &= subprocess.run([exe, *args], cwd=OUT).returncode == 0
+    with ThreadPoolExecutor() as pool:     # they mostly wait, in real time: side by side, each in its own folder
+        ok = all(list(pool.map(lambda d: play(exe, d), RUNS)))
+    for d in RUNS:
+        for p in (OUT / d / "shots").glob("*.ppm"):
+            p.replace(OUT / "shots" / p.name)
     try:
         from PIL import Image
         for p in (OUT / "shots").glob("*.ppm"):

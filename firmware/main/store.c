@@ -44,6 +44,19 @@ tone_t *lib_tone(uint16_t id)
     return NULL;
 }
 
+void lib_tone_order(uint8_t at[MAX_TONES])
+{
+    bool done[MAX_TONES] = { 0 };
+    int n = 0;
+    for (int o = 0; o < MAX_TONES; o++) {
+        const tone_t *t = lib_tone(lib.order[o]);
+        if (!t || done[t - lib.tone]) continue;
+        done[t - lib.tone] = true;
+        at[n++] = (uint8_t)(t - lib.tone);
+    }
+    for (int i = 0; i < lib.tones; i++) if (!done[i]) at[n++] = (uint8_t)i;
+}
+
 // ---- files
 
 // Through a temporary name, so a power cut leaves the old file or the new one, never half of one.
@@ -460,6 +473,7 @@ static bool parse_songs(const char *json, library_t *to)
     if (!root) return false;
     to->songs = to->sets = 0;
     memset(to->role, 0, sizeof(to->role));
+    memset(to->order, 0, sizeof(to->order));
     cJSON_ArrayForEach(i, cJSON_GetObjectItemCaseSensitive(root, "songs")) {
         if (to->songs < MAX_SONGS && parse_song(i, &to->song[to->songs])
             && !song_in(to, to->song[to->songs].id)) to->songs++;
@@ -480,6 +494,10 @@ static bool parse_songs(const char *json, library_t *to)
     cJSON_ArrayForEach(i, cJSON_GetObjectItemCaseSensitive(root, "roles")) {
         if (r < ROLES) to->role[r++] = cJSON_IsNumber(i) ? (uint16_t)i->valueint : 0;
     }
+    int o = 0;
+    cJSON_ArrayForEach(i, cJSON_GetObjectItemCaseSensitive(root, "order")) {
+        if (o < MAX_TONES) to->order[o++] = cJSON_IsNumber(i) ? (uint16_t)i->valueint : 0;
+    }
     cJSON_Delete(root);
     return to->songs > 0;
 }
@@ -490,6 +508,7 @@ bool store_replace_songs(const char *json)
     memcpy(lib.song, s_new.song, s_new.songs * sizeof(song_t));
     memcpy(lib.set, s_new.set, s_new.sets * sizeof(setlist_t));
     memcpy(lib.role, s_new.role, sizeof(lib.role));
+    memcpy(lib.order, s_new.order, sizeof(lib.order));
     lib.songs = s_new.songs;
     lib.sets = s_new.sets;
     return true;
@@ -500,6 +519,10 @@ char *store_songs_json(void)
     cJSON *root = cJSON_CreateObject(), *a = cJSON_AddArrayToObject(root, "roles");
     cJSON_AddNumberToObject(root, "v", 1);
     for (int r = 0; r < ROLES; r++) cJSON_AddItemToArray(a, cJSON_CreateNumber(lib.role[r]));
+    uint8_t at[MAX_TONES];
+    lib_tone_order(at);
+    a = cJSON_AddArrayToObject(root, "order");
+    for (int i = 0; i < lib.tones; i++) cJSON_AddItemToArray(a, cJSON_CreateNumber(lib.tone[at[i]].id));
     a = cJSON_AddArrayToObject(root, "songs");
     for (int n = 0; n < lib.songs; n++) {
         const song_t *s = &lib.song[n];

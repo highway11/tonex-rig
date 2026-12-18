@@ -25,10 +25,12 @@ typedef enum {
 } btn_type_t;
 typedef struct { uint8_t type, arg; } btn_t;
 
+#define TONE_NONE 0xFFFF         // part_t.tone: no sound chosen yet. What played before plays on.
+
 typedef struct {
     char     name[PART_NAME_MAX];
     uint8_t  role;
-    uint16_t tone;               // 0 = use the tone chosen for the role
+    uint16_t tone;               // 0 = use the tone chosen for the role, or TONE_NONE
     uint8_t  tweaks;
     tweak_t  tweak[TWEAKS_MAX];
 } part_t;
