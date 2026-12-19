@@ -38,6 +38,7 @@ bool store_replace_songs(const char *json);      // songs, setlists and roles in
 
 esp_err_t store_asset(const tone_asset_t *a, uint8_t *out);        // a->a.len bytes, checked
 // Writes the tone and those of its captures that aren't stored yet. Doesn't touch `lib`.
+bool store_read_tone(const char *path, tone_t *t);     // also one saved by any earlier version
 esp_err_t store_write_tone(const tone_t *t, uint8_t *const data[ORL_KINDS]);
 uint64_t store_asset_hash(const orl_asset_t *a, const uint8_t *data);
 void store_delete_tone(uint16_t id);             // the file only

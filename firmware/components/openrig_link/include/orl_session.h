@@ -47,7 +47,7 @@ esp_err_t orl_live_settings(const orl_state_t *s, int i);
 // 1.3.68 and later: the low and high cut of one EQ block other than 5 (as ORL_ST_CUT_*)
 esp_err_t orl_live_eq_cut(uint8_t block, uint8_t lo, uint8_t hi, uint8_t slopes);
 // 1.3.77 and later: the bands of one band EQ block (orl_eq_bands_msg)
-esp_err_t orl_live_eq_bands(const orl_state_t *s, uint8_t block, const uint8_t bands[32]);
+esp_err_t orl_live_eq_bands(const orl_state_t *s, uint8_t block);
 
 // For the whole pedal, not a preset. None of these are written to the pedal's flash.
 esp_err_t orl_split(const uint8_t split[9]);       // of the sound playing, as in orl_state_t

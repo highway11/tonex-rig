@@ -155,19 +155,37 @@ static bool on_a_knob(const orl_state_t *st, int block)      // the pedal's own 
     return false;
 }
 
+void tone_eq_fit(orl_state_t *st, eq_own_t own)
+{
+    orl_eq_tidy(st);
+    for (int i = 0; i < ORL_BLOCKS && own < EQ_OWN_BANDS; i++) {
+        const int b = st->b[ORL_ST_ORDER + i];
+        if (!orl_band_eq(st, b) || !orl_fx(st, b)[0]) continue;
+        memmove(st->b + ORL_ST_EQ_EXT, orl_eq_bands(st, b), 32);
+        break;
+    }
+    int cuts = 0;
+    for (int b = 0; b < ORL_EQ_BLOCKS; b++) {
+        uint8_t cut[3];
+        if (own < EQ_OWN_BANDS) orl_eq_set_bands(st, b, NULL);
+        if (orl_eq_cut(st, b, cut) && (own < EQ_OWN_CUTS || ++cuts > ORL_CUTS_MAX)) orl_eq_set_cut(st, b, NULL);
+    }
+}
+
 int tone_master_eq(orl_state_t *st, const master_eq_t *eq, uint16_t keep, eq_own_t own)
 {
     // Least missed first. Block 5 last: the pedal's Bass, Mid and Treble knobs write to it.
     static const uint8_t TRY[] = { 10, 11, 6, 1, 9, 0, 2, 8, 7, 5 };
     uint8_t *const b0 = st->b;
     const bool own_cuts = own >= EQ_OWN_CUTS, own_bands = own >= EQ_OWN_BANDS;
-    b0[ORL_ST_BANDS_BLOCK] = ORL_NO_BLOCK;
-    b0[ORL_ST_CUT_BLOCK] = ORL_NO_BLOCK, b0[ORL_ST_CUT_LO] = 0, b0[ORL_ST_CUT_HI] = 127, b0[ORL_ST_CUT_SLOPES] = 0;
     // Other EQs that can play: before 1.3.77 one with bands would play ours (one set per preset); before 1.3.68 one
     // with cuts would put them on ours, and ours on it.
     bool other = false;
+    uint8_t cut[3];
+    int have = 0;
     for (int b = 0; b < ORL_BLOCKS; b++) {
         const uint8_t *fx = orl_fx_c(st, b);
+        if (b < ORL_EQ_BLOCKS) have += orl_eq_cut(st, b, cut);
         if (tone_category(b, fx[1]) != FX_EQ || !(fx[0] || keep >> FX_EQ & 1)) continue;
         if ((fx[1] & 7) >= 4 && !own_bands) return -1;
         other = true;
@@ -178,6 +196,8 @@ int tone_master_eq(orl_state_t *st, const master_eq_t *eq, uint16_t keep, eq_own
         const int b = TRY[i];
         uint8_t *fx = orl_fx(st, b), *order = b0 + ORL_ST_ORDER;
         if (fx[0] || keep >> tone_category(b, fx[1]) & 1 || on_a_knob(st, b)) continue;
+        // The pedal keeps cuts for three blocks besides 5
+        if (own_cuts && cuts && b != 5 && have - orl_eq_cut(st, b, cut) >= ORL_CUTS_MAX) continue;
         uint8_t *at = memchr(order, b, ORL_BLOCKS);
         if (!at) continue;
         memmove(at, at + 1, order + ORL_BLOCKS - 1 - at);
@@ -185,19 +205,19 @@ int tone_master_eq(orl_state_t *st, const master_eq_t *eq, uint16_t keep, eq_own
         fx[0] = !master_eq_flat(eq);
         fx[1] = FX_EQ << 3 | 6;                              // Param EQ 5/10; its four knobs do nothing
         memset(fx + 2, 64, 4);
-        if (own_bands) b0[ORL_ST_BANDS_BLOCK] = (uint8_t)b;
+        if (own_bands) orl_eq_set_bands(st, b, eq->ext);
         else memcpy(b0 + ORL_ST_EQ_EXT, eq->ext, 32);
         b0[ORL_ST_LANES + b] = 3;                            // after the two amp paths merge
         b0[ORL_ST_TEMPO_DIV + b] = 0;
+        orl_eq_set_cut(st, b, NULL);
         if (b == 5 || !own_cuts) {                           // the preset's cuts, slopes in fx_tone's flags
             memcpy(b0 + ORL_ST_EQ_CUT, eq->cut, 2);
             uint8_t *flags = b0 + ORL_ST_FX_TONE + 4;
             *flags = (uint8_t)((*flags & ~0x3C) | (eq->slopes & 3) << 2 | (eq->slopes >> 2 & 3) << 4);
         } else if (cuts) {
-            b0[ORL_ST_CUT_BLOCK] = (uint8_t)b;
-            memcpy(b0 + ORL_ST_CUT_LO, eq->cut, 2);
-            b0[ORL_ST_CUT_SLOPES] = eq->slopes & 0x0F;
+            orl_eq_set_cut(st, b, (uint8_t[]){ eq->cut[0], eq->cut[1], eq->slopes });
         }
+        orl_eq_tidy(st);
         return b;
     }
     return -1;
@@ -221,7 +241,7 @@ bool tone_ok(const orl_state_t *st)
 {
     uint8_t n[FX_CATS] = { 0 }, rotary = 0;
     uint16_t seen = 0;
-    for (int i = ORL_ST_ORDER; i < ORL_STATE_LEN; i++) if (st->b[i] > 127) return false;
+    for (int i = ORL_ST_ORDER; i < ORL_STATE_FULL; i++) if (st->b[i] > 127) return false;
     for (int b = 0; b < ORL_BLOCKS; b++) {
         const uint8_t *fx = orl_fx_c(st, b), at = st->b[ORL_ST_ORDER + b];
         const uint8_t cat = tone_category(b, fx[1]);
@@ -256,6 +276,11 @@ uint64_t tone_key(const tone_t *t, const orl_state_t *s)
     const uint8_t rev = mark == ORL_LIB_MARK ? s->b[ORL_ST_REV_EXT] & 0x0F : 0;
     if (rev) h = tone_hash(h, &rev, 1);                  // only when set: keys from before 3.9 stay
     h = tone_hash(h, s->b + ORL_ST_SCALARS, 7);
+    for (int i = ORL_ST_EQ_OWN; i < ORL_STATE_FULL; i++) {                          // likewise: from before 3.17
+        if (!s->b[i]) continue;
+        h = tone_hash(h, s->b + ORL_ST_EQ_OWN, ORL_STATE_FULL - ORL_ST_EQ_OWN);
+        break;
+    }
     for (int k = 0; k < ORL_KINDS; k++) {
         uint64_t a = t->asset[k].a.present ? t->asset[k].hash : 0;
         h = tone_hash(h, &a, sizeof(a));
@@ -276,6 +301,7 @@ uint64_t tone_base(const tone_t *t, const orl_state_t *s)
     x.b[ORL_ST_SPLIT + 8] = 0;                           // blend
     memset(x.b + ORL_ST_EQ_EXT, 0, 32);                  // the preset's own messages (orl_live_settings)
     memset(x.b + ORL_ST_EQ_CUT, 0, 2);
+    memset(x.b + ORL_ST_EQ_OWN, 0, ORL_STATE_FULL - ORL_ST_EQ_OWN);
     memset(x.b + ORL_ST_FX_TONE, 0, 5);
     memset(x.b + ORL_ST_MTAP, 0, 44);
     x.b[ORL_ST_DUCK] = x.b[ORL_ST_MOTION] = x.b[ORL_ST_REV_EXT] = 0;

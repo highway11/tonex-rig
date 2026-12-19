@@ -4,6 +4,7 @@ tools/probe/.venv/Scripts/python.exe -m pytest -q web      pictures: web/out
 """
 import base64
 import json
+import random
 import re
 import struct
 import sys
@@ -762,7 +763,7 @@ def test_openrig_files(page):
     files = {"0011_x": {"filename": "Plexi.nam", "data_b64": base64.b64encode(nam(changed(data, 0.125))).decode()}}
     newer = preset("From 1.5", nam_cal={"units": [{"in_cal_on": False, "out_mode": "Normalized", "in_db10": 0, "out_db10": -35},
                                                    {"in_cal_on": False, "out_mode": "Raw", "in_db10": 0, "out_db10": 0}]},
-                   eq_cut_ext={"entries": [{"blk": 2, "lo_cc": 20, "hi_cc": 100, "lo_slope": 1, "hi_slope": 0}] +
+                   eq_cut_ext={"entries": [{"blk": 10, "lo_cc": 20, "hi_cc": 100, "lo_slope": 1, "hi_slope": 0}] +
                                [{"blk": 127, "lo_cc": 0, "hi_cc": 127, "lo_slope": 0, "hi_slope": 0}] * 2},
                    fx_tone={"dly_lo_cc": 0, "dly_hi_cc": 127, "rev_lo_cc": 0, "rev_hi_cc": 127, "flags": 0, "dly_duck_cc": 40, "frz_motion_cc": 0,
                             "rev_ext": 1})
@@ -780,7 +781,7 @@ def test_openrig_files(page):
     add(page, "Add files", ("my.txbackup", bundle(files, kind="full_backup", setlists=lists, active_setlist=1)))
     expect(page.get_by_text("Replaces your sound with this name")).to_be_visible()
     expect(page.get_by_text("Its amp 1 recording is missing from the file.")).to_be_visible()
-    expect(page.get_by_text("Copied without Dynamic EQ, NAM calibration, the cuts of a second EQ, the bands of a second EQ: newer")).to_be_visible()
+    expect(page.get_by_text("Copied without Dynamic EQ, NAM calibration: newer")).to_be_visible()
     expect(page.get_by_text("Copied without")).to_have_count(1)
     page.screenshot(path=OUT / "import_openrig.png", full_page=True)
     was, n = tone("Lead Boost")["id"], len(dev.S["tones"])
@@ -790,7 +791,8 @@ def test_openrig_files(page):
     st = bytes.fromhex(t["st"])
     newest = bytes.fromhex(tone("From 1.5")["st"])
     assert newest[18 + 9 * 6:20 + 9 * 6] == bytes([1, 120]) and (newest[207], newest[266], newest[267]) == (3, 40, 0)   # ducking kept
-    assert newest[152] == 80 and newest[195] == 30         # block 10 comes first in the chain; the cuts are block 5's
+    own = lambda b: newest[275 + b * 35:275 + b * 35 + 35]  # each EQ's own: block 10 comes first in the chain, so its are the sound's
+    assert newest[152] == 80 and own(5)[1] == 90 and newest[195] == 30 and own(10) == bytes(32) + bytes([20, 100, 65])
     assert newest[197] == 1 and st_of("Plain")[197] == 0                                                         # and the interval
     assert t["id"] == was and len(dev.S["tones"]) == n + 3 and dev.S["captures"][t["a"][0]][1] == "Plexi"
     assert st[268:275] == bytes([70, 60, 61, 62, 63, 2, 64]) and st[38] == 70 and st[50:53] == bytes([60, 61, 62])
@@ -1048,7 +1050,7 @@ def test_wide_master_eq(wide):
     expect(page.get_by_text("graphic EQ of its own (pedal firmware before 1.3.77")).to_be_visible()
     dev.S["pedal"] = "1.3.81"                                        # keeps bands for each EQ
     dev.S["eq"] = (eq[:4] + bytes([99]) + eq[5:]).hex()
-    expect(page.get_by_text("doesn't reach this sound: it has no free effect block.")).to_be_visible()
+    expect(page.get_by_text("doesn't reach this sound: it has no free effect block, or the master EQ has a low")).to_be_visible()
     dev.S["pedal"] = "1.3.73"
     page.get_by_role("button", name="Make the master EQ flat").click()
     expect(master).to_contain_text("Flat")
@@ -1169,6 +1171,82 @@ def test_wide_eq(wide):
     page.screenshot(path=OUT / "wide_eq_graphic.png")
     page.get_by_role("button", name="Every band and the EQ level to 0 dB").click()
     assert all(heard(page)[151 + i * 3 + 1] == 64 for i in range(10))
+
+
+def test_tidy_as_the_controller(page):
+    r = random.Random(8)
+    states = []
+    for _ in range(300):
+        st = bytearray(r.randrange(128) for _ in range(695))
+        st[4:18] = r.sample(range(14), 14)
+        for b in range(12):
+            if r.random() < .5:
+                st[19 + b * 6] = 4 << 3 | r.randrange(8)
+            if r.random() < .3:
+                st[275 + b * 35:310 + b * 35] = bytes(35)
+        st[182] |= 64
+        st[207] = 3
+        states.append(bytes(st))
+    got = page.evaluate("list => list.map(s => hex(tidyEqs(libLayout(unhex(s)))))", [s.hex() for s in states])
+    assert got == [dev.tidy(s).hex() for s in states]
+
+
+def test_wide_an_eq_for_each_amp(wide):
+    page = wide
+    dev.S["pedal"] = "1.3.81"
+    pick(page, "Lead Boost")
+    before = st_of("Lead Boost")
+    gain = lambda st, b: (st[275 + b * 35:] if st[275 + b * 35 + 31] & 64 else st[151:])[2 * 3 + 1]
+    cut = lambda st, b: list(st[275 + b * 35 + 32:275 + b * 35 + 35])
+    for b, v in ((5, 80), (6, 90), (11, 100)):                      # one for each amp, one after the mixer
+        tile(page, b).locator(".face").click()
+        page.get_by_label("Kind of effect").select_option("4")
+        page.get_by_role("button", name="3-Band Parametric", exact=True).click()
+        page.get_by_role("button", name="Edit band 3").click()
+        expect(page.get_by_role("slider", name="Band 3 gain")).to_have_value("64")          # a new EQ starts flat
+        slide(page, "Band 3 gain", v)
+    st = heard(page)
+    assert [gain(st, b) for b in (5, 6, 11)] == [80, 90, 100]
+    slide(page, "Low cut", 40)                                       # the last one's
+    page.get_by_role("combobox", name="Low cut slope").select_option("3")
+    tile(page, 6).locator(".face").click()
+    expect(page.get_by_role("slider", name="Band 3 gain")).to_have_value("90")
+    expect(page.get_by_role("slider", name="Low cut", exact=True)).to_have_value("0")
+    slide(page, "High cut", 90)
+    st = heard(page)
+    assert cut(st, 11) == [40, 127, 67] and cut(st, 6) == [0, 90, 64] and st[195:197] == before[195:197]
+    assert page.evaluate("response(soundEq(11))(25)") < -10 < page.evaluate("response(soundEq(6))(25)")
+    page.screenshot(path=OUT / "wide_three_eqs.png")
+    for b in (0, 1):                                                 # the pedal has room for three
+        tile(page, b).locator(".face").click()
+        page.get_by_label("Kind of effect").select_option("4")
+        slide(page, "Low cut", 30)
+    expect(page.get_by_text("keeps low and high cuts for 3 EQs")).to_be_visible()
+    st = heard(page)
+    assert cut(st, 0) == [30, 127, 64] and cut(st, 1) == [0, 0, 0]
+    page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.get_by_text("Saved", exact=True).first).to_be_visible()
+    page.wait_for_timeout(300)
+    kept = st_of("Lead Boost")
+    assert kept == st and dots(page) == []
+    pick(page, "Ambient Stereo")
+    pick(page, "Lead Boost")                                         # opened again: nothing has changed
+    assert heard(page) == kept and dots(page) == []
+    tile(page, 11).locator(".face").click()
+    page.get_by_role("button", name="Edit band 3").click()
+    expect(page.get_by_role("slider", name="Band 3 gain")).to_have_value("100")
+    expect(page.get_by_role("slider", name="Low cut", exact=True)).to_have_value("40")
+    slide(page, "Band 3 gain", 20)
+    assert [gain(heard(page), b) for b in (5, 6, 11)] == [80, 90, 20]
+    page.get_by_role("button", name="Undo").click()
+    assert heard(page) == kept
+    expect(page.get_by_text("plays the bands of one EQ")).to_have_count(0)
+    dev.S["pedal"] = "1.3.73"                                        # one set of bands: the page says so
+    page.wait_for_timeout(1500)
+    tile(page, 6).locator(".face").click()
+    expect(page.get_by_text("plays the bands of one EQ in all of this sound's EQs")).to_be_visible()
+    page.get_by_label("Kind of effect").select_option("3")           # no EQ any more: nothing stays behind
+    assert cut(heard(page), 6) == [0, 0, 0] and gain(heard(page), 11) == 100
 
 
 def test_wide_tempo(wide):

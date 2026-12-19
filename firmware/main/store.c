@@ -22,7 +22,8 @@ static const char *TAG = "store";
 #define ROOT       "/lib"
 #endif
 #define SONGS_FILE ROOT "/songs.json"
-#define TONE_MAGIC 0x31544C52u                   // "RLT1": bump when tone_t changes
+#define TONE_MAGIC 0x32544C52u                   // "RLT2": bump when tone_t changes
+#define TONE_V1    0x31544C52u                   // "RLT1": before 3.17, and still any sound whose EQs have nothing of their own
 #define CAPTURE_MAGIC 0x31434C52u                // "RLC1": same for capture_t
 
 extern const char starter_json_start[] asm("_binary_starter_json_start");
@@ -178,6 +179,25 @@ void store_delete_capture(uint64_t hash)
 
 // ---- tones
 
+typedef struct {
+    uint16_t     id;
+    char         name[TONE_NAME_MAX];
+    uint8_t      st[ORL_STATE_LEN];
+    tone_asset_t asset[ORL_KINDS];
+} tone_v1_t;
+
+// In the old form where that loses nothing, so an older version of the controller can read it too.
+static bool as_v1(const tone_t *t, tone_v1_t *o)
+{
+    for (int i = ORL_STATE_LEN; i < ORL_STATE_FULL; i++) if (t->st.b[i]) return false;
+    memset(o, 0, sizeof(*o));
+    o->id = t->id;
+    memcpy(o->name, t->name, sizeof(o->name));
+    memcpy(o->st, t->st.b, sizeof(o->st));
+    memcpy(o->asset, t->asset, sizeof(o->asset));
+    return true;
+}
+
 esp_err_t store_write_tone(const tone_t *t, uint8_t *const data[ORL_KINDS])
 {
     char path[32];
@@ -185,12 +205,25 @@ esp_err_t store_write_tone(const tone_t *t, uint8_t *const data[ORL_KINDS])
         if (t->asset[k].a.present) ESP_RETURN_ON_ERROR(write_asset(&t->asset[k], data[k]), TAG, "capture");
     }
     snprintf(path, sizeof(path), ROOT "/t%03u", t->id);
+    tone_v1_t v1;
+    if (as_v1(t, &v1)) return write_checked(path, TONE_V1, &v1, sizeof(v1));
     return write_checked(path, TONE_MAGIC, t, sizeof(*t));
 }
 
-static bool read_tone(const char *path, tone_t *t)
+bool store_read_tone(const char *path, tone_t *t)
 {
-    if (!read_checked(path, TONE_MAGIC, t, sizeof(*t))) return false;
+    struct stat st;
+    if (stat(path, &st) == 0 && st.st_size == sizeof(head_t) + sizeof(tone_v1_t)) {
+        tone_v1_t v1;
+        if (!read_checked(path, TONE_V1, &v1, sizeof(v1))) return false;
+        memset(t, 0, sizeof(*t));
+        t->id = v1.id;
+        memcpy(t->name, v1.name, sizeof(t->name));
+        memcpy(t->st.b, v1.st, sizeof(v1.st));
+        memcpy(t->asset, v1.asset, sizeof(t->asset));
+    } else if (!read_checked(path, TONE_MAGIC, t, sizeof(*t))) {
+        return false;
+    }
     tone_knobs_in(&t->st);
     orl_lib_layout(&t->st);                      // saved before 3.7
     return true;
@@ -212,7 +245,7 @@ static bool load_tones(void)                     // false when one could not be 
         if (e->d_name[0] != 't' || strlen(e->d_name) != 4 || lib.tones == MAX_TONES) continue;
         char path[32];
         snprintf(path, sizeof(path), ROOT "/%.8s", e->d_name);
-        if (read_tone(path, &lib.tone[lib.tones])) lib.tones++;
+        if (store_read_tone(path, &lib.tone[lib.tones])) lib.tones++;
         else all = false;
     }
     if (d) closedir(d);
@@ -267,7 +300,7 @@ esp_err_t store_restore_check(const char *name)
     bool ok = true;
     if (is_tone(name)) {
         tone_t *t = heap_caps_malloc(sizeof(*t), MALLOC_CAP_SPIRAM);
-        ok = t && read_tone(path, t) && t->id == atoi(name + 1);
+        ok = t && store_read_tone(path, t) && t->id == atoi(name + 1);
         free(t);
     } else if (is_capture(name)) {
         capture_t c;

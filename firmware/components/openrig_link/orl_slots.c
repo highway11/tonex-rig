@@ -119,13 +119,13 @@ esp_err_t orl_slot_write(uint8_t slot, const orl_slot_write_t *w)
     const orl_fw_t fw = orl_fw(st.ping.fw);
     if (fw >= ORL_FW_68) {
         ESP_RETURN_ON_ERROR(reset_extras(slot), TAG, "slot %d", slot + 1);
-        n = orl_eq_cut_msg(w->state, slot, &cmd, p, &ack);         // the master EQ's cuts, in its own block
-        if (n) ESP_RETURN_ON_ERROR(orl_request(ORL_SLOT, cmd, p, n, ack, 5, slot, s_reply, NULL), TAG, "EQ cut");
-    }
-    const uint8_t own = w->state->b[ORL_ST_BANDS_BLOCK];
-    if (fw >= ORL_FW_81 && own != ORL_NO_BLOCK && w->bands) {              // and its bands
-        n = orl_eq_bands_msg(w->state, slot, own, w->bands, &cmd, p, &ack);
-        ESP_RETURN_ON_ERROR(orl_request(ORL_SLOT, cmd, p, n, ack, 5, slot, s_reply, NULL), TAG, "EQ bands");
+        for (uint8_t b = 0; b < ORL_EQ_BLOCKS; b++) {              // what each EQ has of its own
+            n = orl_eq_cut_msg(w->state, slot, b, &cmd, p, &ack);
+            if (n) ESP_RETURN_ON_ERROR(orl_request(ORL_SLOT, cmd, p, n, ack, 5, slot, s_reply, NULL), TAG, "EQ cut");
+            if (fw < ORL_FW_81 || orl_eq_bands(w->state, b) == w->state->b + ORL_ST_EQ_EXT) continue;
+            n = orl_eq_bands_msg(w->state, slot, b, &cmd, p, &ack);
+            ESP_RETURN_ON_ERROR(orl_request(ORL_SLOT, cmd, p, n, ack, 5, slot, s_reply, NULL), TAG, "EQ bands");
+        }
     }
     // So the session knows at once that this slot can be selected.
     return orl_request(ORL_READ, 0x01, NULL, 0, ORL_RX_PING, -1, 0, s_reply, NULL);

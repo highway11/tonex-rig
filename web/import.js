@@ -194,17 +194,12 @@ function captureHash(d) {                    // the controller's name for it: FN
 
 const num7 = (x, or = 0) => Number.isInteger(x) && x >= 0 ? x & 127 : or;
 const CHAIN = [0, 1, 9, 10, 2, 4, 3, 12, 13, 5, 6, 11, 7, 8];
-// OpenRig 1.5.20 (pedal firmware 1.3.77 on) keeps bands for each band EQ; the library one set per sound:
-// the first one's in the chain. The cuts are those of the EQ in its own place, block 5.
+// OpenRig 1.5.20 (pedal firmware 1.3.77 on) keeps bands for each band EQ; before, and where one has none of
+// its own, they are the preset's. The low and high cut of every EQ but block 5 are apart (1.5.11 on).
 const blockBands = (p, b) => p.eq_ext?.blocks?.[b] || p.eq_ext;
-const bandEqs = p => (p.chain_order || CHAIN).filter(b => {
-  const m = num7(p.fx[b]?.model), cat = m >> 3 & 15;
-  return ![3, 4, 12, 13].includes(b) && (cat === 4 || (!cat && b === 5)) && (m & 7) >= 4;
-});
-const firstBands = p => { const b = bandEqs(p)[0]; return b === undefined ? p.eq_ext : blockBands(p, b); };
-
-function presetState(p, globalKnobs) {       // the 275 bytes of orl_preset.h, in the library's layout
-  const st = new Uint8Array(275);
+const eqBytes = q => [...q.bands.flatMap(b => [b.freq_cc, b.gain_cc, b.q_cc]), q.level_cc, (q.flags || 0) | VALID];
+function presetState(p, globalKnobs) {       // the bytes of orl_preset.h, in the library's layout
+  const st = new Uint8Array(STATE);
   if (p.fx?.length !== 14 || (p.chain_order && p.chain_order.length !== 14)) throw new Unfit('It was made with an old version of OpenRig. Open and save it there first.');
   const put = (at, list) => list.forEach((x, i) => { st[at + i] = num7(x); });
   st[3] = 14;
@@ -216,12 +211,16 @@ function presetState(p, globalKnobs) {       // the 275 bytes of orl_preset.h, i
   const MIC = ['mic1_type', 'mic1_pos', 'mic1_angle', 'mic1_dist', 'mic2_type', 'mic2_pos', 'mic2_angle', 'mic2_dist', 'mic_blend', 'mic2_phase', 'room_mix', 'flags'];
   const mics = p.cab_mics?.map(m => MIC.map(k => m[k])) || [[0, 32, 0, 8, 2, 72, 1, 24, 44, 0, 18, 0], [2, 44, 0, 12, 0, 64, 1, 32, 48, 0, 18, 0]];
   put(127, mics.flat());
-  const q = firstBands(p), own = blockBands(p, 5), bands = q ? q.bands.map(b => [b.freq_cc, b.gain_cc, b.q_cc]) : [8, 21, 34, 46, 59, 72, 85, 97, 110, 123].map(f => [f, 64, 50]);
-  put(151, [...bands.flat(), q ? q.level_cc : 64, (q?.flags || 0) | 64]);
-  const ownKnobs = p.knob_mode ? p.knob_mode === 'Custom' : true, knobs = (ownKnobs ? p.knobs : p.knob_mode === 'Global' ? globalKnobs : null)?.layers;
+  put(AT.eqExt, p.eq_ext ? eqBytes(p.eq_ext) : eqStart('g10'));
+  for (const b of EQ_SLOTS) if (p.eq_ext?.blocks?.[b]) put(AT.eqOwn + b * EQ_OWN, eqBytes(p.eq_ext.blocks[b]));
+  for (const c of p.eq_cut_ext?.entries || []) {
+    if (c && c.blk !== 5 && EQ_SLOTS.includes(c.blk)) put(AT.eqOwn + c.blk * EQ_OWN + 32, [c.lo_cc, c.hi_cc, c.lo_slope & 3 | (c.hi_slope & 3) << 2 | CUT_SET]);
+  }
+  const first = blockBands(p, 5);
+  const own = p.knob_mode ? p.knob_mode === 'Custom' : true, knobs = (own ? p.knobs : p.knob_mode === 'Global' ? globalKnobs : null)?.layers;
   const job = (l, k) => { const t = knobs?.[l]?.[k]; return t ? [t.block, t.pidx] : [127, 0]; };
   put(183, [0, 1].flatMap(l => [0, 1, 2].flatMap(k => job(l, k))));
-  put(195, [own?.low_cut_cc ?? 0, own?.high_cut_cc ?? 127]);
+  put(195, [first?.low_cut_cc ?? 0, first?.high_cut_cc ?? 127]);
   put(198, [...job(0, 3), ...job(1, 3)]);
   const t = p.fx_tone || {dly_lo_cc: 0, dly_hi_cc: 127, rev_lo_cc: 0, rev_hi_cc: 127, flags: 0};
   put(202, [t.dly_lo_cc, t.dly_hi_cc, t.rev_lo_cc, t.rev_hi_cc, t.flags]);
@@ -238,7 +237,7 @@ function presetState(p, globalKnobs) {       // the 275 bytes of orl_preset.h, i
   put(268, [p.gain, p.bass, p.mid, p.treble, p.volume, p.color_idx & 7, route | 64]);
   st[20 + 18] = st[268];                     // Amp 1's Input and the first EQ exist twice, and these count
   st.set(st.subarray(269, 272), 18 + 30 + 2);
-  return st;
+  return tidyEqs(spreadEqs(st));
 }
 
 // OpenRig 1.5 (pedal firmware 1.3.61 on) settings the library doesn't keep yet: copied without them.
@@ -246,9 +245,6 @@ function newerSettings(p) {
   const out = [], plain = m => m === undefined || m === null || m === 0 || m === 'Raw';
   if (p.fx.some((f, b) => ![3, 4, 12, 13].includes(b) && (num7(f.model) >> 3 & 15) === 15)) out.push('Dynamic EQ');
   if (p.nam_cal?.units?.some(u => u && (u.in_cal_on || !plain(u.out_mode)))) out.push('NAM calibration');
-  if (p.eq_cut_ext?.entries?.some(e => e && e.blk !== 127 && e.blk !== undefined)) out.push('the cuts of a second EQ');
-  const bands = bandEqs(p).map(b => blockBands(p, b)).map(q => q && JSON.stringify([q.bands, q.level_cc, q.flags]));
-  if (bands.some(x => x !== bands[0])) out.push('the bands of a second EQ');
   return out;
 }
 

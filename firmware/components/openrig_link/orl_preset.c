@@ -13,15 +13,13 @@ static unsigned extras_68(const uint8_t *b)
         if (((b[ORL_ST_FX + blk * 6 + 1] >> 3) & 0x0F) == 15) x |= ORL_EXTRA_DYNEQ;
     }
     if (b[ORL_ST68_NAM_CAL] & 0x3F) x |= ORL_EXTRA_NAM_CAL;
-    for (int i = 0; i < 3; i++) {
-        if (b[ORL_ST68_EQ_CUTS + i * 4] != 0x7F) x |= ORL_EXTRA_EQ_CUTS;
-    }
     return x;
 }
 
 void orl_lib_layout(orl_state_t *s)
 {
     const uint8_t mark = s->b[ORL_ST_LIB_MARK];
+    orl_eq_tidy(s);
     if (mark == ORL_LIB_MARK) return;
     if (mark != 2) s->b[ORL_ST_DUCK] = s->b[ORL_ST_MOTION] = 0;      // before 3.7
     s->b[ORL_ST_REV_EXT] = 0;                                       // before 3.9
@@ -36,12 +34,64 @@ static int dyneq_blocks_73(const uint8_t *b, size_t n)
     return count <= ORL_DYNEQ_MAX && b[ORL_ST73_DYNEQ_N] == count ? (int)count : -1;
 }
 
-bool orl_band_eq(const orl_state_t *s, int b)            // dsp_block_is_multiband_eq in OpenRig's dsp.c
+// ---- what each EQ block has of its own
+
+static int eq_model(const orl_state_t *s, int b)         // -1: not an EQ
 {
-    if (b == 3 || b == 4 || b >= 12) return false;
+    if (b < 0 || b == 3 || b == 4 || b >= ORL_EQ_BLOCKS) return -1;
     const uint8_t model = orl_fx_c(s, b)[1], cat = model >> 3 & 0x0F;
-    return (cat == 4 || (cat == 0 && b == 5)) && (model & 7) >= 4;
+    return cat == 4 || (cat == 0 && b == 5) ? model & 7 : -1;
 }
+
+bool orl_is_eq(const orl_state_t *s, int b) { return eq_model(s, b) >= 0; }
+bool orl_band_eq(const orl_state_t *s, int b) { return eq_model(s, b) >= 4; }    // dsp_block_is_multiband_eq in OpenRig's dsp.c
+
+static uint8_t *eq_own(orl_state_t *s, int b) { return s->b + ORL_ST_EQ_OWN + b * ORL_EQ_OWN; }
+
+const uint8_t *orl_eq_bands(const orl_state_t *s, int b)
+{
+    const uint8_t *own = s->b + ORL_ST_EQ_OWN + b * ORL_EQ_OWN;
+    return b >= 0 && b < ORL_EQ_BLOCKS && own[31] & ORL_EQ_VALID ? own : s->b + ORL_ST_EQ_EXT;
+}
+
+bool orl_eq_cut(const orl_state_t *s, int b, uint8_t cut[3])
+{
+    const uint8_t *own = s->b + ORL_ST_EQ_OWN + b * ORL_EQ_OWN + 32;
+    const bool set = b >= 0 && b < ORL_EQ_BLOCKS && b != 5 && own[2] & ORL_CUT_SET;
+    cut[0] = set ? own[0] : 0, cut[1] = set ? own[1] : 127, cut[2] = set ? own[2] & 0x0F : 0;
+    return set;
+}
+
+void orl_eq_set_bands(orl_state_t *s, int b, const uint8_t *bands)
+{
+    uint8_t *own = eq_own(s, b);
+    if (bands) memmove(own, bands, 32), own[31] |= ORL_EQ_VALID;
+    else memset(own, 0, 32);
+}
+
+void orl_eq_set_cut(orl_state_t *s, int b, const uint8_t *cut)
+{
+    uint8_t *own = eq_own(s, b) + 32;
+    if (cut) own[0] = cut[0], own[1] = cut[1], own[2] = (cut[2] & 0x0F) | ORL_CUT_SET;
+    else memset(own, 0, 3);
+}
+
+void orl_eq_tidy(orl_state_t *s)
+{
+    int first = -1;
+    for (int i = 0; i < ORL_BLOCKS && first < 0; i++) if (orl_band_eq(s, s->b[ORL_ST_ORDER + i])) first = s->b[ORL_ST_ORDER + i];
+    uint8_t sound[32];
+    memcpy(sound, first < 0 ? s->b + ORL_ST_EQ_EXT : orl_eq_bands(s, first), 32);
+    for (int b = 0; b < ORL_EQ_BLOCKS; b++) {
+        if (!orl_band_eq(s, b) || memcmp(orl_eq_bands(s, b), sound, 32) == 0) orl_eq_set_bands(s, b, NULL);
+        else orl_eq_set_bands(s, b, orl_eq_bands(s, b));
+        uint8_t cut[3];
+        if (!orl_is_eq(s, b) || !orl_eq_cut(s, b, cut) || (cut[0] == 0 && cut[1] == 127)) orl_eq_set_cut(s, b, NULL);
+    }
+    memcpy(s->b + ORL_ST_EQ_EXT, sound, 32);
+}
+
+// ---- reading a preset
 
 // 1.3.81: where the list of band EQ blocks starts (its count) in a reply of `n` bytes, or 0
 static size_t band_list_81(const uint8_t *b, size_t n)
@@ -49,22 +99,6 @@ static size_t band_list_81(const uint8_t *b, size_t n)
     if (n < ORL_STATE_LEN_81 || b[ORL_ST73_DYNEQ_N] > ORL_DYNEQ_MAX) return 0;
     const size_t at = ORL_ST73_DYNEQ + 33u * b[ORL_ST73_DYNEQ_N];
     return at < n && b[at] <= ORL_DYNEQ_MAX && at + 1 + 33u * b[at] + 7 == n ? at : 0;
-}
-
-// The library keeps one set of bands for all band EQs: the first one's in the chain. A preset sent to the
-// pedal but not saved there can still have older ones in its own place for them.
-static unsigned take_bands_81(const uint8_t *list, orl_state_t *out)
-{
-    const uint8_t *first = NULL;
-    for (int i = 0; i < ORL_BLOCKS && !first; i++) {
-        const uint8_t blk = out->b[ORL_ST_ORDER + i];
-        if (blk >= ORL_BLOCKS || !orl_band_eq(out, blk)) continue;
-        for (int k = 0; k < list[0] && !first; k++) if (list[1 + k * 33] == blk) first = list + 2 + k * 33;
-    }
-    if (!first) return 0;
-    memcpy(out->b + ORL_ST_EQ_EXT, first, 32);
-    for (int k = 0; k < list[0]; k++) if (memcmp(list + 2 + k * 33, first, 32) != 0) return ORL_EXTRA_EQ_BANDS;
-    return 0;
 }
 
 orl_slot_kind_t orl_parse_state(const uint8_t *m, size_t len, orl_state_t *out, unsigned *extras)
@@ -84,18 +118,24 @@ orl_slot_kind_t orl_parse_state(const uint8_t *m, size_t len, orl_state_t *out, 
     else return ORL_SLOT_UNKNOWN_LAYOUT;
     memcpy(out->b, b, ORL_ST_SCALARS);
     memcpy(out->b + ORL_ST_SCALARS, b + scalars, 7);
+    memset(out->b + ORL_ST_EQ_OWN, 0, ORL_STATE_FULL - ORL_ST_EQ_OWN);
     out->b[ORL_ST_LIB_MARK] = ORL_LIB_MARK;
     out->b[ORL_ST_DUCK] = out->b[ORL_ST_MOTION] = out->b[ORL_ST_REV_EXT] = 0;
     if (n != ORL_STATE_LEN) {                        // all later ones alike up to the scalars of 1.3.68
         out->b[ORL_ST_DUCK] = b[ORL_ST68_DUCK];
         out->b[ORL_ST_MOTION] = b[ORL_ST68_MOTION];
         if (extras) *extras = extras_68(b);
+        for (int i = 0; i < ORL_CUTS_MAX; i++) {
+            const uint8_t *c = b + ORL_ST68_EQ_CUTS + i * 4;
+            if (c[0] < ORL_EQ_BLOCKS) orl_eq_set_cut(out, c[0], c + 1);
+        }
     }
     if (dyneq >= 0 || bands) out->b[ORL_ST_REV_EXT] = b[ORL_ST73_REV_EXT] & 0x0F;
-    if (bands) {
-        const unsigned x = take_bands_81(b + bands, out);
-        if (extras) *extras |= x;
+    for (int i = 0; bands && i < b[bands]; i++) {
+        const uint8_t *e = b + bands + 1 + i * 33;
+        if (e[0] < ORL_EQ_BLOCKS) orl_eq_set_bands(out, e[0], e + 1);
     }
+    orl_eq_tidy(out);
     return ORL_SLOT_FILLED;
 }
 
@@ -202,23 +242,20 @@ size_t orl_clear_eq_cut(uint8_t slot, uint8_t block, uint8_t *cmd, uint8_t *p, u
     return 5;
 }
 
-size_t orl_eq_cut_msg(const orl_state_t *s, uint8_t slot, uint8_t *cmd, uint8_t *p, uint8_t *ack)
+size_t orl_eq_cut_msg(const orl_state_t *s, uint8_t slot, uint8_t block, uint8_t *cmd, uint8_t *p, uint8_t *ack)
 {
-    const uint8_t blk = s->b[ORL_ST_CUT_BLOCK];
-    if (blk >= 12 || blk == 3 || blk == 4 || blk == 5) return 0;  // 5 keeps its cuts in the settings
+    if (!orl_eq_cut(s, block, p + 2)) return 0;
     *cmd = 0x5B, *ack = 0x4E;
-    p[0] = slot, p[1] = blk, p[2] = s->b[ORL_ST_CUT_LO] & 0x7F, p[3] = s->b[ORL_ST_CUT_HI] & 0x7F;
-    p[4] = s->b[ORL_ST_CUT_SLOPES] & 0x0F;
+    p[0] = slot, p[1] = block;
     return 5;
 }
 
-size_t orl_eq_bands_msg(const orl_state_t *s, uint8_t slot, uint8_t block, const uint8_t bands[32],
-                        uint8_t *cmd, uint8_t *p, uint8_t *ack)
+size_t orl_eq_bands_msg(const orl_state_t *s, uint8_t slot, uint8_t block, uint8_t *cmd, uint8_t *p, uint8_t *ack)
 {
     *cmd = 0x3B, *ack = 0x7B;
     p[0] = slot;
-    size_t n = put(p, 1, bands, 32);
-    n = put(p, n, s->b + ORL_ST_EQ_CUT, 2);                  // the pedal takes them for block 5 only
+    size_t n = put(p, 1, orl_eq_bands(s, block), 32);
+    n = put(p, n, s->b + ORL_ST_EQ_CUT, 2);
     p[n++] = block;
     return n;
 }

@@ -41,7 +41,9 @@ order of the chain (drag), one or two paths. You hear every change; nothing is k
 part, **Save for this part only** makes a new sound, so the other parts that share the old one don't
 change. Pressing any part switch goes back to the song's real sounds, **Hear it** returns to the edited
 one. The EQ shows the curve the pedal plays: drag a parametric band's handle for its frequency and gain,
-turn the mouse wheel over it for its width (Q); a graphic EQ has a slider per band. Behind the curve, the
+turn the mouse wheel over it for its width (Q); a graphic EQ has a slider per band. Every EQ in a sound keeps
+its own bands and its own low and high cut (cuts for three EQs besides the one a new sound has). Separate bands
+are heard from pedal firmware 1.3.77 on; before that the pedal plays one EQ's bands in all of them. Behind the curve, the
 live spectrum of what goes into and comes out of the EQ while you play. On a wide screen a compressor
 shows how much it turns your level down or lifts it, and its levels in and out. Not here yet, so still in OpenRig:
 cab microphones.

@@ -32,7 +32,9 @@ How it works:
   another slot and fades over. `/api/now` says which firmware the pedal runs ("" while not connected); the
   editor warns when a Shimmer Plate needs a newer one.
 - The EQ's curve is worked out in the page the way the pedal's `fx.c` does it (RBJ biquads at 48 kHz, the tone
-  stacks' one-pole crossovers, the first EQ's cuts), so it shows what is played, not an approximation.
+  stacks' one-pole crossovers, each EQ's own cuts), so it shows what is played, not an approximation.
+- Each EQ's own bands and cuts are 35 bytes per block from byte 275 (`orl_preset.h`). While a sound is open every band
+  EQ has its bands there (`spreadEqs`); what is sent and kept is tidied as the controller does it (`tidyEqs`).
 - Behind the EQ's curve, the live spectrum of what goes into the block (grey) and comes out (blue): the page asks
   `/api/spectrum?block=` about 10 times a second while an EQ shows and its sound plays; the controller asks the pedal
   (`0x53 <block>`, again each second, so the pedal stops 3 s after the page does) and keeps its last frames

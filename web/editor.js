@@ -22,7 +22,7 @@ const catOf = (b, model) => isAmp(b) ? 32 : isCab(b) ? 33 : (model >> 3 & 15) ||
 const modelOf = b => EFFECTS[catOf(b, fx(b)[1])][1][isAmp(b) || isCab(b) ? fx(b)[1] : fx(b)[1] & 7];
 const hex = a => [...a].map(x => x.toString(16).padStart(2, '0')).join('');
 const unhex = s => Uint8Array.from(s.match(/../g), x => parseInt(x, 16));
-const snapshot = () => ({st: hex(ed.st), a: [...ed.a]});
+const snapshot = () => ({st: hex(tidyEqs(ed.st)), a: [...ed.a]});
 const same = (x, y) => x.st === y.st && x.a.join() === y.a.join();
 
 // ---- what a setting means
@@ -263,7 +263,7 @@ function bar() {                             // updated without redrawing the sl
       !ed.hear && btn('Hear it', () => { ed.hear = true; ed.compare = false; send(); render(); }),
       btn(ed.compare ? 'Hearing: before' : 'Hearing: edited', () => { ed.compare = !ed.compare; ed.hear = true; send(); bar(); }, ed.compare ? 'warn' : '', 'Compare with the saved sound', !dirty),
       btn('Undo', undo, '', 'Undo', !ed.undo.length),
-      desk() && btn('Discard changes', () => change(() => { ed.st = unhex(ed.saved.st); ed.a = [...ed.saved.a]; ed.own = false; }), '', 'Discard changes', !dirty)].filter(Boolean);
+      desk() && btn('Discard changes', () => change(() => { ed.st = libLayout(unhex(ed.saved.st)); ed.a = [...ed.saved.a]; ed.own = false; }), '', 'Discard changes', !dirty)].filter(Boolean);
   const saves = [btn(n > 1 ? `Save for all ${n} parts` : 'Save', () => keep(), 'go grow', 'Save', !dirty),
       btn(ed.from ? 'Save for this part only' : 'Save as a new sound', keepNew, 'grow')];
   if (desk()) barBox.replaceChildren(...listen, ...saves);
@@ -344,7 +344,7 @@ async function openEditor(id, from) {        // from: {song, part, back} = opene
   const saved = fixLayout({st: d.st, a: d.a}), mine = draftOf(id, saved), start = fixLayout(mine?.s || d.draft) || saved, was = editing();
   const again = mine?.from && from && mine.from.song === from.song && mine.from.part === from.part;
   from ||= mine?.from;
-  ed = {id, from, saved, st: unhex(start.st), a: [...start.a], undo: mine ? mine.undo : d.draft && !same(d.draft, saved) ? [saved] : [], hear: true, open: -1, own: mine?.own};
+  ed = {id, from, saved, st: libLayout(unhex(start.st)), a: [...start.a], undo: mine ? mine.undo : d.draft && !same(d.draft, saved) ? [saved] : [], hear: true, open: -1, own: mine?.own};
   const p = from && song(from.song).parts[from.part];
   if (p?.tweaks && (mine ? !again && from !== mine.from : !d.draft)) {
     const before = snapshot();

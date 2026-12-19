@@ -45,7 +45,7 @@ def reset():                                              # captures: hash, name
             if st[207] != 2:
                 st[266], st[267] = 0, 0
             st[207], st[197] = 3, 0
-        t = {"id": raw[at], "name": raw[at + 1:at + 25].rstrip(b"\0").decode(), "st": st.hex(), "a": []}
+        t = {"id": raw[at], "name": raw[at + 1:at + 25].rstrip(b"\0").decode(), "st": tidy(st).hex(), "a": []}
         tones.append(t)
         at += 25 + 275
         for _ in range(4):
@@ -61,6 +61,24 @@ def reset():                                              # captures: hash, name
              volume=64, loud=None, loud_asked=[], loud_n=0,
              pfw={"file": None, "auto": False, "state": "idle", "progress": 0, "why": "", "running": "", "installed": True,
                   "loader": False}, pfw_fail=False, restart_cleared=False)
+
+
+def tidy(st):
+    """orl_eq_tidy, as orl_lib_layout ends: a sound of the library with what each EQ has of its own (695 bytes)."""
+    st = bytearray(st.ljust(695, b"\0"))
+    cat = lambda b: -1 if b in (3, 4, 12, 13) else st[19 + b * 6] >> 3 & 15 or (4 if b == 5 else 0)
+    bands = lambda b: cat(b) == 4 and st[19 + b * 6] & 7 >= 4
+    own = lambda b: slice(275 + b * 35, 275 + b * 35 + 32)
+    plays = {b: bytes(st[own(b)] if st[own(b)][31] & 64 else st[151:183]) for b in range(12) if bands(b)}
+    first = next((b for b in st[4:18] if b in plays), None)
+    if first is not None:
+        st[151:183] = plays[first]
+    for b in range(12):
+        st[own(b)] = plays[b][:31] + bytes([plays[b][31] | 64]) if b in plays and plays[b] != st[151:183] else bytes(32)
+        at = 275 + b * 35 + 32
+        if cat(b) != 4 or b == 5 or not st[at + 2] & 64 or st[at:at + 2] == bytes([0, 127]):
+            st[at:at + 3] = bytes(3)
+    return bytes(st)
 
 
 def files():
@@ -233,7 +251,7 @@ class Handler(BaseHTTPRequestHandler):
         st, a = bytes.fromhex(e["st"]), e["a"]
         own = [1, 2, 3, 0, 0, 4, 6, 9, 10, 8, 5, 7, 0, 0]
         cats = [(m >> 3 & 15) or own[b] for b, m in enumerate(st[19:19 + 84:6]) if own[b]]
-        return len(st) == 275 and len(a) == 4 and a[0] and max(st) < 128 and sorted(st[4:18]) == list(range(14)) \
+        return len(st) in (275, 695) and len(a) == 4 and a[0] and max(st) < 128 and sorted(st[4:18]) == list(range(14)) \
             and all(cats.count(c) <= 2 for c in (6, 8, 9, 10)) and all(not h or h in S["captures"] for h in a) \
             and all(not h or (S["captures"][h][2] == 7484) == (k < 2) for k, h in enumerate(a)) \
             and not (a[2] and S["captures"][a[2]][2] == 4096 and a[3])
@@ -259,7 +277,7 @@ class Handler(BaseHTTPRequestHandler):
             t = {"id": max(o["id"] for o in S["tones"]) + 1, "name": body.decode()}
             S["tones"].append(t)
             S["edit"]["id"] = t["id"]
-        t.update(st=S["edit"]["st"], a=S["edit"]["a"])
+        t.update(st=tidy(bytes.fromhex(S["edit"]["st"])).hex(), a=S["edit"]["a"])
         S["rev"] += 1
         self.reply({"id": t["id"]})
 
@@ -271,7 +289,7 @@ class Handler(BaseHTTPRequestHandler):
         if not t:
             t = {"id": max(o["id"] for o in S["tones"]) + 1, "name": e["name"]}
             S["tones"].append(t)
-        t.update(st=e["st"], a=e["a"])
+        t.update(st=tidy(bytes.fromhex(e["st"])).hex(), a=e["a"])
         S["rev"] += 1
         self.reply({"id": t["id"]})
 

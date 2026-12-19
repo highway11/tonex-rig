@@ -5,7 +5,7 @@
 #include "orl_codec.h"
 
 // The stored-preset reply (0x63) without its envelope, as firmware 1.3.60 sends it. The library
-// keeps this layout with either firmware. Offsets of what we use.
+// keeps this layout with any firmware, and what each EQ block has of its own after it. Offsets of what we use.
 #define ORL_STATE_LEN 275
 enum {
     ORL_ST_NUM_BLOCKS = 3,
@@ -35,23 +35,31 @@ enum {
     ORL_ST_MOTION     = 267,     // 0 = the pedal's default (25%)
 };
 #define ORL_LIB_MARK 3
-// Only in a state worked out to play, never in one the library keeps: the cuts of one EQ block other
-// than 5, which 1.3.68 and later keep apart (0x5B, after the settings). In bytes that hold the slot
-// number and "capture loaded" flags in what the pedal sends, and that no message sends back.
-// tone_key leaves them out: they are put right live (orl_live_eq_cut) whenever a slot plays.
-enum {
-    ORL_ST_CUT_BLOCK  = 0,       // ORL_NO_BLOCK: none
-    ORL_ST_CUT_LO     = 1,       // 0 = off
-    ORL_ST_CUT_HI     = 2,       // 127 = off
-    ORL_ST_CUT_SLOPES = 125,     // bits 0-1 low, 2-3 high
-    // Likewise ("Cab 2's IR is loaded" in what the pedal sends), for 1.3.77 and later: the band EQ block
-    // whose bands aren't the preset's (ORL_ST_EQ_EXT) but come beside the state: the master EQ's
-    // (orl_eq_bands_msg). ORL_NO_BLOCK: none.
-    ORL_ST_BANDS_BLOCK = 126,
-};
-#define ORL_NO_BLOCK 0x7F
-typedef struct { uint8_t b[ORL_STATE_LEN]; } orl_state_t;
-void orl_lib_layout(orl_state_t *s);
+// What each EQ block has of its own (1.3.77's bands, 1.3.68's cuts), for blocks 0 to 11, 35 bytes each:
+//   32 bands like ORL_ST_EQ_EXT. Without EQ_VALID in the last one (all zeros) the block has the sound's.
+//   low cut, high cut, slopes (bits 0-1 low, 2-3 high) | ORL_CUT_SET. All zeros: no cuts. Block 5's are
+//   the sound's instead (ORL_ST_EQ_CUT, its slopes in ORL_ST_FX_TONE), as in the pedal.
+// orl_eq_tidy puts it into the one form the library keeps. No message of 1.3.60 has any of this.
+#define ORL_EQ_BLOCKS  12
+#define ORL_EQ_OWN     35
+#define ORL_EQ_VALID   0x40
+#define ORL_CUT_SET    0x40
+#define ORL_CUTS_MAX   3         // blocks the pedal keeps cuts for, besides 5
+enum { ORL_ST_EQ_OWN = ORL_STATE_LEN };
+#define ORL_STATE_FULL (ORL_STATE_LEN + ORL_EQ_BLOCKS * ORL_EQ_OWN)     // 695
+typedef struct { uint8_t b[ORL_STATE_FULL]; } orl_state_t;
+void orl_lib_layout(orl_state_t *s);             // a state from any earlier version into today's layout
+
+bool orl_is_eq(const orl_state_t *s, int block);
+// A graphic or parametric EQ (4 and 5 bands, 10 bands): its bands are 0x3B's, not its four knobs.
+bool orl_band_eq(const orl_state_t *s, int block);
+const uint8_t *orl_eq_bands(const orl_state_t *s, int block);             // 32: its own or the sound's
+bool orl_eq_cut(const orl_state_t *s, int block, uint8_t cut[3]);         // { low, high, slopes }; false = none (not for 5)
+void orl_eq_set_bands(orl_state_t *s, int block, const uint8_t *bands);   // NULL = the sound's
+void orl_eq_set_cut(orl_state_t *s, int block, const uint8_t *cut);       // NULL = none
+// The sound's bands become those of the first band EQ in the chain, a block has its own only where they
+// differ, and what no EQ uses goes. What every EQ plays stays the same.
+void orl_eq_tidy(orl_state_t *s);
 
 static inline uint8_t *orl_fx(orl_state_t *s, int block) { return s->b + ORL_ST_FX + block * 6; }
 static inline const uint8_t *orl_fx_c(const orl_state_t *s, int block) { return s->b + ORL_ST_FX + block * 6; }
@@ -77,15 +85,11 @@ enum {
 };
 // 1.3.77 adds each band EQ block's own bands, in the same form, between those and the scalars.
 #define ORL_STATE_LEN_81 333
-// A graphic or parametric EQ (4 and 5 bands, 10 bands): its bands are 0x3B's, not its four knobs.
-bool orl_band_eq(const orl_state_t *s, int block);
 // Settings from 1.3.61 on that the library does not keep yet: a preset using them is copied without.
-// (Delay ducking and freeze motion are kept since 3.7.)
+// (Delay ducking and freeze motion are kept since 3.7, each EQ's bands and cuts since 3.17.)
 enum {
     ORL_EXTRA_DYNEQ   = 1,       // a Dynamic EQ block (its bands go back to the pedal's defaults)
     ORL_EXTRA_NAM_CAL = 2,       // NAM Input Cal or an Output other than Raw
-    ORL_EXTRA_EQ_CUTS = 4,       // Low/High Cut on an EQ block other than the first
-    ORL_EXTRA_EQ_BANDS = 8,      // 1.3.77: band EQs with different bands (all get the first one's in the chain)
 };
 
 typedef enum { ORL_SLOT_EMPTY, ORL_SLOT_FILLED, ORL_SLOT_UNKNOWN_LAYOUT } orl_slot_kind_t;
@@ -101,9 +105,8 @@ orl_slot_kind_t orl_parse_state(const uint8_t *m, size_t len, orl_state_t *out, 
 size_t orl_state_msg(const orl_state_t *s, uint8_t slot, int i, uint8_t *cmd, uint8_t *payload, uint8_t *ack);
 
 // 1.3.77 and later: the bands of one band EQ block alone, to a slot or with ORL_PLAYING live. After
-// message 1, which sets every block's. It carries the state's cuts too: block 5's are the preset's.
-size_t orl_eq_bands_msg(const orl_state_t *s, uint8_t slot, uint8_t block, const uint8_t bands[32],
-                        uint8_t *cmd, uint8_t *payload, uint8_t *ack);
+// message 1, which sets every block's. It carries the sound's cuts too: the pedal takes them for block 5.
+size_t orl_eq_bands_msg(const orl_state_t *s, uint8_t slot, uint8_t block, uint8_t *cmd, uint8_t *payload, uint8_t *ack);
 
 // 1.3.68 and later: after the settings, put what the library doesn't keep back to an empty slot's values,
 // so nothing is left from the preset that was in the slot before.
@@ -113,8 +116,8 @@ size_t orl_reset_msg(uint8_t slot, int i, uint8_t *cmd, uint8_t *payload, uint8_
 // Returns how many blocks, -1 for a reply that isn't one.
 int orl_parse_eq_cuts(const uint8_t *m, size_t len, uint8_t slot, uint8_t blocks[3]);
 size_t orl_clear_eq_cut(uint8_t slot, uint8_t block, uint8_t *cmd, uint8_t *payload, uint8_t *ack);
-// Then the state's own (ORL_ST_CUT_BLOCK), to the slot or with ORL_PLAYING live: 0 when it has none.
-size_t orl_eq_cut_msg(const orl_state_t *s, uint8_t slot, uint8_t *cmd, uint8_t *payload, uint8_t *ack);
+// Then a block's own: 0 when it has none.
+size_t orl_eq_cut_msg(const orl_state_t *s, uint8_t slot, uint8_t block, uint8_t *cmd, uint8_t *payload, uint8_t *ack);
 
 // Captures and IRs. kind: 0 amp 1, 1 amp 2, 2 cab 1, 3 cab 2.
 #define ORL_KINDS        4

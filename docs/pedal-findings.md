@@ -135,7 +135,7 @@ and IR formats and their conversion (the web page still makes the same bytes); `
 | `#58`: no pop leaving a preset with two NAMs in a Y-split | May fix the Clean (two amps) to one-amp pops | Listen |
 
 Not kept yet (presets using them are copied without, and say so): Dynamic EQ bands, NAM Input
-Cal and Output mode, cuts of a second EQ.
+Cal and Output mode, cuts of a second EQ (kept since 3.17).
 
 **3.7:** the library keeps delay ducking and freeze motion in bytes 266 and 267 (the 1.3.60 layout's
 pedal-wide BPM, which the controller never used), marked by byte 207 = 2 (`orl_lib_layout`; a sound from
@@ -205,22 +205,38 @@ command and effect lists (`sysex-catalog.json`).
 |---|---|---|
 | Ping (`0x41`) 24 -> 43 bytes (1.3.75: board and chip number), 44 (1.3.81: temperature). Bytes 5 to 22 as before | Takes 24 only: never connects | Takes 24 or more |
 | Versions 1.3.75, 1.3.81 | Unknown: songs are off | Knows both; 1.3.74 and 1.3.76 to 1.3.80 stay unknown |
-| 1.3.77: each graphic or parametric EQ block has bands of its own. In `0x63` and `0x73`: `<n>` and n x (`<block>` + 32 bytes), after the Dynamic EQ list and before the scalars. 339 + 33 x (Dynamic + band EQ blocks) bytes, up to 669 | Every preset an unknown layout | Reads it. The library still keeps one set per sound, the first band EQ's in the chain; when others differ the copy says "partly copied" |
+| 1.3.77: each graphic or parametric EQ block has bands of its own. In `0x63` and `0x73`: `<n>` and n x (`<block>` + 32 bytes), after the Dynamic EQ list and before the scalars. 339 + 33 x (Dynamic + band EQ blocks) bytes, up to 669 | Every preset an unknown layout | Reads it. 3.16 kept only the first band EQ's in the chain; 3.17 keeps them all (below) |
 | `0x3B` takes a 36th byte, a block: the bands of that EQ alone (cuts only with block 5). Without it: every block's, and each block's own is dropped | None | Used for the master EQ |
 | Meters also come while the tuner is on (silent) | None | - |
 | Delay and reverb tails ring on into a part without that effect (Trails) | Heard, not seen by the controller | - |
 
 **3.16, master EQ:** on 1.3.77 and later it also plays in parts whose sound has its own band EQ. The sound's
 bands stay the preset's (`0x3B` without a block) and the master EQ's go to its block (`0x3B` with it), in
-the slot and live. A resolved state only names that block (byte 126, not part of the sound's key); its
-bands are beside it, since `orl_state_t` is stored in the sound files and can't grow. Live, only the blocks
-whose bands change get a message: one without a block would put the sound's bands on the master EQ for
-a moment.
+the slot and live. Live, only the blocks whose bands change get a message: one without a block would put
+the sound's bands on the master EQ for a moment.
 
-OpenRig 1.5.20's files keep bands per block too (`eq_ext.blocks`): the page's import takes the first band
-EQ's in the chain and says when a second one's are left out.
+**3.17, every EQ keeps its own bands and cuts** (an EQ for each amp and one after the mixer, for example):
+`orl_state_t` grew from 275 to 695 bytes: 35 for each of the blocks 0 to 11, from byte 275. 32 are the
+block's own bands (byte 31 has 0x40; without it the block plays the sound's, byte 151 on), 3 its own low cut,
+high cut and slopes (0x40 = has some). Block 5's cuts stay where they were. `orl_eq_tidy` gives a sound one form: the
+sound's bands are those of the first band EQ in the chain, own ones are kept only where they differ. Sound
+files with nothing in the new part are written as before (RLT1), so earlier controllers can read them; others are
+RLT2, which they can't. The master EQ's bands and cuts go into its block's part of a resolved state.
 
-**Vetting on the pedal:** 3.16 on the controller, the pedal on the PC, OpenRig v1.5.20-rc.1 Step 1 (RAM only),
+What the pedal can play of it:
+
+| Pedal firmware | Bands | Cuts |
+|---|---|---|
+| 1.3.60 | One set for all band EQs: those of the first one in the chain that is on | One set for all EQs |
+| 1.3.68, 1.3.73, 1.3.75 | The same | Each EQ's own: block 5 and three others |
+| 1.3.81 | Each EQ's own | The same |
+
+The library keeps all of it whatever the pedal runs, and the sound editor says when the pedal can't play it.
+The master EQ takes one of the three when it has cuts; if a sound's EQs use all three, it steps aside there.
+OpenRig 1.5.20's files (`eq_ext.blocks`, `eq_cut_ext`) are imported with every EQ's bands and cuts. Sounds copied
+from the pedal before 3.17 have lost a second EQ's own cuts and bands: copy them again.
+
+**Vetting on the pedal:** 3.17 on the controller, the pedal on the PC, OpenRig v1.5.20-rc.1 Step 1 (RAM only),
 then `probe.py info`, `probe.py roundtrip` (it now also writes two band EQs with bands of their own) and
-`play.py`. Then songs through the controller, one with a band EQ of its own and the master EQ on. If good,
+`play.py`. Then songs through the controller, one with several band EQs of its own and the master EQ on. If good,
 Step 3.

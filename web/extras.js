@@ -1,25 +1,49 @@
 // Settings outside a block's four knobs, kept in the sound's state (orl_preset.h): the 4-tap
 // delay's own taps, the delays' and reverbs' wet cuts, Kill Dry and ducking, the gate's key, the
-// EQ's bands and cuts, the Freeze's motion and the Shimmer Plate's interval. Most of them are one
-// per sound, not one per block.
+// EQs' bands and cuts, the Freeze's motion and the Shimmer Plate's interval. Most of them are one
+// per sound, not one per block; each EQ has its own bands and cuts.
 
-Object.assign(AT, {eqExt: 151, eqCut: 195, rev: 197, tone: 202, mark: 207, mtap: 208, duck: 266, motion: 267});
+Object.assign(AT, {eqExt: 151, eqCut: 195, rev: 197, tone: 202, mark: 207, mtap: 208, duck: 266, motion: 267, eqOwn: 275});
+const EQ_OWN = 35, STATE = AT.eqOwn + 12 * EQ_OWN, CUT_SET = 0x40;   // each block's 32 bytes of bands, low cut, high cut, slopes
 const LIB_MARK = 3;
 const KILL_DRY = 1, GATE_KEY = 2, LO_SLOPE = 2, HI_SLOPE = 4;     // fx_tone flags: bits, and where the slopes start
 const DIVQ = [0, 1, 0.75, 0.5, 1 / 3, 2, 0.25];                    // SYNC, in quarter notes
 
+const eqModel = (st, b) => { const m = st[AT.fx + b * 6 + 1]; return !isAmp(b) && !isCab(b) && catOf(b, m) === 4 ? m & 7 : -1; };   // -1: not an EQ
+const bandEq = (st, b) => eqModel(st, b) >= 4;                     // a graphic or parametric: it has bands
+const ownBands = (st, b) => st.subarray(AT.eqOwn + b * EQ_OWN, AT.eqOwn + b * EQ_OWN + 32);     // 10 x {frequency, gain, Q}, level, flags
+const ownCut = (st, b) => st.subarray(AT.eqOwn + b * EQ_OWN + 32, AT.eqOwn + (b + 1) * EQ_OWN);   // low, high, slopes | CUT_SET; not block 5's
+const EQ_SLOTS = [0, 1, 2, 5, 6, 7, 8, 9, 10, 11];
+// While a sound is edited each of its band EQs has its own copy of its bands. What is sent and saved is
+// tidy (orl_eq_tidy): the first one's in the chain are the sound's, the others have theirs if they differ.
+function spreadEqs(old) {
+  const st = new Uint8Array(STATE), ext = st.subarray(AT.eqExt, AT.eqExt + 32);
+  st.set(old);
+  for (const b of EQ_SLOTS) if (bandEq(st, b) && !(ownBands(st, b)[31] & VALID)) ownBands(st, b).set(ext[31] & VALID ? ext : eqStart('g10'));
+  return st;
+}
+function tidyEqs(old) {
+  const st = old.slice(), ext = st.subarray(AT.eqExt, AT.eqExt + 32), first = [...st.subarray(AT.order, AT.order + 14)].find(b => bandEq(st, b));
+  if (first !== undefined) ext.set(ownBands(st, first));
+  for (let b = 0; b < 12; b++) {
+    const own = ownBands(st, b), c = ownCut(st, b);
+    if (!bandEq(st, b) || own.every((x, i) => x === ext[i])) own.fill(0);
+    if (eqModel(st, b) < 0 || b === 5 || !(c[2] & CUT_SET) || (c[0] === 0 && c[1] === 127)) c.fill(0);
+  }
+  return st;
+}
 function libLayout(st) {                     // orl_lib_layout: a sound kept before 3.9 (mark 2) or 3.7
   if (st[AT.mark] !== LIB_MARK) {
     if (st[AT.mark] !== 2) st[AT.duck] = st[AT.motion] = 0;
     st[AT.rev] = 0;
     st[AT.mark] = LIB_MARK;
   }
-  return st;
+  return spreadEqs(st);
 }
 
 // "1.3.68" < "1.3.71"; true while the pedal isn't connected (then we can't know)
 const pedalAtLeast = (...v) => { const p = (now.pedal || '').split('.').map(Number); return p.length !== 3 || p.reduce((r, x, i) => r || x - v[i], 0) >= 0; };
-const fixLayout = s => s && {...s, st: hex(libLayout(unhex(s.st)))};
+const fixLayout = s => s && {...s, st: hex(tidyEqs(libLayout(unhex(s.st))))};
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const effectBlocks = cat => [...Array(14).keys()].filter(o => !isAmp(o) && !isCab(o) && catOf(o, fx(o)[1]) === cat);
@@ -45,9 +69,10 @@ function choice(title, items, value, set) {  // items: [value, text, hover]
 // block that is no longer a 4-tap delay lets go of its taps.
 function retyped(b, model) {
   const cat = model >> 3, m = model & 7;
-  if (cat === 4 && m >= 4 && untouched()) {
-    const s = eqStart(START[m]);
-    eqExt().set([...s.slice(0, 30), eqNow()[30], s[31]]);
+  if (cat !== 4) ed.st.fill(0, AT.eqOwn + b * EQ_OWN, AT.eqOwn + (b + 1) * EQ_OWN);
+  else if (m >= 4 && untouched(b)) {
+    const s = eqStart(START[m]), e = eqExt(b);
+    e.set([...s.slice(0, 30), e[31] & VALID ? e[30] : s[30], s[31]]);
   }
   if (!(cat === 9 && m === 6) && unitOf(b) >= 0) clearUnit(unitOf(b));
 }
@@ -103,13 +128,13 @@ function freezeMotion() {
   return r;
 }
 
-// ---- EQ: one set of bands for every band EQ in the sound (the master EQ's are apart); cuts only on the EQ in its own block
+// ---- EQ: each block has its own bands and cuts
 
 const LOW_SHELF = 1, HIGH_SHELF = 2, PARAM5 = 4, VALID = 0x40;
 const ISO = [31.25, 62.5, 125, 250, 500, 1000, 2000, 4000, 8000, 16000], MESA = [80, 240, 750, 2200, 6600];
 const START = {4: 'p3', 5: 'g10', 6: 'p10', 7: 'mesa'};
 const freqCc = f => clamp(Math.round(Math.log10(f / 20) / 3 * 127), 0, 127);
-const eqExt = () => ed.st.subarray(AT.eqExt, AT.eqExt + 32);  // 10 x {frequency, gain, Q}, level, flags
+const eqExt = b => ownBands(ed.st, b);
 function eqStart(panel) {                    // settings::eq_start
   const e = [...[8, 21, 34, 46, 59, 72, 85, 97, 110, 123].flatMap(f => [f, 64, 50]), 64, VALID];
   const set = (hzs, qs) => hzs.forEach((f, i) => e.splice(i * 3, 3, freqCc(f), 64, qs[i]));
@@ -118,19 +143,14 @@ function eqStart(panel) {                    // settings::eq_start
   if (panel === 'mesa') set(MESA, [50, 50, 50, 50, 50]);
   return e;
 }
-const eqNow = () => eqExt()[31] & VALID ? eqExt() : Uint8Array.from(eqStart('g10'));   // without VALID the pedal plays its defaults
 const sameBands = (a, s) => a.slice(0, 30).every((x, i) => x === s[i]);
-const untouched = () => { const e = eqNow(); return ['p3', 'p5', 'g10', 'mesa'].some(p => sameBands(e, eqStart(p))) || [...Array(10).keys()].every(i => e[i * 3 + 1] === 64); };
-function panelOf(model) {
-  const m = model & 7, five = eqNow()[31] & PARAM5;
+const untouched = b => { const e = eqExt(b); return !(e[31] & VALID) || ['p3', 'p5', 'g10', 'mesa'].some(p => sameBands(e, eqStart(p))) || [...Array(10).keys()].every(i => e[i * 3 + 1] === 64); };
+function panelOf(b) {
+  const m = fx(b)[1] & 7, five = eqExt(b)[31] & PARAM5;
   return m === 4 ? 'p3' : m === 5 ? 'g10' : m === 6 ? (five ? 'p5' : 'p10') : m === 7 ? (five ? 'p5' : 'mesa') : '';
 }
-function ownEq() {                           // before a change: the bands the pedal plays, as the sound's own
-  if (!(eqExt()[31] & VALID)) eqExt().set(eqStart('g10'));
-  return eqExt();
-}
-function setFive(five) {                     // eq::set_param5: bands still at one layout's start move to the other's
-  const e = ownEq(), [from, to] = five ? ['p10', 'p5'] : ['p5', 'p10'];
+function setFive(b, five) {                     // eq::set_param5: bands still at one layout's start move to the other's
+  const e = eqExt(b), [from, to] = five ? ['p10', 'p5'] : ['p5', 'p10'];
   if (sameBands(e, eqStart(from))) { const s = eqStart(to); e.set(s.slice(0, 30)); e[31] = s[31]; }
   e[31] = five ? e[31] | PARAM5 : e[31] & ~PARAM5;
 }
@@ -267,12 +287,19 @@ function response(src) {                     // frequency -> dB, for the whole b
 //   edit(f, gesture): makes change f and lets it be heard; done(): a slider or a drag let go; gesture(): the one going on
 //   cuts(): [low cut, high cut, low slope, high slope] or null; setCut(i, v) changes one of them
 //   block(): the block the pedal plays it in (its spectrum), -1 = none; live(): it is heard now
+const CUTS_MAX = 3, isCutting = b => { const c = ownCut(ed.st, b); return !!(c[2] & CUT_SET) && (c[0] !== 0 || c[1] !== 127); };
 function soundEq(b) {
-  const flags = () => ed.st[toneAt(4)];
-  return {panel: panelOf(fx(b)[1]), ext: eqNow, own: ownEq, edit: change, done: () => { if (ed) ed.gesture = null; }, gesture: () => ed && ed.gesture,
-    cuts: () => b === 5 ? [ed.st[AT.eqCut], ed.st[AT.eqCut + 1], flags() >> LO_SLOPE & 3, flags() >> HI_SLOPE & 3] : null,
+  const flags = () => ed.st[toneAt(4)], bands = () => eqExt(b);
+  const cutOf = c => c[2] & CUT_SET ? [c[0], c[1], c[2] & 3, c[2] >> 2 & 3] : [0, 127, 0, 0];
+  return {panel: panelOf(b), ext: bands, own: bands, edit: change, done: () => { if (ed) ed.gesture = null; }, gesture: () => ed && ed.gesture,
+    cuts: () => b === 5 ? [ed.st[AT.eqCut], ed.st[AT.eqCut + 1], flags() >> LO_SLOPE & 3, flags() >> HI_SLOPE & 3] : cutOf(ownCut(ed.st, b)),
     setCut: (i, v) => {
-      if (i < 2) ed.st[AT.eqCut + i] = v;
+      if (b !== 5) {
+        const c = cutOf(ownCut(ed.st, b)), others = effectBlocks(4).filter(o => o !== b && o !== 5 && isCutting(o)).length;
+        c[i] = v;
+        if (others >= CUTS_MAX && (c[0] !== 0 || c[1] !== 127)) return toast(`The pedal keeps low and high cuts for ${CUTS_MAX} EQs besides the one a new sound has`, 8000);
+        ownCut(ed.st, b).set([c[0], c[1], c[2] | c[3] << 2 | CUT_SET]);
+      } else if (i < 2) ed.st[AT.eqCut + i] = v;
       else { const at = i === 2 ? LO_SLOPE : HI_SLOPE; ed.st[toneAt(4)] = flags() & ~(3 << at) | v << at; }
     },
     stack: w => stackDb(b, w), block: () => b, live: () => ed.hear};
@@ -290,23 +317,28 @@ function cutRows(src) {                      // the low and high cut, each with 
 
 function eqTop(b) {                          // above the knobs: the voicing, the bands, the curve
   if (isAmp(b) || isCab(b) || catOf(b, fx(b)[1]) !== 4) return [];
-  const m = fx(b)[1] & 7, panel = panelOf(fx(b)[1]);
+  const m = fx(b)[1] & 7, panel = panelOf(b);
   const voicing = ([t, list]) => { const c = choice(t, list.map(x => [x, EFFECTS[4][1][x][0]]), m, v => setType(b, 4 << 3 | v)); c.classList.add('voicing'); return c; };
   return [...VOICINGS.map(voicing),
-    m === 6 && choice('Bands', [[5, '5-Band'], [10, '10-Band']], panel === 'p5' ? 5 : 10, v => change(() => setFive(v === 5))),
+    m === 6 && choice('Bands', [[5, '5-Band'], [10, '10-Band']], panel === 'p5' ? 5 : 10, v => change(() => setFive(b, v === 5))),
     eqGraph(soundEq(b))].filter(Boolean);
 }
 
 function eqExtras(b) {
-  const out = [], panel = panelOf(fx(b)[1]);
+  const out = [], panel = panelOf(b);
   if (panel) {
-    out.push(slider('EQ level', eqNow()[30], signedDb, v => { ownEq()[30] = v; }),
-      h('div', {className: 'row'}, btn('Flat all', () => change(() => { const e = ownEq(); for (let i = 0; i < 10; i++) e[i * 3 + 1] = 64; e[30] = 64; }),
+    out.push(slider('EQ level', eqExt(b)[30], signedDb, v => { eqExt(b)[30] = v; }),
+      h('div', {className: 'row'}, btn('Flat all', () => change(() => { const e = eqExt(b); for (let i = 0; i < 10; i++) e[i * 3 + 1] = 64; e[30] = 64; }),
         '', 'Every band and the EQ level to 0 dB')));
-    if (effectBlocks(4).filter(o => panelOf(fx(o)[1])).length > 1) out.push(h('p', {}, 'These bands are one setting for every band EQ in this sound.'));
+    const others = effectBlocks(4).filter(o => o !== b && bandEq(ed.st, o));
+    if (others.some(o => eqExt(o).some((x, i) => x !== eqExt(b)[i])) && !pedalAtLeast(1, 3, 77)) {
+      out.push(h('p', {className: 'warn'}, `The pedal has firmware ${now.pedal}: until it gets 1.3.77 or later (OpenRig 1.5.20) it plays the bands of one EQ in all of this sound's EQs, the first in the chain that is on. Each one's own are kept.`));
+    }
   }
-  if (b === 5) out.push(...cutRows(soundEq(b)));
-  else out.push(h('p', {}, 'Low and high cut are kept only for the EQ in its own place in the chain (the one a new sound has).'));
+  out.push(...cutRows(soundEq(b)));
+  if (b !== 5 && isCutting(b) && !pedalAtLeast(1, 3, 68)) {
+    out.push(h('p', {className: 'warn'}, `The pedal has firmware ${now.pedal}: it plays these cuts only from 1.3.68 on (OpenRig 1.5.11).`));
+  }
   return out;
 }
 
