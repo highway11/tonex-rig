@@ -48,7 +48,10 @@ How it works:
 - The 4-tap timeline snaps a dragged tap to note values (Alt places it between them). In Sync the taps are
   shares of Time, so they stay on the notes when Time follows the tempo; with Time set by hand, or in Free,
   the notes are worked out at the tempo now.
-- The editor's tempo field sets the tempo the pedal plays at (`/api/tempo`, `stage_tempo`) until another song
+- A sound opened by itself: the tempo field is the sound's own BPM (`bpm` in `/api/edit`, 0 = none, `bpm_x10` in
+  `tone_t`), changed and saved like its settings, and heard while it is edited (`own`). Without one it plays at the
+  song's. Songs and parts never use it. `/api/now` then gives `tempo` as "sound".
+- A sound opened from a song part: the field sets the tempo the pedal plays at (`/api/tempo`, `stage_tempo`) until another song
   starts, as if it were the song's own (a tapped tempo also moves delays set by hand; this doesn't). It never
   changes the song: only the song page does, since a sound can be used by many songs.
 - On a wide window, a sound left with unsaved changes stays in that browser as a draft (`localStorage`). The

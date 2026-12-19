@@ -39,7 +39,7 @@ class ToneAsset(ct.Structure):
 
 
 class Tone(ct.Structure):
-    _fields_ = [("id", ct.c_uint16), ("name", ct.c_char * 24), ("st", State), ("asset", ToneAsset * 4)]
+    _fields_ = [("id", ct.c_uint16), ("name", ct.c_char * 24), ("st", State), ("bpm_x10", ct.c_uint16), ("asset", ToneAsset * 4)]
 
 
 class Master(ct.Structure):

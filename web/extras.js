@@ -542,7 +542,7 @@ function editUnit(b, f, gesture) {
 
 // The block's Time as it plays: the note it follows at the tempo now, else its Time knob
 function delayTime(b) {
-  const s = song(now.song), bpm = now.bpm || s?.bpm || 120;
+  const s = song(now.song), bpm = heardBpm() || s?.bpm || 120;
   const div = (s && s.delay) || ed.st[AT.div + b] || (now.tempo === 'tapped' ? 1 : 0);
   return div ? {ms: 60000 / bpm * DIVQ[div], q: DIVQ[div], bpm} : {ms: delayMs(6, fx(b)[2]), q: 0, bpm};
 }

@@ -14,8 +14,11 @@ typedef struct {
     uint16_t     id;             // 1.. ; 0 = none
     char         name[TONE_NAME_MAX];
     orl_state_t  st;
+    uint16_t     bpm_x10;        // the tempo it is usually played at, heard in the sound editor only; 0 = none.
+                                 // Since 3.19, in bytes that were always 0 before
     tone_asset_t asset[ORL_KINDS];
 } tone_t;
+#define TONE_BPM_OK(x10) ((x10) >= 200 && (x10) <= 4000)
 
 // Effect categories, numbered as OpenRig does.
 enum { FX_COMP = 2, FX_DRIVE = 3, FX_EQ = 4, FX_FILTER = 5, FX_MOD1 = 6, FX_MOD2 = 7, FX_PITCH = 8, FX_DELAY = 9,

@@ -608,6 +608,9 @@ static void load_presets(const char *path)
 // ---- the web page's editor
 
 static int s_solo;                       // what the page's audition sends with each change
+static double s_bpm = -1;                // the sound's own tempo as the page sends it; -1 = a page that doesn't know of it
+static bool s_own;                       // opened by itself, not from a song part
+static uint16_t s_at;                    // the tempo it should be heard at; 0 = the song's
 
 static esp_err_t edit_send(int id, const tone_t *t, bool hear)
 {
@@ -620,7 +623,9 @@ static esp_err_t edit_send(int id, const tone_t *t, bool hear)
         if (t->asset[k].a.present) n += sprintf(js + n, "%016llx", (unsigned long long)t->asset[k].hash);
         n += sprintf(js + n, "\"");
     }
-    sprintf(js + n, "]}");
+    n += sprintf(js + n, "]%s", s_own ? ",\"own\":true" : "");
+    if (s_bpm >= 0) n += sprintf(js + n, ",\"bpm\":%g", s_bpm);
+    sprintf(js + n, "}");
     return stage_edit_set(js);
 }
 
@@ -628,7 +633,7 @@ static orl_state_t played(const tone_t *t)      // the sound being edited, as th
 {
     orl_state_t want = t->st;
     const song_t *s = stage_song();
-    tone_tempo(&want, &(tone_tempo_t){ s->bpm_x10, s->delay_div, false });
+    tone_tempo(&want, &(tone_tempo_t){ s_at ? s_at : s->bpm_x10, s->delay_div, false });
     uint16_t keep = 0;
     btn_t bt[6];
     song_buttons(s, bt);
@@ -753,6 +758,77 @@ static void own_eqs(void)
     s_eq = kept;
     stage_master_set(&s_eq); run(3000);
     check_sound("without its own EQs");
+}
+
+// The tempo a sound is usually played at: kept with it, heard only while it is edited by itself
+static void own_tempos(void)
+{
+    printf("== a sound's own tempo\n");
+    stage_goto(0, 4); run(3000);
+    press(3); run(1500);
+    const song_t *s = stage_song();
+    const tone_t *lt = lib_tone(s->part[0].tone);
+    if (!lt) lt = lib_tone(lib.role[s->part[0].role]);
+    tone_t t = *lt, back;
+    const tone_t old = t;
+    stage_view_t v;
+    uint16_t id;
+    char path[40], *js;
+    struct stat f;
+    sprintf(path, "lib/t%03u", t.id);
+    CHECK(old.bpm_x10 == 0, "none to begin with");
+    t.st.b[ORL_ST_TEMPO_DIV + 7] = 3;                                       // its delay follows the tempo
+    orl_fx(&t.st, 7)[0] = 1, orl_fx(&t.st, 7)[1] = FX_DELAY << 3 | 2;
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "at the song's tempo"); run(1500);
+    check_edit("at the song's tempo", &t);
+    const uint8_t time = orl_fx(&s_live, 7)[2];
+
+    s_own = true, s_bpm = 90.5, s_at = 905;
+    int sel = s_selects;
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "at its own"); run(300);
+    check_edit("at its own tempo", &t);
+    CHECK(s->delay_div || orl_fx(&s_live, 7)[2] != time, "the delay follows it");
+    CHECK(s_selects == sel, "no restart");
+    stage_view(&v);
+    CHECK(v.bpm_x10 == 905 && !v.tapped, "shown: %d", v.bpm_x10);
+    js = stage_now();
+    CHECK(js && strstr(js, "\"bpm\":90.5,") && strstr(js, "\"tempo\":\"sound\""), "the page is told: %s", js);
+    free(js);
+    CHECK(stage_edit_keep(NULL, &id) == ESP_OK, "saved"); run(5000);
+    CHECK(store_read_tone(path, &back) && back.bpm_x10 == 905, "on disk: %d", back.bpm_x10);
+    CHECK(stat(path, &f) == 0 && f.st_size < (long)sizeof(tone_t), "in the form older versions read");
+    js = stage_edit_get(t.id);
+    CHECK(js && strstr(js, "\"bpm\":90.5"), "the page gets it");
+    free(js);
+
+    press(4); run(800);                                                     // on stage the song's tempo counts
+    stage_view(&v);
+    CHECK(v.bpm_x10 == s->bpm_x10, "a part plays at the song's tempo, got %d", v.bpm_x10);
+    check_sound("another part");
+    press(3); run(800);
+    check_sound("the part with this sound");
+    s_own = false, s_at = 0;                                                // edited from a song part: the song's too
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "from a part"); run(300);
+    check_edit("from a part", &t);
+    s_own = true;                                                           // a footswitch tap is heard over it
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "by itself again"); run(300);
+    for (int i = 0; i < 5; i++) { stage_button(0, true); stage_button(0, false); run(499); }
+    stage_view(&v);
+    CHECK(v.tapped && abs(v.bpm_x10 - 1200) <= 30, "tapped over it: %d", v.bpm_x10);
+    stage_edit_end(); run(300);
+    CHECK(stage_tempo(0) == ESP_OK, "the song's tempo"); run(300);
+
+    t.st.b[ORL_ST_EQ_OWN + 5 * ORL_EQ_OWN] = 0;
+    s_bpm = -1, s_own = false;                                              // a page from before 3.19 doesn't take it away
+    t.st.b[ORL_ST_TEMPO_DIV + 7] = 2;
+    CHECK(edit_send(t.id, &t, true) == ESP_OK && stage_edit_keep(NULL, &id) == ESP_OK, "saved by an older page"); run(5000);
+    CHECK(lib_tone(t.id)->bpm_x10 == 905 && store_read_tone(path, &back) && back.bpm_x10 == 905, "still there");
+    s_bpm = 5000;                                                           // nonsense: none
+    CHECK(edit_send(t.id, &old, true) == ESP_OK && stage_edit_keep(NULL, &id) == ESP_OK, "as it was"); run(5000);
+    CHECK(store_read_tone(path, &back) && back.bpm_x10 == 0 && tone_key(&back, &back.st) == tone_key(&old, &old.st), "as it was on disk");
+    s_bpm = -1;
+    stage_edit_end(); run(1500);
+    check_sound("after its own tempo");
 }
 
 static void edit_sounds(void)
@@ -1403,6 +1479,7 @@ int main(int argc, char **argv)
         int set, pos;
         stage_where(&set, &pos);
         own_eqs();
+        own_tempos();
         stage_goto(set, pos); run(3000);
     }
     WaitForSingleObject(s_pm, INFINITE); s_status.params.volume = 100; ReleaseSemaphore(s_pm, 1, 0);   // the pedal's knob

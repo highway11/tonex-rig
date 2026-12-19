@@ -183,8 +183,11 @@ typedef struct {
     uint16_t     id;
     char         name[TONE_NAME_MAX];
     uint8_t      st[ORL_STATE_LEN];
+    uint16_t     bpm_x10;
     tone_asset_t asset[ORL_KINDS];
 } tone_v1_t;
+// The tempo sits in what was padding: the files are as long as before 3.19, and older versions read them too
+_Static_assert(offsetof(tone_v1_t, asset) == 304 && offsetof(tone_t, asset) == 728, "the sound files' layout");
 
 // In the old form where that loses nothing, so an older version of the controller can read it too.
 static bool as_v1(const tone_t *t, tone_v1_t *o)
@@ -194,6 +197,7 @@ static bool as_v1(const tone_t *t, tone_v1_t *o)
     o->id = t->id;
     memcpy(o->name, t->name, sizeof(o->name));
     memcpy(o->st, t->st.b, sizeof(o->st));
+    o->bpm_x10 = t->bpm_x10;
     memcpy(o->asset, t->asset, sizeof(o->asset));
     return true;
 }
@@ -220,10 +224,12 @@ bool store_read_tone(const char *path, tone_t *t)
         t->id = v1.id;
         memcpy(t->name, v1.name, sizeof(t->name));
         memcpy(t->st.b, v1.st, sizeof(v1.st));
+        t->bpm_x10 = v1.bpm_x10;
         memcpy(t->asset, v1.asset, sizeof(t->asset));
     } else if (!read_checked(path, TONE_MAGIC, t, sizeof(*t))) {
         return false;
     }
+    if (!TONE_BPM_OK(t->bpm_x10)) t->bpm_x10 = 0;
     tone_knobs_in(&t->st);
     orl_lib_layout(&t->st);                      // saved before 3.7
     return true;

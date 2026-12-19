@@ -166,9 +166,10 @@ class Handler(BaseHTTPRequestHandler):
     def get_now(self, q, body):
         s = self.playing()
         own = S["tempo"] if S["tempo"] and s and S["tempo"][0] == s["id"] else None     # stage_tempo: until the song changes
+        e = S["edit"] if S["edit"] and S["edit"]["hear"] and S["edit"].get("own") and S["edit"].get("bpm") else None     # own_tempo
         self.reply({"rev": S["rev"], "set": S["set"], "pos": S["pos"], "song": s["id"] if s else 0,
-                    "part": S["part"], "note": "Pedal CPU 81%", "cpu": 81, "temp": S["temp"], "bpm": own[1] if own else s["bpm"] if s else 0,
-                    "tempo": "set" if own else "song",
+                    "part": S["part"], "note": "Pedal CPU 81%", "cpu": 81, "temp": S["temp"], "bpm": e["bpm"] if e else own[1] if own else s["bpm"] if s else 0,
+                    "tempo": "sound" if e else "set" if own else "song",
                     "edit": S["edit"]["id"] if S["edit"] and S["edit"]["hear"] else 0, "eq": S["eq"], "eqFits": S["fits"], "eqOn": S["eq_on"], "eqBlock": S["eq_block"] if S["fits"] else -1,
                     "pedal": S["pedal"], "volume": S["volume"]})
 
@@ -241,9 +242,9 @@ class Handler(BaseHTTPRequestHandler):
         t = next((t for t in S["tones"] if t["id"] == int(q["id"])), None)
         if not t:
             return self.fail(404, "That sound is gone")
-        o = {"name": t["name"], "st": t["st"], "a": t["a"]}
+        o = {"name": t["name"], "st": t["st"], "a": t["a"], "bpm": t.get("bpm", 0)}
         if S["edit"] and S["edit"]["id"] == t["id"]:
-            o["draft"] = {k: S["edit"][k] for k in ("st", "a")}
+            o["draft"] = {k: S["edit"].get(k, 0) for k in ("st", "a", "bpm")}
         self.reply(o)
 
     @staticmethod
@@ -277,7 +278,7 @@ class Handler(BaseHTTPRequestHandler):
             t = {"id": max(o["id"] for o in S["tones"]) + 1, "name": body.decode()}
             S["tones"].append(t)
             S["edit"]["id"] = t["id"]
-        t.update(st=tidy(bytes.fromhex(S["edit"]["st"])).hex(), a=S["edit"]["a"])
+        t.update(st=tidy(bytes.fromhex(S["edit"]["st"])).hex(), a=S["edit"]["a"], bpm=S["edit"].get("bpm", t.get("bpm", 0)))
         S["rev"] += 1
         self.reply({"id": t["id"]})
 

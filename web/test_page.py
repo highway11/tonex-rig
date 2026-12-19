@@ -400,7 +400,7 @@ def drag_tap(page, frm, to):                       # (share of the timeline, lev
 
 def test_four_tap_delay(page):                     # the song playing is at 113 BPM
     open_sound(page, "Lead Boost")
-    expect(page.get_by_label("Tempo (BPM)")).to_have_value("113")
+    expect(page.get_by_label("Tempo (BPM)")).to_have_attribute("placeholder", "113")
     block(page, 7).locator(".name").click()
     page.get_by_label("Type").select_option(str(9 << 3 | 6))
     page.get_by_label("Delay time").select_option("1")                # 1/4: Time is a quarter note
@@ -518,7 +518,7 @@ def test_shimmer_plate(page):                                      # OpenRig 1.5
 
 
 def test_sound_tempo(page):                                        # the song playing: Can't Stop This Feeling, 113 BPM
-    open_sound(page, "Lead Boost")
+    page.evaluate("id => openEditor(id, {song: 5, part: 0})", tone("Lead Boost")["id"])         # from a song part: the song's tempo
     field = page.get_by_label("Tempo (BPM)")
     expect(field).to_have_value("113")
     expect(page.locator(".tempo .small")).to_have_text("the song's")
@@ -541,7 +541,19 @@ def test_sound_tempo(page):                                        # the song pl
         page.wait_for_timeout(300)
     assert 150 <= dev.S["tempo"][1] <= 210
     assert song("Can't Stop This Feeling")["bpm"] == 113               # only the song page changes it
+    assert not dev.S["edit"]["own"] and not dev.S["edit"]["bpm"] and not page.evaluate("unkept()")        # nothing of the sound changed
     expect(page.get_by_role("button", name="Make it the tempo", exact=False)).to_have_count(0)
+
+
+def test_sound_bpm_phone(page):
+    open_sound(page, "Lead Boost")
+    field = page.get_by_label("Tempo (BPM)")
+    field.fill("96")
+    page.get_by_role("button", name="Save", exact=True).click()    # there without leaving the field first
+    expect(page.get_by_text("Saved", exact=True).first).to_be_visible()
+    page.wait_for_timeout(200)
+    assert tone("Lead Boost")["bpm"] == 96
+    page.screenshot(path=OUT / "editor_sound_bpm.png")
 
 
 def test_sound_order_and_paths(page):
@@ -1090,7 +1102,7 @@ def test_wide_four_tap_delay(wide):
     page = wide
     pick(page, "Lead Boost")
     tile(page, 7).locator(".face").click()
-    expect(page.get_by_label("Tempo (BPM)")).to_have_value("113")
+    expect(page.get_by_label("Tempo (BPM)")).to_have_attribute("placeholder", "113")
     page.get_by_label("Type").select_option(str(9 << 3 | 6))      # its Time knob: 396 ms
     expect(page.get_by_text("Time is set by hand, so the notes are at 113 BPM", exact=False)).to_be_visible()
     drag_tap(page, (0.375, 123), (0.49, 100))                      # tap 3 to the nearest note: a dotted 1/8 at 113 BPM
@@ -1263,19 +1275,67 @@ def test_wide_an_eq_for_each_amp(wide):
     assert cut(heard(page), 6) == [0, 0, 0] and gain(heard(page), 11) == 100
 
 
-def test_wide_tempo(wide):
+def test_wide_sound_bpm(wide):
     page = wide
     pick(page, "Lead Boost")
-    field = page.get_by_label("Tempo (BPM)")
-    expect(field).to_have_value("113")
+    st = st_of("Lead Boost")
+    field, note = page.get_by_label("Tempo (BPM)"), page.locator(".tempo > .small")
+    clear = page.get_by_role("button", name="Clear this sound's BPM")
+    expect(field).to_have_value("")                                # none yet: at the song's tempo
+    expect(field).to_have_attribute("placeholder", "113")
+    expect(note).to_have_text("the song's: this sound has none")
+    expect(clear).to_have_count(0)
     field.fill("140")
     field.press("Enter")
-    expect(page.get_by_role("button", name="Back to the song's tempo")).to_be_visible()
-    assert dev.S["tempo"] == (5, 140)
+    expect(note).to_have_text("this sound's")
+    heard(page)
+    assert (dev.S["edit"]["bpm"], dev.S["edit"]["own"], dev.S["tempo"]) == (140, True, None) and dots(page) == ["Lead Boost"]
     page.screenshot(path=OUT / "wide_tempo.png")
-    dev.S["tempo"] = None                                          # another song started meanwhile
-    expect(page.get_by_role("button", name="Back to the song's tempo")).to_have_count(0, timeout=4000)
+    page.get_by_role("button", name="Undo").click()
+    expect(field).to_have_value("")
+    assert dots(page) == []
+    field.fill("500")
+    field.press("Tab")
+    expect(page.get_by_text("between 20 and 400")).to_be_visible()
+    expect(field).to_have_value("")
+    field.fill("128.5")
+    field.press("Tab")
+    tile(page, 7).locator(".face").click()                         # the delay's notes are worked out at it
+    assert page.evaluate("delayTime(7).bpm") == 128.5
+    pick(page, "Ambient Stereo")                                   # left unsaved: a draft, with its tempo
+    expect(field).to_have_value("")
+    expect(field).to_have_attribute("placeholder", "113")
+    pick(page, "Lead Boost")
+    expect(field).to_have_value("128.5")
+    page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.get_by_text("Saved", exact=True).first).to_be_visible()
+    page.wait_for_timeout(200)
+    assert (tone("Lead Boost")["bpm"], st_of("Lead Boost"), dots(page)) == (128.5, st, [])
+    page.reload()
+    page.get_by_role("button", name="Sounds", exact=True).click()
+    pick(page, "Lead Boost")
+    expect(field).to_have_value("128.5")
+    expect(note).to_have_text("this sound's")
+    page.evaluate("openEditor(ed.id, {song: 5, part: 0})")         # from a song part the song's counts
     expect(field).to_have_value("113")
+    expect(note).to_have_text("the song's. This sound's own: 128.5")
+    heard(page)
+    assert dev.S["edit"]["own"] is False and dev.S["edit"]["bpm"] == 128.5 and song("Can't Stop This Feeling")["bpm"] == 113
+    page.evaluate("openEditor(ed.id)")
+    expect(field).to_have_value("128.5")
+    for _ in range(5):
+        page.get_by_role("button", name="Tap the tempo").click()
+        page.wait_for_timeout(300)
+    heard(page)
+    assert 150 <= dev.S["edit"]["bpm"] <= 210
+    page.get_by_role("button", name="Undo").click()                # the taps were one step
+    expect(field).to_have_value("128.5")
+    clear.click()
+    expect(field).to_have_value("")
+    expect(field).to_have_attribute("placeholder", "113")
+    page.get_by_role("button", name="Discard changes").click()
+    expect(field).to_have_value("128.5")
+    assert dots(page) == []
 
 
 def test_wide_rename_and_parts(wide):

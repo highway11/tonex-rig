@@ -86,7 +86,8 @@ The songs and sounds shown are examples.
   the OpenRig app's, with level meters on each block and a gain reduction meter on compressors.
 - Level matching on a wide screen: audition either amp alone, compare left and right (peaks and loudness)
   with a one-click fix for the louder amp, and match every sound to a loudness target in LUFS.
-- Set the tempo while editing a sound, and keep it for the song.
+- Save a sound with the BPM you usually play it at, and hear it at that tempo while you edit it. In a song
+  the song's tempo counts.
 - Sort sounds by dragging them, delete them, and leave song parts without a sound until you get to them: the
   song list shows which songs still need one.
 - Add files: NAM amp captures (`.nam`, A2), cab impulse responses (`.wav`) and OpenRig exports

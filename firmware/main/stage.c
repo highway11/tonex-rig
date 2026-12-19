@@ -76,7 +76,8 @@ static eq_own_t s_eq_own = EQ_OWN_CUTS; // what the pedal keeps for each EQ bloc
 // The sound open in the web page's editor. While heard it plays instead of the part we are on.
 // solo: 1 or 2 = only path A or B is heard, in the centre (the page's audition). Only what plays has it:
 // t, what is kept and shown again, keeps the mixer as it is.
-static struct { bool open, heard; uint8_t solo; tone_t t; } s_edit;
+// own: opened by itself, not from a song part, so it is heard at its own tempo if it has one.
+static struct { bool open, heard, own; uint8_t solo; tone_t t; } s_edit;
 static int s_eq_block = -1;              // where the master EQ sits in the part playing
 
 // The pedal's slots
@@ -138,8 +139,12 @@ static const tone_t *part_tone(const part_t *p)      // NULL = none: what played
     return t ? t : lib_tone(lib.role[ROLE_CLEAN]);
 }
 
-static tone_tempo_t tempo_of(const song_t *s, bool current)
+static bool own_tempo(void) { return s_edit.heard && s_edit.own && s_edit.t.bpm_x10; }
+static uint16_t bpm_now(void) { return own_tempo() ? s_edit.t.bpm_x10 : s_bpm; }       // what is heard
+
+static tone_tempo_t tempo_of(const song_t *s, int part, bool current)
 {
+    if (current && part == s_part && own_tempo()) return (tone_tempo_t){ s_edit.t.bpm_x10, s->delay_div, false };
     return (tone_tempo_t){ current ? s_bpm : s->bpm_x10, s->delay_div, current && s_tapped };
 }
 
@@ -186,7 +191,7 @@ static const tone_t *resolve(const song_t *s, int part, bool current, orl_state_
 {
     const tone_t *t = tweaked(s, part, out);
     if (t) {
-        const tone_tempo_t tempo = tempo_of(s, current);
+        const tone_tempo_t tempo = tempo_of(s, part, current);
         tone_tempo(out, &tempo);
         tone_eq_fit(out, s_eq_own);
         master_eq_t off;
@@ -365,6 +370,7 @@ static void tap(void)
     s_bpm = bpm;
     s_tapped = true;
     s_bpm_set = false;
+    s_edit.own = false;                  // a tap is heard, also over the tempo of the sound being edited
     update_live();
 }
 
@@ -493,7 +499,7 @@ void stage_chain(stage_chain_t *o)
     const tone_t *t = s ? tweaked(s, s_part, &st) : NULL;
     if (s) snprintf(o->part, sizeof(o->part), "%s", s->part[s_part].name);
     if (t) {
-        const tone_tempo_t tempo = tempo_of(s, true);
+        const tone_tempo_t tempo = tempo_of(s, s_part, true);
         snprintf(o->tone, sizeof(o->tone), "%s", t->name);
         o->own = s->part[s_part].tweaks > 0;
         for (int i = 0; i < ORL_BLOCKS; i++) {
@@ -790,8 +796,8 @@ char *stage_now(void)
     cJSON_AddNumberToObject(o, "pos", s_pos);
     cJSON_AddNumberToObject(o, "song", s ? s->id : 0);
     cJSON_AddNumberToObject(o, "part", s_part);
-    cJSON_AddNumberToObject(o, "bpm", s_bpm / 10.0);
-    cJSON_AddStringToObject(o, "tempo", s_tapped ? "tapped" : s_bpm_set ? "set" : "song");
+    cJSON_AddNumberToObject(o, "bpm", bpm_now() / 10.0);
+    cJSON_AddStringToObject(o, "tempo", own_tempo() ? "sound" : s_tapped ? "tapped" : s_bpm_set ? "set" : "song");
     cJSON_AddNumberToObject(o, "edit", s_edit.heard ? s_edit.t.id : 0);
     unlock();
     orl_status_t link;
@@ -848,7 +854,16 @@ static cJSON *sound_json(const tone_t *t)
     cJSON_AddStringToObject(o, "st", hex);
     cJSON *a = cJSON_AddArrayToObject(o, "a");
     for (int k = 0; k < ORL_KINDS; k++) add_hash(a, &t->asset[k]);
+    cJSON_AddNumberToObject(o, "bpm", t->bpm_x10 / 10.0);
     return o;
+}
+
+static uint16_t sound_bpm(const cJSON *j, const tone_t *was)     // a page or file that says nothing about it keeps it
+{
+    const cJSON *b = cJSON_GetObjectItem(j, "bpm");
+    if (!cJSON_IsNumber(b)) return was ? was->bpm_x10 : 0;
+    const double x10 = b->valuedouble * 10 + 0.5;
+    return TONE_BPM_OK(x10) ? (uint16_t)x10 : 0;
 }
 
 char *stage_edit_get(uint16_t id)
@@ -907,7 +922,9 @@ esp_err_t stage_edit_set(const char *json)
     } else if (sound_from(j, &t)) {
         t.id = was->id;
         memcpy(t.name, was->name, sizeof(t.name));
+        t.bpm_x10 = sound_bpm(j, was);
         s_edit.t = t;
+        s_edit.own = cJSON_IsTrue(cJSON_GetObjectItem(j, "own"));
         s_edit.open = true;
         s_edit.heard = stage_song() && cJSON_IsTrue(cJSON_GetObjectItem(j, "hear"));
         const cJSON *solo = cJSON_GetObjectItem(j, "solo");
@@ -993,6 +1010,7 @@ esp_err_t stage_tone_put(const char *json, uint16_t *id)
         strcpy(t.name, name);
         tone_t *to = tone_named(name);
         t.id = to ? to->id : next_id();
+        t.bpm_x10 = sound_bpm(j, to);
         if (!t.id) {
             err = ESP_ERR_NO_MEM;
         } else {
@@ -1187,7 +1205,7 @@ static void view_box(const song_t *s, btn_t b, stage_box_t *o)
         break;
     case BTN_TAP:
         strcpy(o->label, "TAP");
-        snprintf(o->sub, sizeof(o->sub), "%d BPM%s", (s_bpm + 5) / 10, s_tapped ? "  tapped" : s_bpm_set ? "  from the page" : "");
+        snprintf(o->sub, sizeof(o->sub), "%d BPM%s", (bpm_now() + 5) / 10, own_tempo() ? "  the sound's" : s_tapped ? "  tapped" : s_bpm_set ? "  from the page" : "");
         break;
     case BTN_TOGGLE:
     case BTN_HOLD:
@@ -1227,10 +1245,11 @@ void stage_view(stage_view_t *v)
         song_buttons(s, b);
         snprintf(v->title, sizeof(v->title), "%s", s->name);
         snprintf(v->pos, sizeof(v->pos), "%d/%d", at, total);
-        v->bpm_x10 = s_bpm;
-        v->tapped = s_tapped;
+        const uint16_t bpm = bpm_now();
+        v->bpm_x10 = bpm;
+        v->tapped = s_tapped && !own_tempo();
         v->where = (uint32_t)s->id << 8 | (uint32_t)s_part;
-        v->beat = s_bpm && (now - s_beat) % (600 * SEC / s_bpm) < 90000;
+        v->beat = bpm && (now - s_beat) % (600 * SEC / bpm) < 90000;
         for (int i = 0; i < SONG_BUTTONS; i++) view_box(s, b[i], &v->box[i]);
         if (nx) snprintf(v->next, sizeof(v->next), "%s%s", song_at(s_pos + 1) ? "Next: " : "Break, then: ", nx->name);
         else strcpy(v->next, "Last song");
@@ -1466,6 +1485,7 @@ static void copy_presets(void)
         bool is_same = old && tone_key(old, &old->st) == tone_key(&f->t, &f->t.st);
         bool room = old || lib.tones < MAX_TONES;
         f->t.id = old ? old->id : next;
+        f->t.bpm_x10 = old ? old->bpm_x10 : 0;           // the pedal's presets have none
         unlock();
         if (is_same) {
             same++;

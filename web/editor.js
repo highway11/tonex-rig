@@ -22,8 +22,8 @@ const catOf = (b, model) => isAmp(b) ? 32 : isCab(b) ? 33 : (model >> 3 & 15) ||
 const modelOf = b => EFFECTS[catOf(b, fx(b)[1])][1][isAmp(b) || isCab(b) ? fx(b)[1] : fx(b)[1] & 7];
 const hex = a => [...a].map(x => x.toString(16).padStart(2, '0')).join('');
 const unhex = s => Uint8Array.from(s.match(/../g), x => parseInt(x, 16));
-const snapshot = () => ({st: hex(tidyEqs(ed.st)), a: [...ed.a]});
-const same = (x, y) => x.st === y.st && x.a.join() === y.a.join();
+const snapshot = () => ({st: hex(tidyEqs(ed.st)), a: [...ed.a], bpm: ed.bpm});
+const same = (x, y) => x.st === y.st && x.a.join() === y.a.join() && (x.bpm || 0) === (y.bpm || 0);
 
 // ---- what a setting means
 
@@ -78,7 +78,7 @@ async function send() {                      // always the newest; one at a time
   while (again && ed) {
     again = false;
     const {id, hear} = ed, s = ed.compare ? ed.saved : snapshot(), solo = soloNow();     // solo: only what plays has it (desk.js)
-    try { await api('POST', 'edit', JSON.stringify({id, hear, ...s, solo})); } catch (e) {
+    try { await api('POST', 'edit', JSON.stringify({id, hear, own: !ed.from, ...s, solo})); } catch (e) {
       if (e.status !== 401) toast(e.status ? e.message : 'Not heard yet: ' + e.message);
       ok = false;
       break;
@@ -104,6 +104,7 @@ function undo() {
   const s = ed.undo.pop();
   ed.st = libLayout(unhex(s.st));
   ed.a = s.a;
+  ed.bpm = s.bpm || 0;
   ed.gesture = null;
   ed.compare = false;
   ed.hear = true;
@@ -263,7 +264,7 @@ function bar() {                             // updated without redrawing the sl
       !ed.hear && btn('Hear it', () => { ed.hear = true; ed.compare = false; send(); render(); }),
       btn(ed.compare ? 'Hearing: before' : 'Hearing: edited', () => { ed.compare = !ed.compare; ed.hear = true; send(); bar(); }, ed.compare ? 'warn' : '', 'Compare with the saved sound', !dirty),
       btn('Undo', undo, '', 'Undo', !ed.undo.length),
-      desk() && btn('Discard changes', () => change(() => { ed.st = libLayout(unhex(ed.saved.st)); ed.a = [...ed.saved.a]; ed.own = false; }), '', 'Discard changes', !dirty)].filter(Boolean);
+      desk() && btn('Discard changes', () => change(() => { ed.st = libLayout(unhex(ed.saved.st)); ed.a = [...ed.saved.a]; ed.bpm = ed.saved.bpm; ed.own = false; }), '', 'Discard changes', !dirty)].filter(Boolean);
   const saves = [btn(n > 1 ? `Save for all ${n} parts` : 'Save', () => keep(), 'go grow', 'Save', !dirty),
       btn(ed.from ? 'Save for this part only' : 'Save as a new sound', keepNew, 'grow')];
   if (desk()) barBox.replaceChildren(...listen, ...saves);
@@ -284,13 +285,21 @@ function editorNow() {                       // after each look at the controlle
   if (hears !== ed.hear && !again) { ed.hear = hears; bar(); } else if ($('#heard')) $('#heard').replaceChildren(...heardNow());
 }
 
-// ---- the tempo it is heard at: the playing song's, or one set here until another song starts.
-// Only the song page changes a song's tempo: a sound here may be used by many songs.
+// ---- the tempo it is heard at. Opened by itself: the sound's own BPM, kept with it as a reference, or the
+// playing song's while it has none. Opened from a song part: the song's, or one set here until another song
+// starts. Only the song page changes a song's tempo, and songs never use a sound's.
 
-let tempoBox;
+const ownBpm = () => ed && !ed.from;         // the field is the sound's
+const heardBpm = () => ownBpm() && ed.bpm && !(ed.hear && now.tempo === 'tapped') ? ed.bpm : now.bpm;
+
+let tempoBox, typedAt;
 function tempoRow() {
   const field = h('input', {type: 'number', min: 20, max: 400, step: 0.1, inputMode: 'decimal', 'aria-label': 'Tempo (BPM)',
-    onchange: () => setTempo(+field.value), onkeydown: e => { if (e.key === 'Enter') field.blur(); }});
+    oninput: () => {                         // the sound's: also while typing, so Save is there at once
+      clearTimeout(typedAt);
+      typedAt = setTimeout(() => { if (ownBpm() && field.isConnected && +field.value >= 20 && +field.value <= 400) setTempo(+field.value); }, 500);
+    },
+    onchange: () => { clearTimeout(typedAt); setTempo(+field.value, true); }, onkeydown: e => { if (e.key === 'Enter') field.blur(); }});
   tempoBox = h('div', {className: 'row tempo'}, h('span', {}, 'Tempo (BPM)'), field, btn('Tap', tapper(setTempo), '', 'Tap the tempo'),
     h('span', {className: 'small'}), h('span', {className: 'row tempo'}));
   tempoBox.dataset.k = '';
@@ -299,20 +308,38 @@ function tempoRow() {
 }
 function tempoNow() {                        // only what changed, so a button isn't taken away under the pointer
   if (!tempoBox?.isConnected) return;
-  const [, field, tap, note, keeps] = tempoBox.children, s = song(now.song), own = s && Math.abs(now.bpm - s.bpm) >= 0.05;
+  const [, field, tap, note, keeps] = tempoBox.children, s = song(now.song);
+  if (ownBpm()) {
+    const tapped = ed.hear && now.tempo === 'tapped', k = ['own', ed.bpm, s?.id, tapped && now.bpm].join();
+    if (document.activeElement !== field) field.value = ed.bpm || '';
+    field.placeholder = s ? now.bpm : '';
+    field.title = 'The BPM you usually play this sound at. Saved with the sound, and only used here: in a song the song\'s tempo counts';
+    if (k === tempoBox.dataset.k) return;
+    tempoBox.dataset.k = k;
+    field.disabled = tap.disabled = false;
+    note.textContent = tapped ? `tapped: ${now.bpm}` : ed.bpm ? 'this sound\'s' : s ? 'the song\'s: this sound has none' : 'this sound has none';
+    return keeps.replaceChildren(...ed.bpm ? [btn('Clear', () => setTempo(0, true), '', 'Clear this sound\'s BPM')] : []);
+  }
+  const own = s && Math.abs(now.bpm - s.bpm) >= 0.05;
   if (document.activeElement !== field) field.value = s ? now.bpm : '';
   const k = [s?.id, s?.name, s?.bpm, own && now.tempo].join();
   if (k === tempoBox.dataset.k) return;
   tempoBox.dataset.k = k;
   field.disabled = tap.disabled = !s;
-  note.textContent = !s ? 'No song is playing' : own ? (now.tempo === 'tapped' ? 'tapped' : 'for now') : 'the song\'s';
+  note.textContent = (!s ? 'No song is playing' : own ? (now.tempo === 'tapped' ? 'tapped' : 'for now') : 'the song\'s') + (ed.bpm ? `. This sound's own: ${ed.bpm}` : '');
   keeps.replaceChildren(...own ? [btn(`Back to ${s.bpm}`, () => setTempo(0), '', 'Back to the song\'s tempo')] : []);
 }
-async function setTempo(bpm) {               // 0 = the song's own again
+async function setTempo(bpm, typed) {        // 0 = the song's own again, or none for the sound
   const s = song(now.song);
-  if (!s) return;
+  if (!s && !ownBpm()) return;
   bpm = Math.round(bpm * 10) / 10;
   if (bpm && !(bpm >= 20 && bpm <= 400)) { toast('A tempo is between 20 and 400 BPM'); tempoBox.dataset.k = ''; return tempoNow(); }
+  if (ownBpm()) {
+    if (bpm !== ed.bpm || now.tempo === 'tapped') change(() => { ed.bpm = bpm; Object.assign(now, {bpm: bpm || s?.bpm || 0, tempo: bpm ? 'sound' : 'song'}); }, 'tempo');
+    if (typed) ed.gesture = null;            // a row of taps is one step for Undo
+    tempoNow();
+    return tapsNow();
+  }
   if (bpm === s.bpm) bpm = 0;
   if (await attempt(() => api('POST', 'tempo?x10=' + Math.round(bpm * 10)))) Object.assign(now, {bpm: bpm || s.bpm, tempo: bpm ? 'set' : 'song'});
   tempoBox.dataset.k = '';
@@ -345,10 +372,10 @@ async function openEditor(id, from) {        // from: {song, part, back} = opene
   wanted = 0;
   if (!d) return markSide();
   stash();                                   // the one we leave
-  const saved = fixLayout({st: d.st, a: d.a}), mine = draftOf(id, saved), start = fixLayout(mine?.s || d.draft) || saved, was = editing();
+  const saved = fixLayout({st: d.st, a: d.a, bpm: d.bpm || 0}), mine = draftOf(id, saved), start = fixLayout(mine?.s || d.draft) || saved, was = editing();
   const again = mine?.from && from && mine.from.song === from.song && mine.from.part === from.part;
   from ||= mine?.from;
-  ed = {id, from, saved, st: libLayout(unhex(start.st)), a: [...start.a], undo: mine ? mine.undo : d.draft && !same(d.draft, saved) ? [saved] : [], hear: true, open: -1, own: mine?.own};
+  ed = {id, from, saved, st: libLayout(unhex(start.st)), a: [...start.a], bpm: start.bpm || 0, undo: mine ? mine.undo : d.draft && !same(d.draft, saved) ? [saved] : [], hear: true, open: -1, own: mine?.own};
   const p = from && song(from.song).parts[from.part];
   if (p?.tweaks && (mine ? !again && from !== mine.from : !d.draft)) {
     const before = snapshot();
