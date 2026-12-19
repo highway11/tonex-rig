@@ -79,6 +79,9 @@ bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint16_t sound
     // EQ bands and cuts, delay and reverb settings, 4-tap taps of the preset playing (0x7F): RAM only
     // (dsp_set_eq_ext, dsp_set_fx_tone, dsp_set_mtap with -1 in OpenRig's dsp.c), gone at the next change
     // (0x3F has 9 bytes since 3.9: the 9th, the Shimmer Plate's interval, is ignored before 1.3.71)
+    // 0x3B with a 36th byte (1.3.77): the bands of that EQ block alone
+    if (cmd == 0x3B && n == 36 && (p[35] >= 12 || p[35] == 3 || p[35] == 4)) return false;
+    if (cmd == 0x3B && n == 36 && p[0] == 0x7F) return level >= ORL_LIVE;
     if (ONE_OF(cmd, 0x3B, 0x3F, 0x4B) && n > 0 && p[0] == 0x7F) {
         return level >= ORL_LIVE && n == (cmd == 0x3B ? 35u : cmd == 0x3F ? 9u : 24u);
     }
@@ -108,12 +111,21 @@ bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint16_t sound
 orl_fw_t orl_fw(const uint8_t fw[3])
 {
     if (fw[0] != 1 || fw[1] != 3) return ORL_FW_UNKNOWN;
-    return fw[2] == 60 ? ORL_FW_60 : fw[2] == 68 ? ORL_FW_68 : fw[2] == 73 ? ORL_FW_73 : ORL_FW_UNKNOWN;
+    switch (fw[2]) {
+    case 60: return ORL_FW_60;
+    case 68: return ORL_FW_68;
+    case 73:
+    case 75: return ORL_FW_73;
+    case 81: return ORL_FW_81;
+    default: return ORL_FW_UNKNOWN;
+    }
 }
 
 bool orl_parse_ping(const uint8_t *m, size_t len, orl_ping_t *out)
 {
-    if (len != 24 || m[4] != ORL_RX_PING || m[8] >= ORL_SLOTS) return false;
+    // 24 bytes up to 1.3.73. Later ones add to the end (1.3.75: the board and the chip's number, 43;
+    // 1.3.81: its temperature, 44), so a newer pedal still connects and orl_fw decides what it may do.
+    if (len < 24 || m[4] != ORL_RX_PING || m[8] >= ORL_SLOTS) return false;
     out->fw[0] = m[5];
     out->fw[1] = m[6];
     out->fw[2] = m[21];

@@ -76,10 +76,13 @@ void master_eq_clean(master_eq_t *eq);                        // into what the p
 void master_eq_from_old(const uint8_t old[4], master_eq_t *eq);   // the 3-band master EQ of 3.13 and before
 float master_band_db(uint8_t gain);
 float master_band_hz(uint8_t freq);
-// Places it. `keep`: categories (bits) the song's buttons can switch on. `own_cuts`: the pedal keeps
-// cuts for each EQ block (1.3.68 and later); before, the preset's cuts are every EQ's. Returns that
-// block, or -1 when there is no room and nothing was changed but the cut bytes below.
-int tone_master_eq(orl_state_t *st, const master_eq_t *eq, uint16_t keep, bool own_cuts);
+// What the pedal keeps for each EQ block. Shared: the preset's cuts and bands are every EQ's. Own cuts:
+// from 1.3.68. Own bands too: from 1.3.77, so a sound's own band EQ and the master EQ can both play.
+typedef enum { EQ_SHARED, EQ_OWN_CUTS, EQ_OWN_BANDS } eq_own_t;
+// Places it. `keep`: categories (bits) the song's buttons can switch on. Returns that block, or -1 when
+// there is no room and nothing was changed but the bytes a library state has no use for (ORL_ST_CUT_*,
+// ORL_ST_BANDS_BLOCK). With EQ_OWN_BANDS the state only names the block: its bands are eq->ext.
+int tone_master_eq(orl_state_t *st, const master_eq_t *eq, uint16_t keep, eq_own_t own);
 
 // The pedal keeps Amp 1's Input and block 5's first three settings twice, and plays the second copy
 // after every preset change. Here the blocks count: take the copy over from a preset that comes from

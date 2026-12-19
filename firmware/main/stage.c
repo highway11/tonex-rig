@@ -62,6 +62,7 @@ static bool s_pending;                   // s_part isn't playing yet: still load
 static uint64_t s_pending_key;
 static bool s_live_ok;                   // s_live is what the pedal plays
 static orl_state_t s_programmed, s_live; // as stored, and with the player's changes
+static uint8_t s_programmed_eq[32];      // and the bands of its ORL_ST_BANDS_BLOCK
 static uint64_t s_live_base;             // what of it can't be changed while it plays
 static bool s_held[SONG_BUTTONS];
 
@@ -71,7 +72,7 @@ static uint8_t s_tw_part, s_tweaks;
 static tweak_t s_tweak[TWEAKS_MAX];
 static master_eq_t s_master;
 static bool s_master_on = true;         // off: plays as if flat, the settings kept to compare
-static bool s_own_cuts = true;          // the pedal keeps cuts for each EQ block (1.3.68 and later)
+static eq_own_t s_eq_own = EQ_OWN_CUTS; // what the pedal keeps for each EQ block
 
 // The sound open in the web page's editor. While heard it plays instead of the part we are on.
 // solo: 1 or 2 = only path A or B is heard, in the centre (the page's audition). Only what plays has it:
@@ -82,6 +83,7 @@ static int s_eq_block = -1;              // where the master EQ sits in the part
 // The pedal's slots
 static win_t s_slot[WIN_SLOTS];
 static orl_state_t *s_slot_st;           // what we loaded in each
+static uint8_t s_slot_eq[WIN_SLOTS][32]; // and the bands of its ORL_ST_BANDS_BLOCK
 static uint32_t s_clock;
 static bool s_writable;                  // connected, snapshot taken, firmware known
 static found_t *s_found;
@@ -189,11 +191,29 @@ static const tone_t *resolve(const song_t *s, int part, bool current, orl_state_
         const tone_tempo_t tempo = tempo_of(s, current);
         tone_tempo(out, &tempo);
         master_eq_t off;
-        const int eq = tone_master_eq(out, master_playing(&off), switched(s), s_own_cuts);
+        const int eq = tone_master_eq(out, master_playing(&off), switched(s), s_eq_own);
         if (current && part == s_part) s_eq_block = eq;
         tone_knobs_out(out);
     }
     return t;
+}
+
+static void master_bands(uint8_t out[32])       // of a resolved state's ORL_ST_BANDS_BLOCK
+{
+    master_eq_t off;
+    memcpy(out, master_playing(&off)->ext, 32);
+}
+
+// tone_key of a resolved state, with the master EQ's bands where the state only names their block: after a
+// change to them the slots are loaded again.
+static uint64_t sound_key(const tone_t *t, const orl_state_t *st)
+{
+    uint64_t key = tone_key(t, st);
+    if (st->b[ORL_ST_BANDS_BLOCK] == ORL_NO_BLOCK) return key;
+    uint8_t bands[32];
+    master_bands(bands);
+    key = tone_hash(key, bands, sizeof(bands));
+    return key ? key : 1;
 }
 
 // ---- playing (locked)
@@ -206,12 +226,33 @@ static bool take(const orl_state_t *want, int at, int n)     // false = the same
     return true;
 }
 
+// 1.3.77 and later: each band EQ block has its own bands, the master EQ's beside the sound's. Only the
+// blocks whose bands change get a message, so editing one EQ is never heard in the other.
+static void sync_bands(const orl_state_t *want)
+{
+    uint8_t master[32];
+    master_bands(master);
+    const uint8_t was_at = s_programmed.b[ORL_ST_BANDS_BLOCK], at = want->b[ORL_ST_BANDS_BLOCK];
+    const bool cuts = take(want, ORL_ST_EQ_CUT, 2);          // block 5's, sent with its bands
+    for (uint8_t b = 0; b < ORL_BLOCKS; b++) {
+        const bool cut = cuts && b == 5;
+        if (!orl_band_eq(want, b) && !cut) continue;
+        const uint8_t *was = b == was_at ? s_programmed_eq : s_programmed.b + ORL_ST_EQ_EXT;
+        const uint8_t *now = b == at ? master : want->b + ORL_ST_EQ_EXT;
+        if (cut || memcmp(was, now, 32) != 0) orl_live_eq_bands(want, b, now);
+    }
+    take(want, ORL_ST_EQ_EXT, 32);
+    take(want, ORL_ST_BANDS_BLOCK, 1);
+    memcpy(s_programmed_eq, master, 32);
+}
+
 // Changes what is playing to `want`, which must have the same base. Leaves alone what the player
 // switched with a button, unless that is what changed.
 static void sync_live(const orl_state_t *want)
 {
     // Settings of the whole preset, one message each (orl_state_msg)
-    if (take(want, ORL_ST_EQ_EXT, 32) | take(want, ORL_ST_EQ_CUT, 2)) orl_live_settings(want, 1);
+    if (s_eq_own == EQ_OWN_BANDS) sync_bands(want);
+    else if (take(want, ORL_ST_EQ_EXT, 32) | take(want, ORL_ST_EQ_CUT, 2)) orl_live_settings(want, 1);
     if (take(want, ORL_ST_FX_TONE, 5) | take(want, ORL_ST_LIB_MARK, 1) | take(want, ORL_ST_DUCK, 2) |
         take(want, ORL_ST_REV_EXT, 1)) orl_live_settings(want, 3);
     if (take(want, ORL_ST_MTAP, 44)) {
@@ -258,7 +299,7 @@ static void play(int part)
     orl_state_t st;
     const tone_t *t = resolve(s, part, true, &st);
     if (!t) return;
-    uint64_t key = tone_key(t, &st);
+    uint64_t key = sound_key(t, &st);
     int slot = win_find(s_slot, key);
     if (slot < 0) slot = win_find_base(s_slot, tone_base(t, &st));       // the rest can be changed live
     if (!s_writable || slot < 0 || orl_select(slot) != ESP_OK) {
@@ -268,6 +309,7 @@ static void play(int part)
         return;
     }
     s_programmed = s_live = s_slot_st[slot];
+    memcpy(s_programmed_eq, s_slot_eq[slot], sizeof(s_programmed_eq));
     s_live_ok = true;
     s_live_base = tone_base(t, &s_live);
     sync_live(&st);
@@ -618,7 +660,7 @@ void stage_master(master_eq_t *eq, bool *fits, bool *on)
     const song_t *s = stage_song();
     orl_state_t st;
     *eq = s_master;
-    *fits = !s || !tweaked(s, s_part, &st) || tone_master_eq(&st, &s_master, switched(s), s_own_cuts) >= 0;
+    *fits = !s || !tweaked(s, s_part, &st) || tone_master_eq(&st, &s_master, switched(s), s_eq_own) >= 0;
     unlock();
 }
 
@@ -1257,7 +1299,7 @@ static int add_song(const song_t *s, bool current, int n)
         s_ref[n].tone = t;
         const tone_asset_t *a = t->asset;
         s_need[n] = (win_t){
-            .key = tone_key(t, &s_ref[n].st),
+            .key = sound_key(t, &s_ref[n].st),
             .base = tone_base(t, &s_ref[n].st),
             .dual = a[1].a.present,
             .wide = a[3].a.present || (a[2].a.present && a[2].a.len == ORL_IR_LONG),
@@ -1270,6 +1312,7 @@ static int add_song(const song_t *s, bool current, int n)
 typedef struct {
     tone_t      tone;
     orl_state_t st;
+    uint8_t     eq[32];          // the bands of its ORL_ST_BANDS_BLOCK
     uint64_t    key;
     uint8_t    *buf;
 } job_t;
@@ -1316,13 +1359,14 @@ static bool load_one(void)
     const win_t want = s_need[i];
     s_job->tone = *s_ref[i].tone;
     s_job->st = s_ref[i].st;
+    master_bands(s_job->eq);
     s_job->key = want.key;
     s_slot[slot].key = s_slot[slot].base = 0;       // can't be chosen while we write it
     s_slot[slot].dual |= want.dual;
     s_slot[slot].wide |= want.wide;
     unlock();
 
-    orl_slot_write_t w = { .state = &s_job->st, .data = job_data, .stop = job_stop, .arg = s_job };
+    orl_slot_write_t w = { .state = &s_job->st, .bands = s_job->eq, .data = job_data, .stop = job_stop, .arg = s_job };
     orl_asset_t named = s_job->tone.asset[0].a;
     size_t len = strnlen(named.name, 22);
     named.name[len] = OURS;
@@ -1339,6 +1383,7 @@ static bool load_one(void)
         s_slot[slot] = want;
         s_slot[slot].used = s_clock;
         s_slot_st[slot] = s_job->st;
+        memcpy(s_slot_eq[slot], s_job->eq, sizeof(s_job->eq));
         if (s_pending && s_pending_key == want.key) play(s_part);
     } else {
         s_bad_key = want.key;
@@ -1377,7 +1422,7 @@ static esp_err_t look_at_pedal(void)
         return ESP_OK;
     }
     lock();
-    s_own_cuts = orl_fw(fw) != ORL_FW_60;
+    s_eq_own = orl_fw(fw) >= ORL_FW_81 ? EQ_OWN_BANDS : orl_fw(fw) >= ORL_FW_68 ? EQ_OWN_CUTS : EQ_SHARED;
     unlock();
     ESP_RETURN_ON_ERROR(orl_request(ORL_READ, 0x2A, NULL, 0, ORL_RX_PRESETS, -1, 0, reply, NULL), TAG, "names");
     orl_get_status(&st);

@@ -103,7 +103,7 @@ function freezeMotion() {
   return r;
 }
 
-// ---- EQ: one set of bands for every band EQ in the sound; cuts only on the EQ in its own block
+// ---- EQ: one set of bands for every band EQ in the sound (the master EQ's are apart); cuts only on the EQ in its own block
 
 const LOW_SHELF = 1, HIGH_SHELF = 2, PARAM5 = 4, VALID = 0x40;
 const ISO = [31.25, 62.5, 125, 250, 500, 1000, 2000, 4000, 8000, 16000], MESA = [80, 240, 750, 2200, 6600];

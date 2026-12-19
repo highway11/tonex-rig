@@ -1,5 +1,5 @@
-// OpenRig messages for the ToneX One (pedal firmware 1.3.60, 1.3.68 and 1.3.73). Plain C, no ESP-IDF, so it is
-// tested on the PC (test/test_codec.c). Same rules as tools/probe/codec.py.
+// OpenRig messages for the ToneX One (pedal firmware 1.3.60, 1.3.68, 1.3.73, 1.3.75 and 1.3.81). Plain C, no
+// ESP-IDF, so it is tested on the PC (test/test_codec.c). Same rules as tools/probe/codec.py.
 #pragma once
 
 #include <stdbool.h>
@@ -7,7 +7,7 @@
 #include <stdint.h>
 
 #define ORL_MAX_TO_PEDAL   320   // longest message the pedal accepts, F0..F7
-#define ORL_MAX_FROM_PEDAL 700   // longest reply: 668, 1.3.73's preset with ten Dynamic EQ blocks
+#define ORL_MAX_FROM_PEDAL 700   // longest reply: 669, 1.3.81's preset with ten Dynamic or band EQ blocks
 #define ORL_SLOTS          16
 #define ORL_BLOCKS         14
 #define ORL_NAME_MAX       24
@@ -44,8 +44,9 @@ size_t orl_unpack7(const uint8_t *in, size_t n, uint8_t *out);
 // Pedal firmware versions this controller was checked against. 1.3.61 and later keep three more
 // records per preset (Dynamic EQ, NAM calibration, Low/High Cut of further EQ blocks), which a slot
 // write must reset (orl_slot_write), and the stored-preset reply is 55 bytes longer. 1.3.73 adds the
-// reverb extras (Shimmer Plate interval) and each Dynamic EQ block's own bands to it.
-typedef enum { ORL_FW_UNKNOWN = 0, ORL_FW_60, ORL_FW_68, ORL_FW_73 } orl_fw_t;
+// reverb extras (Shimmer Plate interval) and each Dynamic EQ block's own bands to it; 1.3.75 is the same
+// to us. 1.3.77 and later give each graphic or parametric EQ block bands of its own (checked: 1.3.81).
+typedef enum { ORL_FW_UNKNOWN = 0, ORL_FW_60, ORL_FW_68, ORL_FW_73, ORL_FW_81 } orl_fw_t;   // in order: compare with >=
 orl_fw_t orl_fw(const uint8_t fw[3]);
 
 typedef struct {

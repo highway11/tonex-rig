@@ -21,7 +21,7 @@ from pedal import Pedal, PedalError
 
 HERE = pathlib.Path(__file__).parent
 BACKUPS = HERE / "backups"
-TESTED_FW = ((1, 3, 60), (1, 3, 68), (1, 3, 73))
+TESTED_FW = ((1, 3, 60), (1, 3, 68), (1, 3, 73), (1, 3, 75), (1, 3, 81))
 
 
 def preset_names(p: Pedal) -> list[str]:
@@ -38,8 +38,9 @@ def cmd_info(_args) -> int:
     with Pedal() as p:
         g = p.ping()
         a = p.request(c.msg(0x22), 0x62)
+        known = ", ".join(".".join(map(str, f)) for f in TESTED_FW)
         print(f"Firmware        {'.'.join(map(str, g.fw))}"
-              f"{'' if g.fw in TESTED_FW else '   (tools were written for 1.3.60, 1.3.68 and 1.3.73)'}")
+              f"{'' if g.fw in TESTED_FW else f'   (tools were written for {known})'}")
         print(f"Running from    {'flash (installed)' if g.from_flash else 'RAM (gone at power-off)'}")
         print(f"Installed flag  {p.hello[-2]}")
         print(f"Auto-save       {'ON' if a[5] else 'off'}")
@@ -102,7 +103,8 @@ def fancy(st: c.SlotState) -> c.SlotState:
 
 def newer(st: c.SlotState, fw: tuple[int, int, int]) -> c.SlotState:
     """1.3.68: every new per-preset setting away from its default (a slot that isn't playing);
-    1.3.73: also a Shimmer Plate on +1 oct & +5th, and two Dynamic EQ blocks with bands of their own."""
+    1.3.73: also a Shimmer Plate on +1 oct & +5th, and two Dynamic EQ blocks with bands of their own;
+    1.3.81: also two band EQ blocks with bands of their own."""
     x = st.with_extras().replace(
         dyneq=bytes(20 + i for i in range(32)),
         nam_cal=bytes([0x05, 2, 14, 1, 82, 1, 112, 1, 112]),        # NAM 1: Input Cal +3 dB, Output Norm -3 dB
@@ -115,7 +117,12 @@ def newer(st: c.SlotState, fw: tuple[int, int, int]) -> c.SlotState:
     for b in (6, 11):                                                              # Mod 1 and Mod 2: Dynamic EQ
         x = x.with_block(b, bytes([1, 15 << 3, 64, 64, 64, 64]))
     own = b"".join(bytes([b]) + bytes((30 + b + i) & 0x7F for i in range(32)) for b in (6, 11))
-    return x.with_73().replace(rev_ext=b"\x02", dyneq_blocks=b"\x02" + own)
+    if fw < (1, 3, 77):
+        return x.with_73().replace(rev_ext=b"\x02", dyneq_blocks=b"\x02" + own)
+    for b in (2, 5):                                                               # Drive and EQ: Param EQ
+        x = x.with_block(b, bytes([1, 4 << 3 | 6, 64, 64, 64, 64]))
+    eqs = b"".join(bytes([b]) + bytes((40 + b + i) & 0x7F for i in range(31)) + b"\x47" for b in (2, 5))
+    return x.with_81().replace(rev_ext=b"\x02", dyneq_blocks=b"\x02" + own, eq_blocks=b"\x02" + eqs)
 
 
 def check_controller_reset(p: Pedal, slot: int, st: c.SlotState, fw: tuple[int, int, int]) -> bool:
@@ -123,7 +130,8 @@ def check_controller_reset(p: Pedal, slot: int, st: c.SlotState, fw: tuple[int, 
     messages (3.9: with ducking, motion and the interval in 0x3F), an empty slot's Dynamic EQ and NAM
     calibration, then clear each EQ cut 0x5C reports."""
     t = time.perf_counter()
-    x = st.without_extras().with_73() if fw >= (1, 3, 73) else st.without_extras()
+    x = st.without_extras()
+    x = x.with_81() if fw >= (1, 3, 77) else x.with_73() if fw >= (1, 3, 73) else x
     for m, ack in x.write_messages(slot)[:9]:
         p.request(m, ack)
     n = c.EXTRAS_NEUTRAL

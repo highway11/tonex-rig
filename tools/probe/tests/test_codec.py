@@ -226,3 +226,52 @@ def test_73_layout_reads_and_writes_the_interval_and_each_dynamic_eq():
     with pytest.raises(c.ProtocolError, match="doesn't know"):      # the count doesn't match the length
         c.SlotState.parse(bytes(c.HEADER) + b"\x63" + body[:324] + b"\x01" + body[325:] + b"\xF7")
     assert not permitted(m(0x57, 9, *[0] * 32, 14))                 # not a block
+
+
+# ---- firmware 1.3.75 and 1.3.81 (OpenRig v1.5.16 and v1.5.20-rc.1)
+
+def test_longer_ping_replies():
+    for fw, n in ((73, 24), (75, 43), (81, 44)):
+        p = bytearray(c.HEADER) + bytes([0x41, 1, 3, 16, 4, 81, 0x1F, 0, 2])
+        p += bytes(n - len(p))
+        p[21], p[22], p[-1] = fw, 1, 0xF7
+        g = c.parse_ping(bytes(p))
+        assert g.fw == (1, 3, fw) and g.active == 4 and g.filled == [0, 1, 2, 3, 4, 15] and g.from_flash
+    with pytest.raises(c.ProtocolError):
+        c.parse_ping(bytes(p[:22]) + b"\xF7")
+
+
+def test_81_layout_reads_and_writes_each_band_eq():
+    st = c.SlotState({n: bytes(k) for n, k in c._LAYOUT}).replace(num_blocks=bytes([14]), eq_ext=bytes(range(32)),
+                                                                  eq_cut=bytes([20, 100]))
+    st = st.with_block(6, bytes([1, 15 << 3, 0, 0, 0, 0])).with_block(5, bytes([1, 4, 0, 0, 0, 0]))
+    st = st.with_block(10, bytes([0, 4 << 3 | 6, 0, 0, 0, 0])).with_block(2, bytes([1, 4 << 3 | 3, 0, 0, 0, 0]))
+    assert st.eq_blocks() == [5, 10]                                # block 2's EQ has no bands
+    x = st.with_81()
+    assert x["eq_blocks"] == b"\x02\x05" + st["eq_ext"] + b"\x0a" + st["eq_ext"]
+    x = x.replace(eq_blocks=b"\x02\x05" + bytes(range(32)) + b"\x0a" + bytes(range(40, 72)))
+    body = b"".join(x[n] for n, _ in c.layout(x))
+    assert len(body) == c.STATE_LEN_81 + 99 == 432
+    back = c.SlotState.parse(bytes(c.HEADER) + b"\x63" + body + b"\xF7")
+    assert back.has_81 and back.differences(x) == [] and back["scalars"] == x["scalars"] and back.with_81() is back
+    msgs = x.write_messages(3)
+    for mm, _ in msgs:
+        c.check_allowed(mm, c.SLOT, {0})
+    assert [mm for mm, _ in msgs if mm[4] == 0x3B] == [
+        c.msg(0x3B, bytes([3]) + bytes(range(32)) + b"\x14\x64"),        # every block, dropping their own
+        c.msg(0x3B, bytes([3]) + bytes(range(32)) + b"\x14\x64\x05"),
+        c.msg(0x3B, bytes([3]) + bytes(range(40, 72)) + b"\x14\x64\x0a")]
+    assert back.without_81().has_73 and not back.without_81().has_81
+    assert not back.without_73().has_81 and not back.without_extras().has_81
+    reply = lambda s: bytes(c.HEADER) + b"\x63" + b"".join(s[k] for k, _ in c.layout(s)) + b"\xF7"
+    for a in range(11):                                             # no length is taken for the wrong layout
+        y = st.with_73().replace(dyneq_blocks=bytes([a]) + bytes(33 * a))
+        assert not c.SlotState.parse(reply(y)).has_81
+        for b in range(11 - a):
+            got = c.SlotState.parse(reply(y.with_81().replace(eq_blocks=bytes([b]) + bytes(33 * b))))
+            assert got.has_81 and got["dyneq_blocks"][0] == a and got["eq_blocks"][0] == b
+    with pytest.raises(c.ProtocolError, match="doesn't know"):      # the count doesn't match the length
+        c.SlotState.parse(bytes(c.HEADER) + b"\x63" + body[:358] + b"\x01" + body[359:] + b"\xF7")
+    for blk in range(128):
+        assert permitted(m(0x3B, 9, *[0] * 34, blk)) == (blk in c.EQ_BLOCKS)
+    assert not permitted(m(0x3B, 9, *[0] * 34, 5, 0)) and not permitted(m(0x3B, 0, *[0] * 34, 5))

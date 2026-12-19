@@ -251,6 +251,7 @@ void page_master(void)
     s_info = ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_BOTTOM_LEFT, 290, -18, 500);
     lv_label_set_text(s_info, !st.params.known ? "No pedal connected"
                             : !st.params.one_volume ? "Volume is set per preset in OpenRig: no master volume."
+                            : !fits && orl_fw(st.ping.fw) >= ORL_FW_81 ? "No room in this part (no free block): the EQ can't reach it."
                             : !fits ? "No room in this part (no free block, or its own band EQ): the EQ can't reach it."
                             : !on ? "Off: every song plays without the EQ. The settings stay."
                             : "Volume is the pedal's knob. Frequencies, widths and cuts: on the web page.");

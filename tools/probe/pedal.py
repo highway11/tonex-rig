@@ -219,8 +219,10 @@ class Pedal:
         for kind in sorted(assets):
             yield from self.upload_steps(slot, assets[kind])
         fw = self.pings[-1].fw                    # with what the pedal keeps, or the slot keeps the last preset's
-        if fw >= (1, 3, 73):
-            st = st.with_73()
+        if fw >= (1, 3, 77):
+            st = st.with_81()
+        elif fw >= (1, 3, 73):
+            st = st.with_73().without_81()
         elif fw >= (1, 3, 61):
             st = st.with_extras().without_73()
         else:

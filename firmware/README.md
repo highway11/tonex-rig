@@ -1,6 +1,7 @@
 # Controller firmware
 
-Waveshare ESP32-S3-Touch-LCD-4.3B, SX1509 footswitch board, ToneX One running OpenRig firmware 1.3.60 or 1.3.68 (OpenRig v1.4.96 or v1.5.11; 3.5 and later).
+Waveshare ESP32-S3-Touch-LCD-4.3B, SX1509 footswitch board, ToneX One running OpenRig firmware 1.3.60, 1.3.68, 1.3.73, 1.3.75
+or 1.3.81 (OpenRig v1.4.96, v1.5.11, v1.5.15, v1.5.16 or v1.5.20-rc.1; the last two from 3.16 on). With any other version songs are off.
 
 Plays songs. Each song has up to 6 parts, a tempo and 6 buttons (part, effect on/off,
 effect while held, tap tempo). The controller keeps the pedal's 16 presets in RAM loaded with the
@@ -17,8 +18,8 @@ brings its own presets back.
 The master volume is the pedal's own volume knob. The master EQ is OpenRig's Param EQ 5/10 with 5 bands,
 its level and its own low and high cut, at the very end of every sound. It borrows an effect block that the
 part leaves off and that none of the song's buttons switch, and is off while flat; the pedal only works on
-the bands that boost or cut. The pedal keeps one set of bands per sound, so the master EQ steps aside in a
-part whose own parametric or graphic EQ can play. Its cuts are its own on pedal firmware 1.3.68 and later
+the bands that boost or cut. Pedal firmware before 1.3.77 keeps one set of bands per sound, so there the master
+EQ steps aside in a part whose own parametric or graphic EQ can play; from 1.3.77 on both play. Its cuts are its own on pedal firmware 1.3.68 and later
 (1.3.60 shares the cuts between all EQs: there it also steps aside where another EQ plays and either one
 has cuts). On the touchscreen: the five gains; on the web page (wide layout, Master EQ): everything, on a
 curve with the live spectrum. Both have an on/off switch to compare: off, it plays as if flat (so switching

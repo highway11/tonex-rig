@@ -1,6 +1,7 @@
 """OpenRig SysEx codec for the ToneX One (OpenRig v1.4.96 = pedal firmware 1.3.60,
-OpenRig v1.5.11 = 1.3.68, which keeps three more records per preset, and OpenRig v1.5.15 =
-1.3.73, which adds the reverb extras and each Dynamic EQ block's own bands).
+OpenRig v1.5.11 = 1.3.68, which keeps three more records per preset, OpenRig v1.5.15 = 1.3.73,
+which adds the reverb extras and each Dynamic EQ block's own bands, and OpenRig v1.5.20-rc.1 =
+1.3.81, which adds each graphic or parametric EQ block's own bands).
 
 No I/O here: bytes in, bytes out. `check_allowed` is the safety gate: the session
 passes every outgoing message through it, so a command that writes flash or touches
@@ -137,6 +138,8 @@ def check_allowed(m: bytes, level: int, sounding: set[int]) -> None:
             raise NotAllowed("commit without the silent flag")
         need, slot = SLOT, p[0] & 0x3F
     elif cmd in _SLOT_OR_LIVE_CMDS:
+        if cmd == 0x3B and len(p) > 35 and (len(p) != 36 or p[35] not in EQ_BLOCKS):   # 1.3.77: one block's
+            raise NotAllowed("0x3B for something that isn't an effect block")
         need, slot = SLOT, p[0] if p else None
     elif cmd == 0x4F:                    # ops 0 and 1 write flash later
         if len(p) != 2 + BLOCKS or p[0] != 3:
@@ -177,7 +180,9 @@ class Ping:
 
 
 def parse_ping(m: bytes) -> Ping:
-    if len(m) != 24 or m[4] != 0x41:
+    # 24 bytes up to 1.3.73; later ones add to the end: the board and the chip's number (1.3.75: 43),
+    # its temperature (1.3.81: 44).
+    if len(m) < 24 or m[4] != 0x41:
         raise ProtocolError(f"unexpected PING reply, {len(m)} bytes")
     mask = m[10] | m[11] << 7 | m[12] << 14
     return Ping((m[5], m[6], m[21]), m[7], m[8], m[9],
@@ -222,14 +227,24 @@ EXTRA_FIELDS = [n for n, _ in EXTRA_LAYOUT]
 # interval) and each Dynamic EQ block's own bands: <count> count x (<block> <32 bytes>).
 STATE_LEN_73 = STATE_LEN_68 + 2               # with no Dynamic EQ block; 33 more for each
 EXTRA_FIELDS_73 = ["rev_ext", "dyneq_blocks"]
+# 1.3.77 (checked: 1.3.81, OpenRig v1.5.20-rc.1) adds after those each band EQ block's own bands, in
+# the same form: <count> count x (<block> <32 bytes like eq_ext>).
+STATE_LEN_81 = STATE_LEN_73 + 1               # with neither; 33 more for each Dynamic or band EQ block
+EXTRA_FIELDS_81 = ["eq_blocks"]
 
 
 def _layout_73(dyneq_blocks: int) -> list[tuple[str, int]]:
     return _LAYOUT_68[:-1] + [("rev_ext", 1), ("dyneq_blocks", 1 + 33 * dyneq_blocks)] + [_LAYOUT[-1]]
 
 
+def _layout_81(dyneq_blocks: int, eq_blocks: int) -> list[tuple[str, int]]:
+    return _layout_73(dyneq_blocks)[:-1] + [("eq_blocks", 1 + 33 * eq_blocks)] + [_LAYOUT[-1]]
+
+
 def layout(st: "SlotState") -> list[tuple[str, int]]:
     """The wire order of this state's fields."""
+    if st.has_81:
+        return _layout_81(st["dyneq_blocks"][0], st["eq_blocks"][0])
     if st.has_73:
         return _layout_73(st["dyneq_blocks"][0])
     return _LAYOUT_68 if st.has_extras else _LAYOUT
@@ -245,6 +260,7 @@ EXTRAS_NEUTRAL = {
 }
 # Blocks whose EQ cuts 0x5B keeps apart: every assignable one but the first EQ (5).
 EQ_CUT_BLOCKS = [0, 1, 2, 6, 7, 8, 9, 10, 11]
+EQ_BLOCKS = sorted(EQ_CUT_BLOCKS + [5])        # every assignable block
 # What a preset is made of: everything except the slot number, flags that only say which
 # captures are loaded, and the pedal-wide BPM.
 STATE_FIELDS = ["order", "fx", "lanes", "split", "mics", "eq_ext", "knob_map", "eq_cut",
@@ -270,9 +286,11 @@ class SlotState:
             lay = _LAYOUT_68
         elif extra >= 0 and extra % 33 == 0 and body[at] == extra // 33 <= 10:
             lay = _layout_73(extra // 33)
+        elif (n := cls._blocks_81(body)) is not None:
+            lay = _layout_81(*n)
         else:
             raise ProtocolError(f"stored preset is {len(body)} bytes, expected {STATE_LEN}, {STATE_LEN_68} "
-                                f"or {STATE_LEN_73} + 33 x n: this firmware has settings this tool doesn't know")
+                                f"or {STATE_LEN_73} or {STATE_LEN_81} + 33 x n: this firmware has settings this tool doesn't know")
         parts, i = {}, 0
         for name, n in lay:
             parts[name] = body[i:i + n]
@@ -280,6 +298,17 @@ class SlotState:
         if parts["num_blocks"][0] != BLOCKS:
             raise ProtocolError("unexpected number of blocks")
         return cls(parts)
+
+    @staticmethod
+    def _blocks_81(body: bytes) -> "tuple[int, int] | None":
+        """How many Dynamic EQ and band EQ blocks a 1.3.81 reply lists; None: it isn't one."""
+        at = STATE_LEN_68 - 6
+        if len(body) < STATE_LEN_81 or body[at] > 10:
+            return None
+        eq = at + 1 + 33 * body[at]
+        if eq >= len(body) or body[eq] > 10 or eq + 1 + 33 * body[eq] + 7 != len(body):
+            return None
+        return body[at], body[eq]
 
     def __getitem__(self, k: str) -> bytes:
         return self.parts[k]
@@ -294,7 +323,7 @@ class SlotState:
 
     def replace(self, **kw: bytes) -> "SlotState":
         for k, v in kw.items():
-            if k == "dyneq_blocks" and (len(v) - 1) == 33 * v[0]:
+            if k in ("dyneq_blocks", "eq_blocks") and (len(v) - 1) == 33 * v[0]:
                 continue
             if len(v) != len(self.parts[k]):
                 raise ValueError(f"{k}: wrong length")
@@ -310,7 +339,7 @@ class SlotState:
         return self if self.has_extras else SlotState({**self.parts, **EXTRAS_NEUTRAL})
 
     def without_extras(self) -> "SlotState":
-        return SlotState({k: v for k, v in self.parts.items() if k not in EXTRA_FIELDS + EXTRA_FIELDS_73})
+        return SlotState({k: v for k, v in self.parts.items() if k not in EXTRA_FIELDS + EXTRA_FIELDS_73 + EXTRA_FIELDS_81})
 
     @property
     def has_73(self) -> bool:
@@ -331,18 +360,44 @@ class SlotState:
         return SlotState({**x.parts, "rev_ext": b"\0", "dyneq_blocks": own})
 
     def without_73(self) -> "SlotState":
-        return SlotState({k: v for k, v in self.parts.items() if k not in EXTRA_FIELDS_73})
+        return SlotState({k: v for k, v in self.parts.items() if k not in EXTRA_FIELDS_73 + EXTRA_FIELDS_81})
+
+    @property
+    def has_81(self) -> bool:
+        """Read from (or meant for) firmware 1.3.77 or later."""
+        return "eq_blocks" in self.parts
+
+    def eq_blocks(self) -> list[int]:
+        """Blocks that run a graphic or parametric EQ, the ones with bands (dsp_block_is_multiband_eq)."""
+        def cat(b: int) -> int:
+            return (self.block(b)[1] >> 3) & 15
+        return [b for b in EQ_BLOCKS if (cat(b) == 4 or (cat(b) == 0 and b == 5)) and self.block(b)[1] & 7 >= 4]
+
+    def with_81(self) -> "SlotState":
+        """For 1.3.81: each band EQ block on the preset's bands, as the pedal lists a preset none of whose
+        blocks has bands of its own."""
+        if self.has_81:
+            return self
+        x = self.with_73()
+        own = bytes([len(x.eq_blocks())]) + b"".join(bytes([b]) + x["eq_ext"] for b in x.eq_blocks())
+        return SlotState({**x.parts, "eq_blocks": own})
+
+    def without_81(self) -> "SlotState":
+        return SlotState({k: v for k, v in self.parts.items() if k not in EXTRA_FIELDS_81})
 
     def differences(self, other: "SlotState") -> list[str]:
         both = self.has_extras and other.has_extras
         both73 = self.has_73 and other.has_73
+        both81 = self.has_81 and other.has_81
         return [f for f in STATE_FIELDS + (EXTRA_FIELDS if both else []) + (EXTRA_FIELDS_73 if both73 else [])
+                + (EXTRA_FIELDS_81 if both81 else [])
                 if self[f] != other[f]]
 
     def write_messages(self, slot: int) -> list[tuple[bytes, int]]:
         """Messages that store this state in `slot`, each with the opcode that answers it.
         A state with the 1.3.68 records also sets those, so only send it to 1.3.68 or later; one
-        with the 1.3.73 ones (the interval, each Dynamic EQ block's bands) only to 1.3.73."""
+        with the 1.3.73 ones (the interval, each Dynamic EQ block's bands) only to 1.3.73 or later; one
+        with each band EQ block's bands only to 1.3.77 or later."""
         s = bytes([slot])
         sc = self["scalars"]
         tone = self["fx_tone"] + (self["dly_duck"] + self["frz_motion"] if self.has_extras else b"")
@@ -377,6 +432,11 @@ class SlotState:
             for i in range(own[0]):
                 e = own[1 + i * 33:34 + i * 33]
                 out.append((msg(0x57, s + e[1:] + e[:1]), 0x4C))
+        if self.has_81:                               # after 0x3B without a block, likewise
+            own = self["eq_blocks"]
+            for i in range(own[0]):
+                e = own[1 + i * 33:34 + i * 33]
+                out.append((msg(0x3B, s + e[1:] + self["eq_cut"] + e[:1]), 0x7B))
         return out
 
 

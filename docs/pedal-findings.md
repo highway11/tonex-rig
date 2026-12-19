@@ -191,3 +191,36 @@ controller works delay times out itself and sends them as Free.
 Step 1 (RAM only), then `probe.py info`, `probe.py roundtrip` (it now also writes a Shimmer Plate interval
 and two Dynamic EQ blocks with bands of their own, and checks the controller's way of writing a slot) and
 `play.py`. If good, Step 3, then play songs through the controller.
+
+## OpenRig v1.5.16 (1.3.75) and v1.5.20-rc.1 (1.3.81), checked 2026-12-18
+
+From the source only (compared with v1.5.15) and with 3.15.1's own parsing code on the PC. Not on the
+pedal yet. **3.15.1 and older don't work with either**: not just the release candidate, also v1.5.16.
+
+**Unchanged:** preset names (`0x2A`), the slot writes `0x35`, `0x3C`, `0x3F`, `0x4B`, `0x4F`, captures and
+IRs, EQ cuts (`0x5B`/`0x5C`), NAM calibration, meters (100 bytes), restart into the loader, USB ids, the
+command and effect lists (`sysex-catalog.json`).
+
+| Change | Effect on 3.15.1 | 3.16 |
+|---|---|---|
+| Ping (`0x41`) 24 -> 43 bytes (1.3.75: board and chip number), 44 (1.3.81: temperature). Bytes 5 to 22 as before | Takes 24 only: never connects | Takes 24 or more |
+| Versions 1.3.75, 1.3.81 | Unknown: songs are off | Knows both; 1.3.74 and 1.3.76 to 1.3.80 stay unknown |
+| 1.3.77: each graphic or parametric EQ block has bands of its own. In `0x63` and `0x73`: `<n>` and n x (`<block>` + 32 bytes), after the Dynamic EQ list and before the scalars. 339 + 33 x (Dynamic + band EQ blocks) bytes, up to 669 | Every preset an unknown layout | Reads it. The library still keeps one set per sound, the first band EQ's in the chain; when others differ the copy says "partly copied" |
+| `0x3B` takes a 36th byte, a block: the bands of that EQ alone (cuts only with block 5). Without it: every block's, and each block's own is dropped | None | Used for the master EQ |
+| Meters also come while the tuner is on (silent) | None | - |
+| Delay and reverb tails ring on into a part without that effect (Trails) | Heard, not seen by the controller | - |
+
+**3.16, master EQ:** on 1.3.77 and later it also plays in parts whose sound has its own band EQ. The sound's
+bands stay the preset's (`0x3B` without a block) and the master EQ's go to its block (`0x3B` with it), in
+the slot and live. A resolved state only names that block (byte 126, not part of the sound's key); its
+bands are beside it, since `orl_state_t` is stored in the sound files and can't grow. Live, only the blocks
+whose bands change get a message: one without a block would put the sound's bands on the master EQ for
+a moment.
+
+OpenRig 1.5.20's files keep bands per block too (`eq_ext.blocks`): the page's import takes the first band
+EQ's in the chain and says when a second one's are left out.
+
+**Vetting on the pedal:** 3.16 on the controller, the pedal on the PC, OpenRig v1.5.20-rc.1 Step 1 (RAM only),
+then `probe.py info`, `probe.py roundtrip` (it now also writes two band EQs with bands of their own) and
+`play.py`. Then songs through the controller, one with a band EQ of its own and the master EQ on. If good,
+Step 3.

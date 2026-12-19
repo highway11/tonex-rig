@@ -327,6 +327,13 @@ esp_err_t orl_live_eq_cut(uint8_t block, uint8_t lo, uint8_t hi, uint8_t slopes)
     return live(0x5B, (const uint8_t[]){ ORL_PLAYING, block, lo, hi, slopes }, 5);
 }
 
+esp_err_t orl_live_eq_bands(const orl_state_t *s, uint8_t block, const uint8_t bands[32])
+{
+    uint8_t cmd, ack, p[ORL_MAX_TO_PEDAL];
+    size_t n = orl_eq_bands_msg(s, ORL_PLAYING, block, bands, &cmd, p, &ack);
+    return live(cmd, p, n);
+}
+
 esp_err_t orl_volume(uint8_t value)
 {
     esp_err_t err = live(0x26, (const uint8_t[]){ ORL_P_VOLUME, value }, 2);

@@ -1,6 +1,7 @@
 """Runs the controller's code on the PC against a fake pedal holding the backed-up presets.
 
 tools/probe/.venv/Scripts/python.exe tools/sim/run.py     ->  pictures in tools/sim/out/shots
+... run.py fw81                                           only that pedal firmware
 """
 import json
 import shutil
@@ -32,7 +33,7 @@ def presets():
 
 
 # Folder: the runs in it, one after the other. "again" is a restart with the library the first one left.
-RUNS = {"fw60": [[], ["again"]], "fw68": [["fw68"]], "fw73": [["fw73"]]}       # pedal firmware 1.3.60 / 68 / 73
+RUNS = {"fw60": [[], ["again"]], "fw68": [["fw68"]], "fw73": [["fw73"]], "fw81": [["fw81"]]}   # pedal firmware 1.3.60, ...
 
 
 def play(exe, d):
@@ -45,13 +46,17 @@ def play(exe, d):
 
 
 def main():
+    only = sys.argv[1:]
+    if set(only) - set(RUNS):
+        sys.exit(f"choose from {', '.join(RUNS)}")
+    runs = [d for d in RUNS if d in only or not only]
     mc = FW / "managed_components"
     lv = mc / "lvgl__lvgl"
     cjson = next(mc.glob("espressif__cjson")) / "cJSON"
     exe = OUT / "sim.exe"
     shutil.rmtree(OUT / "shots", ignore_errors=True)
     (OUT / "shots").mkdir(parents=True)
-    for d in RUNS:
+    for d in runs:
         shutil.rmtree(OUT / d, ignore_errors=True)
         for s in ("lib", "shots"):
             (OUT / d / s).mkdir(parents=True)
@@ -70,8 +75,8 @@ def main():
     rsp.write_text("\n".join(f'"{f.as_posix()}"' for f in src))
     subprocess.run([sys.executable, "-m", "ziglang", "cc", *flags, "-w", '-DROOT="lib"', f"@{rsp}", "-o", exe], check=True)
     with ThreadPoolExecutor() as pool:     # they mostly wait, in real time: side by side, each in its own folder
-        ok = all(list(pool.map(lambda d: play(exe, d), RUNS)))
-    for d in RUNS:
+        ok = all(list(pool.map(lambda d: play(exe, d), runs)))
+    for d in runs:
         for p in (OUT / d / "shots").glob("*.ppm"):
             p.replace(OUT / "shots" / p.name)
     try:

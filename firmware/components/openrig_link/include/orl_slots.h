@@ -11,6 +11,7 @@ esp_err_t orl_slot_data(uint8_t slot, int kind, size_t len, uint8_t *out);     /
 
 typedef struct {
     const orl_state_t *state;
+    const uint8_t *bands;                                 // 32, of the state's ORL_ST_BANDS_BLOCK if it has one
     const orl_asset_t *asset[ORL_KINDS];                  // NULL = none
     const uint8_t *(*data)(int kind, void *arg);          // asset[kind]->len bytes, valid until the next call
     bool (*stop)(void *arg);                              // checked every few ms; true = give up

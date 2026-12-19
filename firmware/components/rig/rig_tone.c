@@ -155,19 +155,21 @@ static bool on_a_knob(const orl_state_t *st, int block)      // the pedal's own 
     return false;
 }
 
-int tone_master_eq(orl_state_t *st, const master_eq_t *eq, uint16_t keep, bool own_cuts)
+int tone_master_eq(orl_state_t *st, const master_eq_t *eq, uint16_t keep, eq_own_t own)
 {
     // Least missed first. Block 5 last: the pedal's Bass, Mid and Treble knobs write to it.
     static const uint8_t TRY[] = { 10, 11, 6, 1, 9, 0, 2, 8, 7, 5 };
     uint8_t *const b0 = st->b;
+    const bool own_cuts = own >= EQ_OWN_CUTS, own_bands = own >= EQ_OWN_BANDS;
+    b0[ORL_ST_BANDS_BLOCK] = ORL_NO_BLOCK;
     b0[ORL_ST_CUT_BLOCK] = ORL_NO_BLOCK, b0[ORL_ST_CUT_LO] = 0, b0[ORL_ST_CUT_HI] = 127, b0[ORL_ST_CUT_SLOPES] = 0;
-    // Other EQs that can play: one with bands would play ours (one set per preset); before 1.3.68 one
+    // Other EQs that can play: before 1.3.77 one with bands would play ours (one set per preset); before 1.3.68 one
     // with cuts would put them on ours, and ours on it.
     bool other = false;
     for (int b = 0; b < ORL_BLOCKS; b++) {
         const uint8_t *fx = orl_fx_c(st, b);
         if (tone_category(b, fx[1]) != FX_EQ || !(fx[0] || keep >> FX_EQ & 1)) continue;
-        if ((fx[1] & 7) >= 4) return -1;
+        if ((fx[1] & 7) >= 4 && !own_bands) return -1;
         other = true;
     }
     const bool cuts = eq->cut[0] != 0 || eq->cut[1] != 127;
@@ -183,7 +185,8 @@ int tone_master_eq(orl_state_t *st, const master_eq_t *eq, uint16_t keep, bool o
         fx[0] = !master_eq_flat(eq);
         fx[1] = FX_EQ << 3 | 6;                              // Param EQ 5/10; its four knobs do nothing
         memset(fx + 2, 64, 4);
-        memcpy(b0 + ORL_ST_EQ_EXT, eq->ext, 32);
+        if (own_bands) b0[ORL_ST_BANDS_BLOCK] = (uint8_t)b;
+        else memcpy(b0 + ORL_ST_EQ_EXT, eq->ext, 32);
         b0[ORL_ST_LANES + b] = 3;                            // after the two amp paths merge
         b0[ORL_ST_TEMPO_DIV + b] = 0;
         if (b == 5 || !own_cuts) {                           // the preset's cuts, slopes in fx_tone's flags

@@ -242,7 +242,8 @@ function deskNow() {                         // after each look at the controlle
 }
 function masterPanel() {
   const eq = masterEq(), src = masterSrc;
-  const why = 'it has no free effect block, or a parametric or graphic EQ of its own (the pedal keeps one set of bands per sound)' +
+  const why = 'it has no free effect block' +
+    (pedalAtLeast(1, 3, 77) ? '' : ', or a parametric or graphic EQ of its own (pedal firmware before 1.3.77 keeps one set of bands per sound)') +
     (pedalAtLeast(1, 3, 68) ? '' : ', or with pedal firmware 1.3.60 another EQ while either has a low or high cut');
   return h('div', {className: 'panel', style: '--hue:#5fcf80'},
     h('div', {className: 'row'}, h('h2', {className: 'grow'}, h('b', {}, 'Every sound'), 'Master EQ'),

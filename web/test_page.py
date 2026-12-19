@@ -767,6 +767,11 @@ def test_openrig_files(page):
                    fx_tone={"dly_lo_cc": 0, "dly_hi_cc": 127, "rev_lo_cc": 0, "rev_hi_cc": 127, "flags": 0, "dly_duck_cc": 40, "frz_motion_cc": 0,
                             "rev_ext": 1})
     newer["fx"][9] = {"enabled": True, "model": 15 << 3, "p": [127, 64, 64, 0]}        # Dynamic EQ in the Reverb block
+    eq = lambda gain, low: {"bands": [{"freq_cc": 8 + i * 12, "gain_cc": gain, "q_cc": 50} for i in range(10)],
+                            "level_cc": 64, "flags": 64, "low_cut_cc": low, "high_cut_cc": 127}
+    newer["fx"][10] = {"enabled": True, "model": 4 << 3 | 5, "p": [64] * 4}            # OpenRig 1.5.20: two EQs, each with its bands
+    newer["fx"][5] = {"enabled": True, "model": 5, "p": [64] * 4}
+    newer["eq_ext"] = {**eq(70, 0), "blocks": {"5": eq(90, 30), "10": eq(80, 0)}}
     lists = [{"name": "Old", "slots": [preset("Other")]},
              {"name": "Gig", "slots": [preset("Lead Boost", capture_path="embedded://0011_x", split={"enabled": True, "split_type": 1, "xover_cc": 5, "level_a": 6,
                                        "level_b": 7, "pan_a": 8, "pan_b": 9, "flags": 1, "blend_cc": 10}), preset("Plain"), preset("Plain", volume=1),
@@ -775,7 +780,7 @@ def test_openrig_files(page):
     add(page, "Add files", ("my.txbackup", bundle(files, kind="full_backup", setlists=lists, active_setlist=1)))
     expect(page.get_by_text("Replaces your sound with this name")).to_be_visible()
     expect(page.get_by_text("Its amp 1 recording is missing from the file.")).to_be_visible()
-    expect(page.get_by_text("Copied without Dynamic EQ, NAM calibration, the cuts of a second EQ: newer")).to_be_visible()
+    expect(page.get_by_text("Copied without Dynamic EQ, NAM calibration, the cuts of a second EQ, the bands of a second EQ: newer")).to_be_visible()
     expect(page.get_by_text("Copied without")).to_have_count(1)
     page.screenshot(path=OUT / "import_openrig.png", full_page=True)
     was, n = tone("Lead Boost")["id"], len(dev.S["tones"])
@@ -785,6 +790,7 @@ def test_openrig_files(page):
     st = bytes.fromhex(t["st"])
     newest = bytes.fromhex(tone("From 1.5")["st"])
     assert newest[18 + 9 * 6:20 + 9 * 6] == bytes([1, 120]) and (newest[207], newest[266], newest[267]) == (3, 40, 0)   # ducking kept
+    assert newest[152] == 80 and newest[195] == 30         # block 10 comes first in the chain; the cuts are block 5's
     assert newest[197] == 1 and st_of("Plain")[197] == 0                                                         # and the interval
     assert t["id"] == was and len(dev.S["tones"]) == n + 3 and dev.S["captures"][t["a"][0]][1] == "Plexi"
     assert st[268:275] == bytes([70, 60, 61, 62, 63, 2, 64]) and st[38] == 70 and st[50:53] == bytes([60, 61, 62])
@@ -1039,6 +1045,11 @@ def test_wide_master_eq(wide):
     dev.S["fits"] = False
     expect(page.get_by_text("doesn't reach this sound")).to_be_visible()
     expect(master).to_contain_text("No room")
+    expect(page.get_by_text("graphic EQ of its own (pedal firmware before 1.3.77")).to_be_visible()
+    dev.S["pedal"] = "1.3.81"                                        # keeps bands for each EQ
+    dev.S["eq"] = (eq[:4] + bytes([99]) + eq[5:]).hex()
+    expect(page.get_by_text("doesn't reach this sound: it has no free effect block.")).to_be_visible()
+    dev.S["pedal"] = "1.3.73"
     page.get_by_role("button", name="Make the master EQ flat").click()
     expect(master).to_contain_text("Flat")
     page.wait_for_timeout(300)

@@ -68,10 +68,12 @@ def lib(tmp_path_factory):
     lib.tone_key.restype = ct.c_uint64
     lib.tone_hash.restype = ct.c_uint64
     for f in ("orl_msg", "orl_state_msg", "orl_upload_begin", "orl_upload_chunk", "orl_upload_commit",
-              "orl_clear_asset", "orl_asset_read_payload", "orl_reset_msg", "orl_clear_eq_cut", "orl_eq_cut_msg"):
+              "orl_clear_asset", "orl_asset_read_payload", "orl_reset_msg", "orl_clear_eq_cut", "orl_eq_cut_msg",
+              "orl_eq_bands_msg"):
         getattr(lib, f).restype = ct.c_size_t
     for f in ("orl_parse_assets", "orl_parse_asset_read", "orl_allowed", "win_next", "orl_asset_ok",
-              "tweak_put", "tone_ok", "orl_parse_params", "orl_parse_tuner", "master_eq_flat"):
+              "tweak_put", "tone_ok", "orl_parse_params", "orl_parse_tuner", "master_eq_flat",
+              "orl_band_eq"):
         getattr(lib, f).restype = ct.c_bool
     lib.fx_model_name.restype = lib.fx_category_name.restype = lib.fx_param_name.restype = ct.c_char_p
     lib.tone_base.restype = ct.c_uint64
@@ -311,6 +313,22 @@ def test_tweaks(lib, presets):
     assert n.value == 24 and not put(13, 0, 1, 1) and put(7, model, 0, 1)
 
 
+def own_bands(lib, t, eq, keep):
+    """tone_master_eq for 1.3.77 and later: the sound's own bands stay, the state names the master's block."""
+    s = State.from_buffer_copy(t.st)
+    b = lib.tone_master_eq(ct.byref(s), ct.byref(eq), keep, 2)
+    assert b >= 0 and s.b[126] == b and bytes(s.b[151:183]) == bytes(t.st.b[151:183]) and t.st.b[18 + b * 6] == 0
+    assert bytes(s.b[18 + b * 6:24 + b * 6]) == bytes([1, 4 << 3 | 6, 64, 64, 64, 64]) and s.b[17] == b
+    assert lib.orl_band_eq(ct.byref(s), b)
+    cmd, p, a = out3()
+    for slot, level in ((6, 2), (0x7F, 1)):
+        n = lib.orl_eq_bands_msg(ct.byref(s), slot, b, eq.ext, ct.byref(cmd), p, ct.byref(a))
+        m = c.msg(cmd.value, bytes(p[:n]))
+        assert m == c.msg(0x3B, bytes([slot]) + bytes(eq.ext) + bytes(s.b[195:197]) + bytes([b])) and a.value == 0x7B
+        assert lib.orl_allowed(m, len(m), level, ct.c_uint16(1)) and not lib.orl_allowed(m, len(m), level - 1, ct.c_uint16(1))
+    return b
+
+
 def test_master_eq(lib, presets):
     flat = Master.in_dll(lib, "MASTER_FLAT")
     assert lib.master_eq_flat(ct.byref(flat)) and flat.ext[31] == 0x47           # valid, 5 bands, both shelves
@@ -321,17 +339,20 @@ def test_master_eq(lib, presets):
     cut = Master.from_buffer_copy(eq)
     cut.cut[0], cut.cut[1], cut.slopes = 40, 100, 1 | 3 << 2                   # 6 dB/oct low, 24 dB/oct high
     keep = 1 << 9 | 1 << 7
-    rest = lambda x: bytes(x.b[3:125]) + bytes(x.b[126:])                    # all but the cut bytes
-    placed = 0
-    for st, _ in presets:
+    rest = lambda x: bytes(x.b[3:125]) + bytes(x.b[127:])                    # all but the cut bytes and the bands' block
+    placed = beside = 0
+    for st in [s for s, _ in presets] + [presets[0][0].with_block(6, bytes([1, 4 << 3 | 5, 64, 64, 64, 64]))]:
         t = Tone(1, b"x", State((U8 * 275)(*body(st))))
         own = bytes(t.st.b)
         eqs = [k for k in range(14) if lib.tone_category(k, own[18 + k * 6 + 1]) == 4 and own[18 + k * 6]]
         s = State.from_buffer_copy(t.st)
         b = lib.tone_master_eq(ct.byref(s), ct.byref(flat), keep, True)
         if any(own[18 + k * 6 + 1] & 7 >= 4 for k in eqs):                     # its own bands: one set per preset
-            assert b == -1 and rest(s) == rest(t.st)
+            assert b == -1 and rest(s) == rest(t.st) and s.b[126] == 0x7F
+            assert own_bands(lib, t, eq, keep) >= 0                            # 1.3.77 keeps them for each EQ
+            beside += 1
             continue
+        assert own_bands(lib, t, eq, keep) == b and s.b[126] == 0x7F
         placed += 1
         assert b >= 0 and own[18 + b * 6] == 0, "took a block that is in use"
         assert lib.tone_category(b, own[18 + b * 6 + 1]) not in (7, 9), "took a block a button switches"
@@ -380,7 +401,7 @@ def test_master_eq(lib, presets):
             s3.b[18 + k * 6] = 1
         was = rest(s3)
         assert lib.tone_master_eq(ct.byref(s3), ct.byref(eq), 0, True) == -1 and rest(s3) == was
-    assert placed >= 3
+    assert placed >= 3 and beside >= 1
     # the 3-band master EQ of 3.13 and before
     old = Master()
     lib.master_eq_from_old(bytes([64, 64, 64, 42]), ct.byref(old))
@@ -739,7 +760,7 @@ def test_settings_of_the_preset_playing(lib, presets):
         for sounding in (0, 1, 1 << 5 | 1 << 9):              # whatever plays, even unknown
             assert lib.orl_allowed(m, len(m), 1, ct.c_uint16(sounding))
         assert not lib.orl_allowed(m, len(m), 0, ct.c_uint16(1))
-        longer = c.msg(cmd.value, bytes(p[:n]) + b"\0")
+        longer = c.msg(cmd.value, bytes(p[:n]) + b"\x03")      # 0x3B's 36th byte names an EQ block: never an amp
         assert not lib.orl_allowed(longer, len(longer), 2, ct.c_uint16(1))
         assert not lib.orl_allowed(m[:-2] + b"\xF7", len(m) - 1, 2, ct.c_uint16(1))
     for k in (0, 2, 8):                                       # slot writes only (4 and 5 free a unit: harmless)
@@ -753,8 +774,9 @@ def test_settings_of_the_preset_playing(lib, presets):
 
 def test_firmware_versions(lib):
     fw = lambda *v: lib.orl_fw(bytes(v))
-    assert fw(1, 3, 60) == 1 and fw(1, 3, 68) == 2 and fw(1, 3, 73) == 3
-    assert fw(1, 3, 59) == fw(1, 3, 61) == fw(1, 3, 69) == fw(1, 3, 72) == fw(1, 3, 74) == fw(1, 4, 60) == fw(2, 3, 60) == 0
+    assert fw(1, 3, 60) == 1 and fw(1, 3, 68) == 2 and fw(1, 3, 73) == fw(1, 3, 75) == 3 and fw(1, 3, 81) == 4
+    assert fw(1, 3, 59) == fw(1, 3, 61) == fw(1, 3, 69) == fw(1, 3, 72) == fw(1, 3, 74) == 0
+    assert fw(1, 3, 76) == fw(1, 3, 77) == fw(1, 3, 80) == fw(1, 3, 82) == fw(1, 4, 60) == fw(2, 3, 60) == 0
 
 
 def test_meters_68(lib):
@@ -803,14 +825,47 @@ def test_73_layout_reads_into_the_library_layout(lib, presets):
             assert lib.orl_parse_state(bad, len(bad), ct.byref(s), None) == 2, i
 
 
+# ---- firmware 1.3.81 (OpenRig v1.5.20-rc.1)
+
+def test_81_layout_reads_into_the_library_layout(lib, presets):
+    r = random.Random(5)
+    base = presets[0][0]
+    kinds = set()
+    for i in range(400):
+        st = rnd_state(r, base) if i else base
+        st = st.replace(order=bytes(r.sample(range(14), 14)))
+        x = st.with_extras().with_81()
+        eqs = x.eq_blocks()
+        dyn = r.randrange(11 - len(eqs))
+        bands = {b: bytes(r.randrange(128) for _ in range(32)) for b in eqs}
+        if i % 3 == 0:                                        # all the same: nothing is lost
+            bands = {b: bytes(st["eq_ext"]) for b in eqs}
+        x = x.replace(rev_ext=b"\x02", dyneq_blocks=bytes([dyn]) + bytes(r.randrange(128) for _ in range(33 * dyn)),
+                      eq_blocks=bytes([len(eqs)]) + b"".join(bytes([b]) + bands[b] for b in eqs))
+        reply = bytes(c.HEADER) + b"\x63" + b"".join(x[k] for k, _ in c.layout(x)) + b"\xF7"
+        assert len(reply) == 339 + 33 * (dyn + len(eqs)) <= 669
+        s, used = State((U8 * 275)(*body(st))), ct.c_uint(99)
+        assert [b for b in range(14) if lib.orl_band_eq(ct.byref(s), b)] == eqs
+        assert lib.orl_parse_state(reply, len(reply), ct.byref(s), ct.byref(used)) == 1, i
+        first = next((b for b in st["order"] if b in eqs), None)           # the first in the chain is the sound's
+        assert bytes(s.b) == lib_body(st.replace(eq_ext=bands[first]) if eqs else st, 0, 0, 2), i
+        differ = len(set(bands.values())) > 1
+        assert used.value == extras_used(x) | (8 if differ else 0), i
+        kinds.add((min(len(eqs), 2), differ))
+        at = 5 + 325 + 33 * dyn
+        for bad in (reply[:at] + bytes([len(eqs) + 1]) + reply[at + 1:], reply[:-1] + b"\x00\xF7"):
+            assert lib.orl_parse_state(bad, len(bad), ct.byref(s), None) == 2, i
+    assert kinds == {(0, False), (1, False), (2, False), (2, True)}
+
+
 def test_long_replies_come_through_usb(lib):
-    """1.3.73's longest reply, 668 bytes, through orl_usb_pack and orl_usb_unpack."""
+    """1.3.81's longest reply, 669 bytes, through orl_usb_pack and orl_usb_unpack."""
     class Rx(ct.Structure):
         _fields_ = [("buf", U8 * 700), ("len", ct.c_size_t), ("open", ct.c_bool)]
     got = []
     cb = ct.CFUNCTYPE(None, ct.POINTER(U8), ct.c_size_t, ct.c_void_p)(lambda m, n, _: got.append(bytes(m[:n])))
     lib.orl_usb_pack.restype = ct.c_size_t
-    for n in (336, 404, 668, 701):
+    for n in (336, 404, 668, 669, 701):
         m = bytes(c.HEADER) + b"\x63" + bytes(i % 128 for i in range(n - 6)) + b"\xF7"
         packets = (U8 * 1000)()
         k = lib.orl_usb_pack(m, ct.c_size_t(n), packets, ct.c_size_t(1000))

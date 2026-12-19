@@ -36,6 +36,37 @@ static int dyneq_blocks_73(const uint8_t *b, size_t n)
     return count <= ORL_DYNEQ_MAX && b[ORL_ST73_DYNEQ_N] == count ? (int)count : -1;
 }
 
+bool orl_band_eq(const orl_state_t *s, int b)            // dsp_block_is_multiband_eq in OpenRig's dsp.c
+{
+    if (b == 3 || b == 4 || b >= 12) return false;
+    const uint8_t model = orl_fx_c(s, b)[1], cat = model >> 3 & 0x0F;
+    return (cat == 4 || (cat == 0 && b == 5)) && (model & 7) >= 4;
+}
+
+// 1.3.81: where the list of band EQ blocks starts (its count) in a reply of `n` bytes, or 0
+static size_t band_list_81(const uint8_t *b, size_t n)
+{
+    if (n < ORL_STATE_LEN_81 || b[ORL_ST73_DYNEQ_N] > ORL_DYNEQ_MAX) return 0;
+    const size_t at = ORL_ST73_DYNEQ + 33u * b[ORL_ST73_DYNEQ_N];
+    return at < n && b[at] <= ORL_DYNEQ_MAX && at + 1 + 33u * b[at] + 7 == n ? at : 0;
+}
+
+// The library keeps one set of bands for all band EQs: the first one's in the chain. A preset sent to the
+// pedal but not saved there can still have older ones in its own place for them.
+static unsigned take_bands_81(const uint8_t *list, orl_state_t *out)
+{
+    const uint8_t *first = NULL;
+    for (int i = 0; i < ORL_BLOCKS && !first; i++) {
+        const uint8_t blk = out->b[ORL_ST_ORDER + i];
+        if (blk >= ORL_BLOCKS || !orl_band_eq(out, blk)) continue;
+        for (int k = 0; k < list[0] && !first; k++) if (list[1 + k * 33] == blk) first = list + 2 + k * 33;
+    }
+    if (!first) return 0;
+    memcpy(out->b + ORL_ST_EQ_EXT, first, 32);
+    for (int k = 0; k < list[0]; k++) if (memcmp(list + 2 + k * 33, first, 32) != 0) return ORL_EXTRA_EQ_BANDS;
+    return 0;
+}
+
 orl_slot_kind_t orl_parse_state(const uint8_t *m, size_t len, orl_state_t *out, unsigned *extras)
 {
     if (extras) *extras = 0;
@@ -44,21 +75,27 @@ orl_slot_kind_t orl_parse_state(const uint8_t *m, size_t len, orl_state_t *out, 
     const uint8_t *b = m + 5;
     const size_t n = len - 6;
     const int dyneq = dyneq_blocks_73(b, n);
+    const size_t bands = band_list_81(b, n);                 // no length can be both
     size_t scalars;
     if (n == ORL_STATE_LEN) scalars = ORL_ST_SCALARS;
     else if (n == ORL_STATE_LEN_68) scalars = ORL_ST68_SCALARS;
     else if (dyneq >= 0) scalars = ORL_ST73_DYNEQ + (size_t)dyneq * 33;
+    else if (bands) scalars = bands + 1 + 33u * b[bands];
     else return ORL_SLOT_UNKNOWN_LAYOUT;
     memcpy(out->b, b, ORL_ST_SCALARS);
     memcpy(out->b + ORL_ST_SCALARS, b + scalars, 7);
     out->b[ORL_ST_LIB_MARK] = ORL_LIB_MARK;
     out->b[ORL_ST_DUCK] = out->b[ORL_ST_MOTION] = out->b[ORL_ST_REV_EXT] = 0;
-    if (n != ORL_STATE_LEN) {                        // 1.3.68 and 1.3.73 alike up to the scalars of 1.3.68
+    if (n != ORL_STATE_LEN) {                        // all later ones alike up to the scalars of 1.3.68
         out->b[ORL_ST_DUCK] = b[ORL_ST68_DUCK];
         out->b[ORL_ST_MOTION] = b[ORL_ST68_MOTION];
         if (extras) *extras = extras_68(b);
     }
-    if (dyneq >= 0) out->b[ORL_ST_REV_EXT] = b[ORL_ST73_REV_EXT] & 0x0F;
+    if (dyneq >= 0 || bands) out->b[ORL_ST_REV_EXT] = b[ORL_ST73_REV_EXT] & 0x0F;
+    if (bands) {
+        const unsigned x = take_bands_81(b + bands, out);
+        if (extras) *extras |= x;
+    }
     return ORL_SLOT_FILLED;
 }
 
@@ -173,6 +210,17 @@ size_t orl_eq_cut_msg(const orl_state_t *s, uint8_t slot, uint8_t *cmd, uint8_t 
     p[0] = slot, p[1] = blk, p[2] = s->b[ORL_ST_CUT_LO] & 0x7F, p[3] = s->b[ORL_ST_CUT_HI] & 0x7F;
     p[4] = s->b[ORL_ST_CUT_SLOPES] & 0x0F;
     return 5;
+}
+
+size_t orl_eq_bands_msg(const orl_state_t *s, uint8_t slot, uint8_t block, const uint8_t bands[32],
+                        uint8_t *cmd, uint8_t *p, uint8_t *ack)
+{
+    *cmd = 0x3B, *ack = 0x7B;
+    p[0] = slot;
+    size_t n = put(p, 1, bands, 32);
+    n = put(p, n, s->b + ORL_ST_EQ_CUT, 2);                  // the pedal takes them for block 5 only
+    p[n++] = block;
+    return n;
 }
 
 bool orl_parse_assets(const uint8_t *m, size_t len, orl_asset_t out[ORL_KINDS])
