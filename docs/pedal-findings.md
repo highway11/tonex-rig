@@ -203,7 +203,7 @@ command and effect lists (`sysex-catalog.json`).
 
 | Change | Effect on 3.15.1 | 3.16 |
 |---|---|---|
-| Ping (`0x41`) 24 -> 43 bytes (1.3.75: board and chip number), 44 (1.3.81: temperature). Bytes 5 to 22 as before | Takes 24 only: never connects | Takes 24 or more |
+| Ping (`0x41`) 24 -> 43 bytes (1.3.75: board and chip number), 44 (1.3.81: the processor's temperature in °C, byte 42, 127 = can't tell; shown on the web page since 3.18). Bytes 5 to 22 as before | Takes 24 only: never connects | Takes 24 or more |
 | Versions 1.3.75, 1.3.81 | Unknown: songs are off | Knows both; 1.3.74 and 1.3.76 to 1.3.80 stay unknown |
 | 1.3.77: each graphic or parametric EQ block has bands of its own. In `0x63` and `0x73`: `<n>` and n x (`<block>` + 32 bytes), after the Dynamic EQ list and before the scalars. 339 + 33 x (Dynamic + band EQ blocks) bytes, up to 669 | Every preset an unknown layout | Reads it. 3.16 kept only the first band EQ's in the chain; 3.17 keeps them all (below) |
 | `0x3B` takes a 36th byte, a block: the bands of that EQ alone (cuts only with block 5). Without it: every block's, and each block's own is dropped | None | Used for the master EQ |

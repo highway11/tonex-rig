@@ -133,6 +133,7 @@ bool orl_parse_ping(const uint8_t *m, size_t len, orl_ping_t *out)
     out->cpu = m[9];
     out->filled = (uint16_t)(m[10] | (m[11] << 7) | (m[12] << 14));
     out->installed = m[22] == 1;
+    out->temp = len >= 44 && m[42] < 127 ? m[42] : 0;        // 127: the pedal can't tell
     return true;
 }
 

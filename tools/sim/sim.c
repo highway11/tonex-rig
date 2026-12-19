@@ -203,6 +203,7 @@ static void plug(void)                   // power on: RAM is what flash holds
     s_status.link = ORL_READY;
     s_status.ping.fw[0] = 1, s_status.ping.fw[1] = 3, s_status.ping.fw[2] = s_fw81 ? 81 : s_fw73 ? 73 : s_fw68 ? 68 : 60;
     s_status.ping.cpu = 81;
+    s_status.ping.temp = s_fw81 ? 48 : 0;
     s_status.params = (orl_params_t){ true, 80, true };
     ReleaseSemaphore(s_pm, 1, 0);
 }
@@ -682,6 +683,7 @@ static void own_eqs(void)
     check_edit("three EQs", &t);
     char *js = stage_now();
     CHECK(js && strstr(js, s_fw81 ? "\"eqFits\":true" : "\"eqFits\":false"), "does the master EQ fit? %s", js);
+    CHECK(js && strstr(js, s_fw81 ? "\"temp\":48," : "\"temp\":0,"), "the pedal's temperature: %s", js);
     free(js);
     const orl_state_t now = played(&t);
     if (s_fw81) {

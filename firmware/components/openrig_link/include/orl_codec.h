@@ -53,6 +53,7 @@ typedef struct {
     uint8_t  fw[3];
     uint8_t  active;             // slot playing, 0-15
     uint8_t  cpu;                // percent
+    uint8_t  temp;               // of the processor in degrees C (1.3.81 on), 0 = not known
     uint16_t filled;             // bit n = slot n holds a preset
     bool     installed;          // running from flash, not a RAM test
 } orl_ping_t;

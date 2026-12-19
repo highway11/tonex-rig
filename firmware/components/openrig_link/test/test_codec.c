@@ -123,15 +123,17 @@ int main(void)
     uint8_t ping[24] = { 0xF0, 0x7D, 0x4E, 0x32, 0x41, 1, 3, 16, 0, 81, 0x1F, 0, 2, 64, 64, 64, 64, 52, 0, 0, 0,
                          60, 0, 0xF7 };
     orl_ping_t g;
-    CHECK(orl_parse_ping(ping, 24, &g) && g.fw[2] == 60 && g.cpu == 81 && g.filled == 0x801F && !g.installed);
+    CHECK(orl_parse_ping(ping, 24, &g) && g.fw[2] == 60 && g.cpu == 81 && g.filled == 0x801F && !g.installed && g.temp == 0);
     CHECK(!orl_parse_ping(ping, 23, &g));
     // 1.3.75 and 1.3.81 add the board, the chip's number and the temperature to the end
     uint8_t longer[44] = { 0 };
     memcpy(longer, ping, 23);
     longer[21] = 81, longer[42] = 45, longer[43] = 0xF7;
-    CHECK(orl_parse_ping(longer, 44, &g) && orl_fw(g.fw) == ORL_FW_81 && g.cpu == 81 && g.filled == 0x801F);
+    CHECK(orl_parse_ping(longer, 44, &g) && orl_fw(g.fw) == ORL_FW_81 && g.cpu == 81 && g.filled == 0x801F && g.temp == 45);
+    longer[42] = 127;                                        // it can't tell
+    CHECK(orl_parse_ping(longer, 44, &g) && g.temp == 0);
     longer[21] = 75, longer[42] = 0xF7;
-    CHECK(orl_parse_ping(longer, 43, &g) && orl_fw(g.fw) == ORL_FW_73);
+    CHECK(orl_parse_ping(longer, 43, &g) && orl_fw(g.fw) == ORL_FW_73 && g.temp == 0);
 
     // 1.3.77: one EQ block's bands, live or to a silent slot; only an effect block's
     for (int a = 0; a < 128; a++) {

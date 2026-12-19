@@ -1173,6 +1173,20 @@ def test_wide_eq(wide):
     assert all(heard(page)[151 + i * 3 + 1] == 64 for i in range(10))
 
 
+def test_wide_temperature(wide):
+    page = wide
+    pick(page, "Lead Boost")
+    heard_line = page.locator("#heard")
+    expect(heard_line).to_have_text("You hear this sound. CPU 81%")         # firmware before 1.3.81 doesn't tell
+    for c, look in ((48, ""), (74, ""), (75, "warn"), (84, "warn"), (85, "hot")):
+        dev.S["temp"] = c
+        expect(heard_line).to_have_text(f"You hear this sound. CPU 81%, {c} °C")
+        expect(page.locator("#temp")).to_have_class(look)
+    page.screenshot(path=OUT / "wide_temperature.png")
+    dev.S["temp"] = 0
+    expect(heard_line).to_have_text("You hear this sound. CPU 81%")
+
+
 def test_tidy_as_the_controller(page):
     r = random.Random(8)
     states = []

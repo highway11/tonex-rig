@@ -797,6 +797,7 @@ char *stage_now(void)
     orl_status_t link;
     orl_get_status(&link);
     cJSON_AddNumberToObject(o, "cpu", link.link == ORL_READY ? link.ping.cpu : 0);
+    cJSON_AddNumberToObject(o, "temp", link.link == ORL_READY ? link.ping.temp : 0);     // degrees C, 0 = not known
     char fw[16] = "";                                    // the pedal's firmware, "" while not connected
     if (link.link == ORL_READY) snprintf(fw, sizeof(fw), "%d.%d.%d", link.ping.fw[0], link.ping.fw[1], link.ping.fw[2]);
     cJSON_AddStringToObject(o, "pedal", fw);

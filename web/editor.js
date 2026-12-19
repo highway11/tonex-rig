@@ -259,7 +259,7 @@ let barBox;
 function bar() {                             // updated without redrawing the sliders
   if (!barBox || !ed) return;
   const n = usedBy(ed.id), dirty = !same(ed.saved, snapshot());
-  const listen = [h('span', {className: 'small grow', id: 'heard'}, heardText()),
+  const listen = [h('span', {className: 'small grow', id: 'heard'}, heardNow()),
       !ed.hear && btn('Hear it', () => { ed.hear = true; ed.compare = false; send(); render(); }),
       btn(ed.compare ? 'Hearing: before' : 'Hearing: edited', () => { ed.compare = !ed.compare; ed.hear = true; send(); bar(); }, ed.compare ? 'warn' : '', 'Compare with the saved sound', !dirty),
       btn('Undo', undo, '', 'Undo', !ed.undo.length),
@@ -271,13 +271,17 @@ function bar() {                             // updated without redrawing the sl
   markSide();
 }
 const heardText = () => `${ed.hear ? 'You hear this sound' : 'The pedal plays the song\'s part'}${now.cpu ? `. CPU ${now.cpu}%` : ''}`;
+function heardNow() {                        // with the pedal's temperature (firmware 1.3.81 on), coloured as in OpenRig
+  const t = now.temp, hot = t >= 85 ? 'hot' : t >= 75 ? 'warn' : '';
+  return [heardText(), t ? ', ' : '', t ? h('span', {id: 'temp', className: hot, title: 'How hot the pedal\'s processor is: orange from 75 °C, red from 85 °C'}, `${t} °C`) : ''];
+}
 function editorNow() {                       // after each look at the controller
   deskNow();
   tempoNow();
   tapsNow();
   if (!ed || sending) return;
   const hears = now.edit === ed.id;
-  if (hears !== ed.hear && !again) { ed.hear = hears; bar(); } else if ($('#heard')) $('#heard').textContent = heardText();
+  if (hears !== ed.hear && !again) { ed.hear = hears; bar(); } else if ($('#heard')) $('#heard').replaceChildren(...heardNow());
 }
 
 // ---- the tempo it is heard at: the playing song's, or one set here until another song starts.

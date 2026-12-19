@@ -55,7 +55,7 @@ def reset():                                              # captures: hash, name
                 captures.setdefault(key, [key, raw[at + 7:at + 31].split(b"\0")[0].decode(), n, None, 0])
             t["a"].append(key)
             at += 31 + n
-    S.update(rev=1, tones=tones, lib=json.loads((LIB / "starter.json").read_text(encoding="utf-8")), set=0, pos=0,
+    S.update(rev=1, temp=0, tones=tones, lib=json.loads((LIB / "starter.json").read_text(encoding="utf-8")), set=0, pos=0,
              part=0, build="aaaaaaaa", restored={}, trial=0, away=0, home="", bad_update=False, captures=captures, edit=None, sent=0, data={},
              eq=MASTER_FLAT, eq_on=True, eq_block=10, fits=True, levels=None, asked=0, spectrum=None, spec_block=-1, tempo=None, pedal="1.3.73",
              volume=64, loud=None, loud_asked=[], loud_n=0,
@@ -167,7 +167,7 @@ class Handler(BaseHTTPRequestHandler):
         s = self.playing()
         own = S["tempo"] if S["tempo"] and s and S["tempo"][0] == s["id"] else None     # stage_tempo: until the song changes
         self.reply({"rev": S["rev"], "set": S["set"], "pos": S["pos"], "song": s["id"] if s else 0,
-                    "part": S["part"], "note": "Pedal CPU 81%", "cpu": 81, "bpm": own[1] if own else s["bpm"] if s else 0,
+                    "part": S["part"], "note": "Pedal CPU 81%", "cpu": 81, "temp": S["temp"], "bpm": own[1] if own else s["bpm"] if s else 0,
                     "tempo": "set" if own else "song",
                     "edit": S["edit"]["id"] if S["edit"] and S["edit"]["hear"] else 0, "eq": S["eq"], "eqFits": S["fits"], "eqOn": S["eq_on"], "eqBlock": S["eq_block"] if S["fits"] else -1,
                     "pedal": S["pedal"], "volume": S["volume"]})
