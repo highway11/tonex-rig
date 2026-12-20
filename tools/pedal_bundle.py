@@ -6,6 +6,7 @@ Web page: More > Pedal test firmware.
 
     python tools/pedal_bundle.py                 # bundle the fork's last build
     python tools/pedal_bundle.py --build         # build it first (build_and_boot.py --build-only)
+    python tools/pedal_bundle.py --bin X.bin --label "..."   # another build, e.g. an official one (X.cold.bin beside it)
 
 The fork (C:\\projects\\openrig-tonex-one) decides what goes where: its build_and_boot.py lists the
 addresses, and this tool writes them in the order its boot() does. The file (firmware/components/
@@ -83,12 +84,15 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--fork", default=r"C:\projects\openrig-tonex-one", help="the OpenRig fork's folder")
     ap.add_argument("--build", action="store_true", help="build the firmware first")
+    ap.add_argument("--bin", help="bundle this build instead (its .cold.bin beside it); give --label too")
     ap.add_argument("--label", help="what the controller shows (default: version, branch, commit)")
     ap.add_argument("-o", "--out", help="where to write it (default: the fork's fw/build folder)")
     a = ap.parse_args()
 
     fw, bb = load_fork(a.fork)
-    bin_path = fw / "build/tonex_nam_a2.bin"
+    bin_path = Path(a.bin) if a.bin else fw / "build/tonex_nam_a2.bin"
+    if a.bin and (a.build or not a.label):
+        raise SystemExit("--bin needs --label, and isn't built")
     if a.build:
         subprocess.run([sys.executable, "build_and_boot.py", "--build-only"], cwd=fw, check=True)
     if not bin_path.exists():
