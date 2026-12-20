@@ -244,7 +244,7 @@ static void open_sounds(void)
 // ---- editing a button
 
 static const uint8_t EFFECTS[] = { FX_DELAY, FX_REVERB, FX_MOD1, FX_MOD2, FX_DRIVE, FX_BOOST, FX_PITCH, FX_FILTER,
-                                   FX_COMP, FX_EQ, FX_FREEZE, FX_FEEDBACK };
+                                   FX_COMP, FX_EQ, FX_FREEZE, FX_FEEDBACK, FX_EXT };
 
 static void on_job(lv_event_t *e)        // data = type << 8 | arg, or -1 for the standard layout
 {

@@ -1,10 +1,11 @@
 // Settings outside a block's four knobs, kept in the sound's state (orl_preset.h): the 4-tap
 // delay's own taps, the delays' and reverbs' wet cuts, Kill Dry and ducking, the gate's key, the
 // EQs' bands and cuts, the Freeze's motion and the Shimmer Plate's interval. Most of them are one
-// per sound, not one per block; each EQ has its own bands and cuts.
+// per sound, not one per block; each EQ has its own bands and cuts. At the end what pedal firmware 1.4.1
+// added: each block's output level and further settings, and two switches for the sound.
 
-Object.assign(AT, {eqExt: 151, eqCut: 195, rev: 197, tone: 202, mark: 207, mtap: 208, duck: 266, motion: 267, eqOwn: 275});
-const EQ_OWN = 35, STATE = AT.eqOwn + 12 * EQ_OWN, CUT_SET = 0x40;   // each block's 32 bytes of bands, low cut, high cut, slopes
+Object.assign(AT, {eqExt: 151, eqCut: 195, rev: 197, tone: 202, mark: 207, mtap: 208, duck: 266, motion: 267, eqOwn: 275, fxx: 695, vol: 697, ext: 711});
+const EQ_OWN = 35, STATE = 767, CUT_SET = 0x40;   // each block's 32 bytes of bands, low cut, high cut, slopes
 const LIB_MARK = 3;
 const KILL_DRY = 1, GATE_KEY = 2, LO_SLOPE = 2, HI_SLOPE = 4;     // fx_tone flags: bits, and where the slopes start
 const DIVQ = [0, 1, 0.75, 0.5, 1 / 3, 2, 0.25];                    // SYNC, in quarter notes
@@ -30,8 +31,82 @@ function tidyEqs(old) {
     if (!bandEq(st, b) || own.every((x, i) => x === ext[i])) own.fill(0);
     if (eqModel(st, b) < 0 || b === 5 || !(c[2] & CUT_SET) || (c[0] === 0 && c[1] === 127)) c.fill(0);
   }
+  st[AT.fxx] &= LOG_MIX | UNITY;
+  st[AT.fxx + 1] &= 1;                      // the looper before the chain: no control for it here, kept as it came
+  for (let b = 0; b < 14; b++) {
+    if (st[AT.vol + b] === 64) st[AT.vol + b] = 0;
+    st.fill(0, AT.ext + b * 4 + further(b, st[AT.fx + b * 6 + 1]).length, AT.ext + b * 4 + 4);
+  }
   return st;
 }
+// ---- pedal firmware 1.4.1 (OpenRig 1.6)
+
+const LOG_MIX = 1, UNITY = 2;                // bits of the sound's switches
+const has14 = () => pedalAtLeast(1, 4, 1);
+const isNew = model => { const cat = model >> 3, m = model & 7; return (cat === 7 && m > 5) || (cat === 12 && m > 1) || (cat === 13 && m > 2) || (cat === 15 && m > 0); };
+const isLofi = model => (model >> 3 & 15) === 15 && (model & 7) === 3;
+// An effect's settings beyond its four knobs: [name, what 0 stands for, how to show it or the choices, hover]. A row of
+// choices stores 0, 1, 2...; a slider whose 0 stands for something else starts at 1.
+const SHAPE = [['Shape', 64, v => v < 43 ? 'Triangle' : v < 85 ? 'Sine' : 'Square', 'The shape of the tremolo\'s movement, from triangle through sine to square']];
+const BODY = [['Body chamber', 64, v => percent(v), 'How big the guitar\'s body sounds']];
+const FURTHER = {
+  '7/3': SHAPE, '7/4': SHAPE,
+  '7/6': [['Attack', 64, v => percent(v), 'How hard each slice starts and stops: low is smooth, high is sharp']],
+  '12/2': [['Curve', 0, ['Violin', 'Straight', 'S-curve'], 'How the note swells in']],
+  '12/3': [['Grab', 0, ['Every attack', 'Always, slipping', 'While Freeze is held'], 'When it catches a piece of what you play']],
+  '13/3': [['Clock jitter', 0, v => percent(v), 'Unsteadiness of the converter: more grit']],
+  '13/4': [['Hiss and crackle', 0, v => percent(v), ''], ['Tape', 0, ['Studio', 'Warm cassette', 'Worn VHS'], 'What the tape and the machine are like']],
+  '13/5': [['What sags', 0, ['Voltage', 'Filter', 'Fuzz and gate'], 'What a hard note pulls down']],
+  '15/1': [['Bigness', 64, v => percent(v), 'The size of the space']],
+  '15/2': [['Voicing', 0, ['kCyberCity Neon', 'kRockstar Hall'], '']],
+  '15/3': [['Pitch interval', 64, v => { const st = Math.round((v - 64) * 12 / 63); return (st > 0 ? '+' : '') + st + ' st'; }, 'How far the Pitch glitches jump'],
+    ['Degradation', 0, v => percent(v), 'Flutter and lost bits in the repeats']],
+  '15/4': [['Pre-delay', 0, v => Math.floor(v * 120 / 127) + ' ms', 'How long until the reverb starts']],
+  '15/5': [['Chord', 0, ['Fifths', 'Major', 'Minor', 'Sus4', 'Octaves', 'Whole tones'], 'What the strings are tuned to, from the root note']],
+  '15/6': [['Loop', 0, ['Warm tape', 'Inverted, hollow', 'Resonant chaos'], 'What the sound goes through on each pass']],
+};
+function further(b, model) {
+  if (isAmp(b) || isCab(b)) return [];
+  const cat = catOf(b, model);
+  return cat === 11 ? BODY : FURTHER[cat + '/' + (model & 7)] || [];
+}
+function from1(slide) { slide.querySelector('input').min = 1; return slide; }
+function furtherRows(b) {
+  const model = catOf(b, fx(b)[1]) << 3 | fx(b)[1] & 7, at = AT.ext + b * 4, fresh = isNew(model), ok = has14(), lost = [];
+  const rows = further(b, fx(b)[1]).map(([name, usual, show, hover], i) => {
+    if (!ok && !fresh && !ed.st[at + i]) return null;        // an older pedal: only what is set already
+    if (!ok && !fresh) lost.push(name);
+    const set = v => { ed.st[at + i] = v; };
+    const row = Array.isArray(show) ? choice(name, show.map((t, v) => [v, t, hover]), ed.st[at + i], v => change(() => set(v))) : slider(name, ed.st[at + i] || usual, show, set);
+    if (hover) row.title = hover;
+    return usual ? from1(row) : row;
+  });
+  const cat = model >> 3, m = model & 7;
+  const flag = (bit, name, hover) => {
+    if (!ok && !(ed.st[AT.fxx] & bit)) return;
+    if (!ok) lost.push(name);
+    const row = check(name, !!(ed.st[AT.fxx] & bit), on => { ed.st[AT.fxx] = ed.st[AT.fxx] & ~bit | (on ? bit : 0); });
+    row.title = hover;
+    rows.push(row);
+  };
+  if (cat === 9 || cat === 10 || (cat === 15 && m >= 1 && m <= 4)) {
+    flag(LOG_MIX, 'Fine Mix (log taper)', 'Mix goes up like a volume knob, with much finer steps at the low end. The same number is quieter than without it. One switch for every delay and reverb in this sound');
+  }
+  if (cat === 3 || (cat === 13 && m < 3)) {
+    flag(UNITY, 'Unity level', 'Level (or Volume) at half gives back about the loudness that came in. One switch for every drive and boost in this sound');
+  }
+  if (ok || ed.st[AT.vol + b]) {
+    if (!ok) lost.push('Output level');
+    const row = slider('Output level', ed.st[AT.vol + b] || 64, outDb, v => { ed.st[AT.vol + b] = v === 64 ? 0 : v; });
+    row.title = 'This block\'s level while it is on, -18 to +12 dB: to match it with the sound when it is off';
+    rows.push(from1(row));
+  }
+  if (!ok && fresh) rows.unshift(h('p', {className: 'warn'}, `The pedal has firmware ${now.pedal}: it leaves this effect out until it gets 1.4.1 or later (OpenRig 1.6).`));
+  if (lost.length) rows.push(h('p', {className: 'warn'}, `The pedal has firmware ${now.pedal}: until it gets 1.4.1 or later (OpenRig 1.6) it plays this without ${lost.join(', ')}.`));
+  return rows.filter(Boolean);
+}
+const outDb = v => v === 64 ? '0 dB' : signed((v - 64) * (v < 64 ? 18 : 12) / 63, 1) + ' dB';
+
 function libLayout(st) {                     // orl_lib_layout: a sound kept before 3.9 (mark 2) or 3.7
   if (st[AT.mark] !== LIB_MARK) {
     if (st[AT.mark] !== 2) st[AT.duck] = st[AT.motion] = 0;
@@ -69,6 +144,7 @@ function choice(title, items, value, set) {  // items: [value, text, hover]
 // block that is no longer a 4-tap delay lets go of its taps.
 function retyped(b, model) {
   const cat = model >> 3, m = model & 7;
+  ed.st.fill(0, AT.ext + b * 4, AT.ext + b * 4 + 4);
   if (cat !== 4) ed.st.fill(0, AT.eqOwn + b * EQ_OWN, AT.eqOwn + (b + 1) * EQ_OWN);
   else if (m >= 4 && untouched(b)) {
     const s = eqStart(START[m]), e = eqExt(b);
@@ -77,16 +153,16 @@ function retyped(b, model) {
   if (!(cat === 9 && m === 6) && unitOf(b) >= 0) clearUnit(unitOf(b));
 }
 
-function extras(b) {
+const extras = b => isAmp(b) || isCab(b) ? [] : [...kindExtras(b), ...furtherRows(b)];
+function kindExtras(b) {
   const cat = catOf(b, fx(b)[1]);
-  if (isAmp(b) || isCab(b)) return [];
   if (cat === 9) return delayExtras(b);
   if (cat === 10) return reverbExtras(b);
   if (cat === 1) return [choice('Opens on', [[0, 'What reaches it', 'The level right where the gate sits in the chain'],
     [GATE_KEY, 'Guitar in', 'The clean guitar input, before the chain (gating after the amp, like a 4-cable rig)']],
   ed.st[toneAt(4)] & GATE_KEY, v => change(() => { ed.st[toneAt(4)] = ed.st[toneAt(4)] & ~GATE_KEY | v; }))];
   if (cat === 4) return eqExtras(b);
-  if (cat === 12) return [freezeMotion()];
+  if (cat === 12 && (fx(b)[1] & 7) < 2) return [freezeMotion()];
   return [];
 }
 

@@ -22,9 +22,9 @@ typedef struct {
 
 // Effect categories, numbered as OpenRig does.
 enum { FX_COMP = 2, FX_DRIVE = 3, FX_EQ = 4, FX_FILTER = 5, FX_MOD1 = 6, FX_MOD2 = 7, FX_PITCH = 8, FX_DELAY = 9,
-       FX_REVERB = 10, FX_ACOUSTIC = 11, FX_FREEZE = 12, FX_BOOST = 13, FX_FEEDBACK = 14, FX_DYNEQ = 15, FX_AMP = 32, FX_CAB = 33, FX_CATS };
+       FX_REVERB = 10, FX_ACOUSTIC = 11, FX_FREEZE = 12, FX_BOOST = 13, FX_FEEDBACK = 14, FX_EXT = 15, FX_AMP = 32, FX_CAB = 33, FX_CATS };
 
-uint8_t tone_category(int block, uint8_t model);          // 0 for amps and cabs
+#define tone_category orl_category                        // 0 for amps and cabs
 const char *fx_category_name(uint8_t cat);
 const char *fx_model_name(uint8_t cat, uint8_t model);    // "?" when unknown. model without its category bits
 const char *fx_param_name(uint8_t cat, uint8_t model, int i);     // i 0-3; NULL when unused or unknown
@@ -85,6 +85,10 @@ typedef enum { EQ_SHARED, EQ_OWN_CUTS, EQ_OWN_BANDS } eq_own_t;
 // Leaves what this pedal can keep of what each EQ has of its own. With shared bands all play those of the
 // first one in the chain that is on.
 void tone_eq_fit(orl_state_t *st, eq_own_t own);
+// What came with pedal firmware 1.4.0, out of a state for an older pedal: the new effects are off there, as a
+// flat EQ (so no button brings anything up in their place), and the further settings are gone. Before tone_eq_fit.
+void tone_fx_fit(orl_state_t *st, bool new_fx);
+bool tone_new_fx(int block, uint8_t model);               // an effect that came with 1.4.0
 // Places it, after tone_eq_fit. `keep`: categories (bits) the song's buttons can switch on. Returns that
 // block, or -1 when there is no room and nothing was changed.
 int tone_master_eq(orl_state_t *st, const master_eq_t *eq, uint16_t keep, eq_own_t own);
@@ -95,8 +99,8 @@ int tone_master_eq(orl_state_t *st, const master_eq_t *eq, uint16_t keep, eq_own
 void tone_knobs_in(orl_state_t *st);
 void tone_knobs_out(orl_state_t *st);
 
-// Whether the pedal can play this: known effects, at most 2 each of Delay, Reverb, Pitch, Mod 1 and
-// Rotary and 1 Audio Freeze, Feedbacker and Acoustic Sim, a complete chain, values up to 127.
+// Whether the pedal can play this: known effects, at most 2 each of Delay, Reverb, Pitch, Mod 1, Rotary and
+// 1.4.0's larger ones and 1 Audio Freeze, Feedbacker and Acoustic Sim, a complete chain, values up to 127.
 bool tone_ok(const orl_state_t *st);
 
 uint64_t tone_hash(uint64_t h, const void *d, size_t n);  // FNV-1a; start with TONE_HASH_START
@@ -104,6 +108,6 @@ uint64_t tone_hash(uint64_t h, const void *d, size_t n);  // FNV-1a; start with 
 uint64_t tone_key(const tone_t *t, const orl_state_t *resolved);   // same key = same sound; never 0
 // Same base = the same but for what can be changed while it plays: on/off and the four settings of
 // each block, the levels, pans, blend and crossover of the two paths, the EQ bands and cuts, the
-// delay and reverb settings of the whole preset (cuts, kill dry, ducking, Shimmer Plate interval...)
-// and the 4-tap taps.
+// delay and reverb settings of the whole preset (cuts, kill dry, ducking, Shimmer Plate interval...),
+// the 4-tap taps and all that 1.4.0 added (ORL_ST_FXX).
 uint64_t tone_base(const tone_t *t, const orl_state_t *resolved);

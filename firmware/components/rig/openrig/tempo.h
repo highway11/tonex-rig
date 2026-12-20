@@ -95,15 +95,16 @@ static inline float tempo_div_hz(uint8_t div, uint16_t bpm_x10) {
 
 /* ---- Which p0 gives that time or rate ---- */
 
-/* What follows the tempo: a Delay's Time (ms), a Mod's or a Mod 2's Rate (Hz). */
-enum { TEMPO_KIND_NONE = 0, TEMPO_KIND_DELAY, TEMPO_KIND_MOD, TEMPO_KIND_MOD2 };
+/* What follows the tempo: a Delay's Time (ms), a Mod's or a Mod 2's Rate (Hz), or Lo-Fi Delay Time (ms). */
+enum { TEMPO_KIND_NONE = 0, TEMPO_KIND_DELAY, TEMPO_KIND_MOD, TEMPO_KIND_MOD2, TEMPO_KIND_LOFI_DELAY };
 
 /* The block's Time / Rate at p0 (fx_curves.h). sdram matters for the Delay only. */
 static inline float tempo_curve(uint8_t kind, uint8_t sub, int sdram, uint8_t p0) {
     switch (kind) {
-    case TEMPO_KIND_DELAY: return fx_curve_delay_ms(sub, p0, sdram);
-    case TEMPO_KIND_MOD:   return fx_curve_mod_hz(sub, p0);
-    default:               return fx_curve_mod2_hz(sub, p0);
+    case TEMPO_KIND_DELAY:      return fx_curve_delay_ms(sub, p0, sdram);
+    case TEMPO_KIND_LOFI_DELAY: return fx_curve_lofi_delay_ms(p0);
+    case TEMPO_KIND_MOD:        return fx_curve_mod_hz(sub, p0);
+    default:                    return fx_curve_mod2_hz(sub, p0);
     }
 }
 
@@ -125,7 +126,8 @@ static inline uint8_t tempo_p0_for(uint8_t kind, uint8_t sub, int sdram, float t
 
 /* The p0 that puts a block of `kind` / sub-model `sub` on `div` at bpm_x10. */
 static inline uint8_t tempo_block_p0(uint8_t kind, uint8_t sub, int sdram, uint8_t div, uint16_t bpm_x10) {
-    float target = (kind == TEMPO_KIND_DELAY) ? tempo_div_ms(div, bpm_x10) : tempo_div_hz(div, bpm_x10);
+    float target = (kind == TEMPO_KIND_DELAY || kind == TEMPO_KIND_LOFI_DELAY)
+                 ? tempo_div_ms(div, bpm_x10) : tempo_div_hz(div, bpm_x10);
     return tempo_p0_for(kind, sub, sdram, target);
 }
 

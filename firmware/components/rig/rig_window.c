@@ -24,7 +24,7 @@ static int rank(uint64_t key, const win_t *need, int n)           // n = not nee
     return n;
 }
 
-bool win_next(const win_t slot[WIN_SLOTS], const win_t *need, int n, uint16_t sounding, int *need_i, int *slot_i)
+bool win_next(const win_t slot[WIN_SLOTS], const win_t *need, int n, uint32_t sounding, int *need_i, int *slot_i)
 {
     int dual = 0, wide = 0;
     for (int s = 0; s < WIN_SLOTS; s++) {

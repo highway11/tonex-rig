@@ -46,7 +46,19 @@ enum {
 #define ORL_CUT_SET    0x40
 #define ORL_CUTS_MAX   3         // blocks the pedal keeps cuts for, besides 5
 enum { ORL_ST_EQ_OWN = ORL_STATE_LEN };
-#define ORL_STATE_FULL (ORL_STATE_LEN + ORL_EQ_BLOCKS * ORL_EQ_OWN)     // 695
+// Then what 1.4.0 added to a preset (its 0x6B messages). All zeros: as before, and so it is kept for a sound
+// that uses none of it.
+enum {
+    ORL_ST_FXX     = ORL_STATE_LEN + ORL_EQ_BLOCKS * ORL_EQ_OWN,     // 695: ORL_FXX_* bits
+    ORL_ST_LOOP_PRE,             // the looper in front of the chain instead of after it
+    ORL_ST_OUT_VOL,              // 14: each block's output level. 0 and 64 = 0 dB, 1 = -18 dB, 127 = +12 dB
+    ORL_ST_EXT_P   = ORL_ST_OUT_VOL + ORL_BLOCKS,                    // 14 x 4: more settings (orl_ext_used). 0 = the usual
+    ORL_STATE_FULL = ORL_ST_EXT_P + ORL_BLOCKS * 4,                  // 767
+};
+enum {                           // the pedal's preset flags
+    ORL_FXX_LOG_MIX = 1,         // the Mix of delays and reverbs goes up like a volume knob
+    ORL_FXX_UNITY   = 2,         // drives and boosts play at about the level they get, with Level at half
+};
 typedef struct { uint8_t b[ORL_STATE_FULL]; } orl_state_t;
 void orl_lib_layout(orl_state_t *s);             // a state from any earlier version into today's layout
 
@@ -58,8 +70,11 @@ bool orl_eq_cut(const orl_state_t *s, int block, uint8_t cut[3]);         // { l
 void orl_eq_set_bands(orl_state_t *s, int block, const uint8_t *bands);   // NULL = the sound's
 void orl_eq_set_cut(orl_state_t *s, int block, const uint8_t *cut);       // NULL = none
 // The sound's bands become those of the first band EQ in the chain, a block has its own only where they
-// differ, and what no EQ uses goes. What every EQ plays stays the same.
+// differ, and what no EQ uses goes. Likewise what no block uses of 1.4.0's settings. What plays stays the same.
 void orl_eq_tidy(orl_state_t *s);
+
+uint8_t orl_category(int block, uint8_t model);          // the effect's, numbered as OpenRig does; 0 for amps and cabs
+int orl_ext_used(int block, uint8_t model);              // how many of its four further settings an effect has
 
 static inline uint8_t *orl_fx(orl_state_t *s, int block) { return s->b + ORL_ST_FX + block * 6; }
 static inline const uint8_t *orl_fx_c(const orl_state_t *s, int block) { return s->b + ORL_ST_FX + block * 6; }
@@ -118,6 +133,14 @@ int orl_parse_eq_cuts(const uint8_t *m, size_t len, uint8_t slot, uint8_t blocks
 size_t orl_clear_eq_cut(uint8_t slot, uint8_t block, uint8_t *cmd, uint8_t *payload, uint8_t *ack);
 // Then a block's own: 0 when it has none.
 size_t orl_eq_cut_msg(const orl_state_t *s, uint8_t slot, uint8_t block, uint8_t *cmd, uint8_t *payload, uint8_t *ack);
+
+// 1.4.0 and later: the part from ORL_ST_FXX, which 0x35 neither carries nor resets. Ask for a preset's with
+// 0x6B <7> <slot> (reply ORL_RX_FXX); then send the messages that aren't 0 bytes long: what differs between
+// the two states, to a slot or with ORL_PLAYING live. Each is answered with ORL_RX_FXX and the slot at 6.
+#define ORL_RX_FXX   0x53
+#define ORL_FXX_MSGS (3 + ORL_BLOCKS)
+bool orl_parse_fxx(const uint8_t *m, size_t len, uint8_t slot, orl_state_t *io);      // as the pedal has it, not tidy
+size_t orl_fxx_msg(const orl_state_t *s, const orl_state_t *was, uint8_t slot, int i, uint8_t *cmd, uint8_t *payload);
 
 // Captures and IRs. kind: 0 amp 1, 1 amp 2, 2 cab 1, 3 cab 2.
 #define ORL_KINDS        4

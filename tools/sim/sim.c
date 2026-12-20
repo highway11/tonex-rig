@@ -112,13 +112,16 @@ void net_on(bool on)
 // x: what firmware 1.3.68 keeps per slot beyond the 1.3.60 layout (its reply bytes 268..322), then
 // 1.3.73's reverb extras and how many Dynamic EQ blocks its reply lists.
 typedef struct { bool filled; orl_state_t st; orl_asset_t a[4]; uint8_t data[4][ORL_ASSET_MAX]; char name[24]; uint8_t x[57];
-                 uint8_t eq[14][33]; } pslot_t;      // eq, 1.3.77's: 1 = the block has bands of its own, then those
+                 uint8_t eq[14][33];                 // 1.3.77's: 1 = the block has bands of its own, then those
+                 uint8_t v16[73]; } pslot_t;         // 1.4.0's as 0x6B <7> sends them: flags (2), looper, 14 levels, 14 x 4
 static pslot_t s_flash[16], s_ram[16];
 static orl_state_t s_live;
 static int s_active, s_old = -1, s_writes, s_selects, s_fail_next, s_live_msgs;
-static bool s_fw68;                      // the pedal runs 1.3.68 or later ("fw68", "fw73" or "fw81" on the command line)
+static bool s_fw68;                      // the pedal runs 1.3.68 or later ("fw68", "fw73", "fw81" or "fw141" on the command line)
 static bool s_fw73;                      // the pedal runs 1.3.73 or later
-static bool s_fw81;                      // the pedal runs 1.3.81
+static bool s_fw81;                      // the pedal runs 1.3.81 or later
+static bool s_fw141;                     // the pedal runs 1.4.1
+static uint8_t s_live_v16[73];
 static uint8_t s_live_eq[14][32];        // 1.3.81: the bands of each block, as they play
 
 // 1.3.68's extra records: as an empty slot has them, and as a preset made in OpenRig 1.5.11 might.
@@ -148,7 +151,7 @@ static bool x_is_neutral(const uint8_t *x) { uint8_t n[57]; x_neutral(n); return
 static uint8_t dyneq_blocks(const orl_state_t *st)       // dsp_block_is_dyneq
 {
     uint8_t n = 0;
-    for (int b = 0; b < ORL_BLOCKS; b++) n += tone_category(b, orl_fx_c(st, b)[1]) == FX_DYNEQ;
+    for (int b = 0; b < ORL_BLOCKS; b++) n += tone_category(b, orl_fx_c(st, b)[1]) == FX_EXT && (orl_fx_c(st, b)[1] & 7) == 0;
     return n;
 }
 static bool band_eq(const orl_state_t *st, int b)        // dsp_block_is_multiband_eq
@@ -162,13 +165,14 @@ static HANDLE s_pm;
 static uint8_t s_blob[ORL_ASSET_MAX + 8];
 static struct { int slot, kind; bool wide; char name[24]; } s_up;
 
-static uint16_t sounding(void)
+static uint32_t bit_of(int slot) { return slot < 16 ? 1u << slot : ORL_ELSEWHERE; }
+static uint32_t sounding(void)
 {
-    uint16_t m = 1u << s_active;
-    if (s_old >= 0 && esp_timer_get_time() < s_old_until) m |= 1u << s_old;
+    uint32_t m = bit_of(s_active);
+    if (s_old >= 0 && esp_timer_get_time() < s_old_until) m |= bit_of(s_old);
     return s_status.link == ORL_READY ? m : 0;
 }
-uint16_t orl_sounding(void) { WaitForSingleObject(s_pm, INFINITE); uint16_t m = sounding(); ReleaseSemaphore(s_pm, 1, 0); return m; }
+uint32_t orl_sounding(void) { WaitForSingleObject(s_pm, INFINITE); uint32_t m = sounding(); ReleaseSemaphore(s_pm, 1, 0); return m; }
 void orl_get_status(orl_status_t *o)
 {
     WaitForSingleObject(s_pm, INFINITE);
@@ -187,6 +191,7 @@ static void live_from(const pslot_t *s)  // the slot now playing, as orl_parse_s
     s_live.b[ORL_ST_MOTION] = s_fw68 ? s->x[X_MOTION] : 0;
     s_live.b[ORL_ST_REV_EXT] = s_fw73 ? s->x[X_REV] : 0;
     memcpy(s_live_cuts, s->x + X_CUTS, 12);
+    memcpy(s_live_v16, s->v16, 73);
     for (int b = 0; b < 14; b++) memcpy(s_live_eq[b], s->eq[b][0] ? s->eq[b] + 1 : s->st.b + ORL_ST_EQ_EXT, 32);   // eqs_slot_load
 }
 
@@ -194,14 +199,14 @@ static void plug(void)                   // power on: RAM is what flash holds
 {
     WaitForSingleObject(s_pm, INFINITE);
     memcpy(s_ram, s_flash, sizeof(s_ram));
-    s_active = 0;
+    s_active = s_fw141 ? 20 : 0;         // 1.4.1 has 150 presets: it may start on one that isn't ours
     s_old = -1;
     live_from(&s_ram[0]);
     memset(&s_status, 0, sizeof(s_status));
     static uint32_t epoch;
     s_status.epoch = ++epoch;
     s_status.link = ORL_READY;
-    s_status.ping.fw[0] = 1, s_status.ping.fw[1] = 3, s_status.ping.fw[2] = s_fw81 ? 81 : s_fw73 ? 73 : s_fw68 ? 68 : 60;
+    s_status.ping.fw[0] = 1, s_status.ping.fw[1] = s_fw141 ? 4 : 3, s_status.ping.fw[2] = s_fw141 ? 1 : s_fw81 ? 81 : s_fw73 ? 73 : s_fw68 ? 68 : 60;
     s_status.ping.cpu = 81;
     s_status.ping.temp = s_fw81 ? 48 : 0;
     s_status.params = (orl_params_t){ true, 80, true };
@@ -229,6 +234,19 @@ static size_t pedal(uint8_t cmd, const uint8_t *p, size_t n, uint8_t *r)
     size_t k = 5;
     pslot_t *s = n && p[0] < 16 ? &s_ram[p[0]] : NULL;
     switch (cmd) {
+    case 0x6B: {                         // handle_v16_sysex
+        if (!s_fw141) { CHECK(0, "1.4.0's settings sent to older firmware"); return 0; }
+        const uint8_t to = p[n == 2 ? 1 : 2];
+        uint8_t *v = to == 0x7F ? s_live_v16 : s_ram[to].v16;
+        r[4] = 0x53; r[k++] = p[0]; r[k++] = to;
+        if (p[0] == 7) { memcpy(r + k, v, 73); k += 73; break; }
+        if (p[0] == 1) memcpy(v, p + 3, 2);
+        if (p[0] == 2) memcpy(v + 3, p + 4, 14);
+        if (p[0] == 3) memcpy(v + 17 + p[3] * 4, p + 4, 4);
+        if (p[0] == 4) v[2] = p[3];
+        if (to == 0x7F) { s_live_msgs++; return 0; }
+        break;
+    }
     case 0x01:
         r[4] = 0x41;
         s_status.ping.filled = 0;
@@ -442,6 +460,14 @@ esp_err_t orl_live_eq_bands(const orl_state_t *s, uint8_t b)
     size_t n = orl_eq_bands_msg(s, ORL_PLAYING, b, &cmd, p, &ack);
     return talk(ORL_LIVE, cmd, p, n, NULL, NULL);
 }
+void orl_live_fxx(const orl_state_t *s, const orl_state_t *was)
+{
+    uint8_t cmd, p[ORL_MAX_TO_PEDAL];
+    for (int i = 0; i < ORL_FXX_MSGS; i++) {
+        const size_t n = orl_fxx_msg(s, was, ORL_PLAYING, i, &cmd, p);
+        if (n) talk(ORL_LIVE, cmd, p, n, NULL, NULL);
+    }
+}
 esp_err_t orl_volume(uint8_t v) { return talk(ORL_LIVE, 0x26, (uint8_t[]){ 18, v }, 2, NULL, NULL); }
 esp_err_t orl_tuner(bool on) { return talk(ORL_LIVE, 0x26, (uint8_t[]){ 30, on ? 127 : 0 }, 2, NULL, NULL); }
 
@@ -473,7 +499,7 @@ static void shot(const char *name)
 {
     run(120);
     char p[64];
-    sprintf(p, "shots/%s%s.ppm", s_fw81 ? "fw81_" : s_fw73 ? "fw73_" : s_fw68 ? "fw68_" : "", name);
+    sprintf(p, "shots/%s%s.ppm", s_fw141 ? "fw141_" : s_fw81 ? "fw81_" : s_fw73 ? "fw73_" : s_fw68 ? "fw68_" : "", name);
     FILE *f = fopen(p, "wb");
     fprintf(f, "P6 %d %d 255\n", LCD_W, LCD_H);
     for (int i = 0; i < LCD_W * LCD_H; i++) {
@@ -526,6 +552,9 @@ static orl_state_t heard(const orl_state_t *want)
     bool any = false;
     for (int b = 0; s_fw81 && b < ORL_EQ_BLOCKS; b++) orl_eq_set_bands(&x, b, s_live_eq[b]), any |= band_eq(&x, b);
     for (int i = 0; s_fw68 && i < 3; i++) if (s_live_cuts[i * 4] != 0x7F) orl_eq_set_cut(&x, s_live_cuts[i * 4], s_live_cuts + i * 4 + 1);
+    x.b[ORL_ST_FXX] = s_live_v16[0] | (s_live_v16[1] ? 0x40 : 0);
+    memcpy(x.b + ORL_ST_LOOP_PRE, s_live_v16 + 2, 71);
+    if (!s_fw141) memset(x.b + ORL_ST_FXX, 0, ORL_STATE_FULL - ORL_ST_FXX);
     if (s_fw81 && !any) memcpy(x.b + ORL_ST_EQ_EXT, want->b + ORL_ST_EQ_EXT, 32);         // no EQ plays them
     orl_eq_tidy(&x);
     return x;
@@ -571,6 +600,7 @@ static void check_sound(const char *where)
             btn_t bt[6];
             song_buttons(s, bt);
             for (int k = 0; k < 6; k++) if (bt[k].type == BTN_TOGGLE || bt[k].type == BTN_HOLD) keep |= 1 << bt[k].arg;
+            tone_fx_fit(&want, s_fw141);
             tone_eq_fit(&want, eq_own());
             // 1.3.60 shares the cuts between all EQs: with cuts the master EQ steps aside where another one plays
             const bool cuts = s_eq.cut[0] != 0 || s_eq.cut[1] != 127;
@@ -600,9 +630,12 @@ static void load_presets(const char *path)
         }
         p->filled = true;
         x_used(p->x);
+        // What a preset made in OpenRig 1.6 holds, and also what the slots we overwrite held before
+        p->v16[0] = 3, p->v16[2] = 1;
+        for (int b = 0; b < 14; b++) p->v16[3 + b] = (uint8_t)(b % 3 == 0 ? 64 : 50 + b), memset(p->v16 + 17 + b * 4, 20 + b, 4);
     }
     if (f) fclose(f);
-    for (int s = 0; s < 16; s++) if (!s_flash[s].filled) x_neutral(s_flash[s].x);
+    for (int s = 0; s < 16; s++) if (!s_flash[s].filled) x_neutral(s_flash[s].x), memset(s_flash[s].v16 + 17, 99, 56);
 }
 
 // ---- the web page's editor
@@ -638,6 +671,7 @@ static orl_state_t played(const tone_t *t)      // the sound being edited, as th
     btn_t bt[6];
     song_buttons(s, bt);
     for (int k = 0; k < 6; k++) if (bt[k].type == BTN_TOGGLE || bt[k].type == BTN_HOLD) keep |= 1 << bt[k].arg;
+    tone_fx_fit(&want, s_fw141);
     tone_eq_fit(&want, eq_own());
     tone_master_eq(&want, &s_eq, keep, eq_own());
     tone_knobs_out(&want);
@@ -668,6 +702,12 @@ static void set_eq(orl_state_t *st, int b, int sub, int seed, const uint8_t *cut
 
 // An EQ for each amp and one after the mixer, each with its own bands and cuts: 1.3.81 plays them all, with
 // the master EQ beside them. Before, there is one set of bands per preset and the master EQ steps aside.
+static bool uses_14(const tone_t *t)     // only 3.20 and later can read its file: copied from a preset with 1.4's settings
+{
+    for (int i = ORL_ST_FXX; i < ORL_STATE_FULL; i++) if (t->st.b[i]) return true;
+    return false;
+}
+
 static void own_eqs(void)
 {
     printf("== a sound with three EQs\n");
@@ -752,12 +792,77 @@ static void own_eqs(void)
     CHECK(edit_send(t.id, &old, true) == ESP_OK && stage_edit_keep(NULL, &id) == ESP_OK, "as it was"); run(4000);
     check_edit("as it was", &old);
     struct stat f;
-    CHECK(stat(path, &f) == 0 && f.st_size < (long)sizeof(tone_t) && store_read_tone(path, &back) && tone_key(&back, &back.st) == tone_key(&old, &old.st),
+    CHECK(stat(path, &f) == 0 && (f.st_size < (long)sizeof(tone_t)) == !uses_14(&old) && store_read_tone(path, &back) && tone_key(&back, &back.st) == tone_key(&old, &old.st),
           "a sound without them is saved as older versions did");
     stage_edit_end(); run(1500);
     s_eq = kept;
     stage_master_set(&s_eq); run(3000);
     check_sound("without its own EQs");
+}
+
+// Pedal firmware 1.4.1's effects and settings. An older one plays the sound without them, and never hears of them.
+static void new_effects(void)
+{
+    stage_view_t v;
+    printf("== 1.4.1's effects and settings\n");
+    stage_goto(0, 4); run(3000);
+    press(3); run(1500);
+    const song_t *s = stage_song();
+    const tone_t *lt = lib_tone(s->part[0].tone);
+    if (!lt) lt = lib_tone(lib.role[s->part[0].role]);
+    tone_t t = *lt, back;
+    const tone_t old = t;
+    uint16_t id;
+    char path[40], *js;
+    struct stat f;
+    sprintf(path, "lib/t%03u", t.id);
+    memset(t.st.b + ORL_ST_FXX, 0, ORL_STATE_FULL - ORL_ST_FXX);
+    memcpy(orl_fx(&t.st, 2), (uint8_t[]){ 1, FX_BOOST << 3 | 4, 56, 32, 72, 127 }, 6);          // Tape Cassette
+    memcpy(orl_fx(&t.st, 8), (uint8_t[]){ 1, FX_EXT << 3 | 3, 110, 58, 48, 52 }, 6);             // Lo-Fi Delay
+    memcpy(orl_fx(&t.st, 11), (uint8_t[]){ 1, FX_MOD2 << 3 | 6, 44, 100, 127, 0 }, 6);          // Pattern Slicer
+    t.st.b[ORL_ST_TEMPO_DIV + 8] = 3, t.st.b[ORL_ST_TEMPO_DIV + 11] = 1;                       // at the song's tempo
+    memcpy(t.st.b + ORL_ST_EXT_P + 2 * 4, (uint8_t[]){ 30, 2 }, 2);
+    t.st.b[ORL_ST_EXT_P + 8 * 4] = 90, t.st.b[ORL_ST_OUT_VOL + 2] = 40;
+    t.st.b[ORL_ST_FXX] = ORL_FXX_LOG_MIX;
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "new effects"); run(1500);
+    check_edit("new effects", &t);
+    for (int k = 0; k < 3; k++) {
+        const int b = (int[]){ 2, 8, 11 }[k];
+        const uint8_t *now = orl_fx(&s_live, b);
+        if (s_fw141) CHECK(now[0] && now[1] == orl_fx(&t.st, b)[1], "block %d plays it", b);
+        else CHECK(!now[0] && !tone_new_fx(b, now[1]), "block %d is off and unknown to the pedal", b);
+    }
+    stage_view(&v);
+    const double at = orl_fx(&s_live, 8)[2] / 127., ms = 20 + 1480 * at * at, want = 300000. / v.bpm_x10;      // an eighth
+    if (s_fw141) CHECK(fabs(ms - want) < 12, "the Lo-Fi Delay follows the tempo: %.0f ms, not %.0f", ms, want);
+    int sel = s_selects, msgs = s_live_msgs;
+    for (int k = 0; k < 4; k++) {                                           // one message for each change, heard at once
+        t.st.b[(int[]){ ORL_ST_FXX, ORL_ST_LOOP_PRE, ORL_ST_OUT_VOL + 8, ORL_ST_EXT_P + 8 * 4 + 1 }[k]] ^= 1;
+        CHECK(edit_send(t.id, &t, true) == ESP_OK, "a setting");
+        check_edit("a setting of 1.4.1", &t);
+        CHECK(s_selects == sel && s_live_msgs == msgs + (s_fw141 ? k + 1 : 0), "one message (%d), no restart", s_live_msgs - msgs);
+    }
+    CHECK(stage_edit_keep(NULL, &id) == ESP_OK, "saved"); run(5000);
+    CHECK(store_read_tone(path, &back) && !memcmp(back.st.b + ORL_ST_FXX, t.st.b + ORL_ST_FXX, ORL_STATE_FULL - ORL_ST_FXX)
+          && orl_fx(&back.st, 8)[1] == (FX_EXT << 3 | 3), "kept on disk whatever the pedal can play");
+    sel = s_selects, msgs = s_live_msgs;
+    press(4); run(800);
+    check_sound("a part without them: nothing left over");
+    press(3); run(800);
+    check_edit("back from the other part", &t);
+    CHECK(s_selects == sel + 2 && s_live_msgs == msgs, "from its slot, nothing to correct (%d messages)", s_live_msgs - msgs);
+    js = stage_edit_get(t.id);
+    CHECK(js && strstr(js, "\"st\":\"") && strcspn(strstr(js, "\"st\":\"") + 6, "\"") == 2 * ORL_STATE_FULL, "the page gets all of it");
+    free(js);
+    tone_t bad = t;
+    for (int b = 0; b < 3; b++) orl_fx(&bad.st, b)[1] = FX_EXT << 3 | 1;
+    CHECK(edit_send(t.id, &bad, true) == ESP_ERR_INVALID_ARG, "three Galactics");
+    CHECK(edit_send(t.id, &old, true) == ESP_OK && stage_edit_keep(NULL, &id) == ESP_OK, "as it was"); run(5000);
+    check_edit("as it was", &old);
+    CHECK(stat(path, &f) == 0 && store_read_tone(path, &back) && tone_key(&back, &back.st) == tone_key(&old, &old.st), "as it was on disk");
+    if (!s_fw141) CHECK(f.st_size < (long)sizeof(tone_t) - 400, "in the oldest form (%ld)", (long)f.st_size);
+    stage_edit_end(); run(1500);
+    check_sound("without 1.4.1's effects");
 }
 
 // The tempo a sound is usually played at: kept with it, heard only while it is edited by itself
@@ -796,7 +901,7 @@ static void own_tempos(void)
     free(js);
     CHECK(stage_edit_keep(NULL, &id) == ESP_OK, "saved"); run(5000);
     CHECK(store_read_tone(path, &back) && back.bpm_x10 == 905, "on disk: %d", back.bpm_x10);
-    CHECK(stat(path, &f) == 0 && f.st_size < (long)sizeof(tone_t), "in the form older versions read");
+    CHECK(stat(path, &f) == 0 && (f.st_size < (long)sizeof(tone_t)) == !uses_14(&t), "in the form older versions read");
     js = stage_edit_get(t.id);
     CHECK(js && strstr(js, "\"bpm\":90.5"), "the page gets it");
     free(js);
@@ -1117,10 +1222,11 @@ static int s_part_box(int part)          // the button of a part of the song tha
 int main(int argc, char **argv)
 {
     const bool second = argc > 1 && !strcmp(argv[1], "again");
-    s_fw81 = argc > 1 && !strcmp(argv[1], "fw81");
+    s_fw141 = argc > 1 && !strcmp(argv[1], "fw141");
+    s_fw81 = s_fw141 || (argc > 1 && !strcmp(argv[1], "fw81"));
     s_fw73 = s_fw81 || (argc > 1 && !strcmp(argv[1], "fw73"));
     s_fw68 = s_fw73 || (argc > 1 && !strcmp(argv[1], "fw68"));
-    if (s_fw68) printf("== pedal firmware 1.3.%d\n", s_fw81 ? 81 : s_fw73 ? 73 : 68);
+    if (s_fw68) printf("== pedal firmware %s%d\n", s_fw141 ? "1.4." : "1.3.", s_fw141 ? 1 : s_fw81 ? 81 : s_fw73 ? 73 : 68);
     setvbuf(stdout, NULL, _IONBF, 0);
     s_pm = CreateSemaphoreA(0, 1, 1, 0);
     s_eq = MASTER_FLAT;
@@ -1480,6 +1586,7 @@ int main(int argc, char **argv)
         stage_where(&set, &pos);
         own_eqs();
         own_tempos();
+        new_effects();
         stage_goto(set, pos); run(3000);
     }
     WaitForSingleObject(s_pm, INFINITE); s_status.params.volume = 100; ReleaseSemaphore(s_pm, 1, 0);   // the pedal's knob

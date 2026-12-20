@@ -9,7 +9,7 @@ const desk = () => WIDE.matches;
 WIDE.addEventListener('change', () => { if (lib && !paused) redraw(); });
 
 const HUE = {1: '#e0b040', 2: '#e0b040', 3: '#ff8550', 13: '#ff8550', 4: '#5fcf80', 5: '#e58fd0', 6: '#6aa5ff', 7: '#6aa5ff', 8: '#c5a3ff',
-  9: '#45d0c5', 10: '#b794ff', 11: '#d8b08a', 12: '#8fd3ff', 14: '#ff9d9d', 32: '#ff7373', 33: '#d0a980'};
+  9: '#45d0c5', 10: '#b794ff', 11: '#d8b08a', 12: '#8fd3ff', 14: '#ff9d9d', 15: '#7fd6a8', 32: '#ff7373', 33: '#d0a980'};
 const UNDO_KEPT = 30;
 let shown = 3;                               // the tile whose settings are open: a block, 'mix' or 'master'. Stays between sounds
 

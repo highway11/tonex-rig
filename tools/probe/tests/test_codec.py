@@ -241,6 +241,16 @@ def test_longer_ping_replies():
         c.parse_ping(bytes(p[:22]) + b"\xF7")
 
 
+def test_141_ping_and_effects():
+    p = bytearray(c.HEADER) + bytes([0x41, 1, 4, 16, 4, 81, 0x1F, 0, 2]) + bytes(32)
+    p[8], p[21], p[43], p[44] = 20, 1, 1, 0xF7
+    g = c.parse_ping(bytes(p))
+    assert len(p) == 45 and g.fw == (1, 4, 1) and g.active == 148 and g.filled == [0, 1, 2, 3, 4, 15]
+    st = c.SlotState({n: bytes(k) for n, k in c._LAYOUT}).replace(num_blocks=bytes([14]))
+    for model in range(7):                                          # only the first of Extended FX has bands
+        assert st.with_block(6, bytes([1, 15 << 3 | model, 0, 0, 0, 0])).dyneq_blocks() == [6] * (model == 0)
+
+
 def test_81_layout_reads_and_writes_each_band_eq():
     st = c.SlotState({n: bytes(k) for n, k in c._LAYOUT}).replace(num_blocks=bytes([14]), eq_ext=bytes(range(32)),
                                                                   eq_cut=bytes([20, 100]))

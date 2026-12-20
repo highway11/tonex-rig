@@ -27,6 +27,12 @@ static inline float fx_curve_delay_ms(uint8_t sub, uint8_t p0, int sdram) {
     return 40.0f + ((float)p0 * (395.0f / 127.0f)); /* OCRAM fallback: 40..435 ms */
 }
 
+/* Lo-Fi / Glitch Delay Time: 20..1500 ms quadratic curve (exact inverse: t = sqrt((ms - 20) / 1480)). */
+static inline float fx_curve_lofi_delay_ms(uint8_t p0) {
+    float t = (float)p0 * (1.0f / 127.0f);
+    return 20.0f + 1480.0f * t * t;
+}
+
 /* Mod (Chorus, Tri-Chorus, Flanger, Jet, Pitch Vibrato = mode 4) Rate. */
 static inline float fx_curve_mod_hz(uint8_t mode, uint8_t p0) {
     return 0.12f + ((float)p0 * ((mode == 4u ? 8.5f : 5.5f) / 127.0f));
@@ -35,8 +41,14 @@ static inline float fx_curve_mod_hz(uint8_t mode, uint8_t p0) {
 /* Mod 2 sub-model 5 (Rotary): its Rate sets the horn; the drum turns at 0.72 x the horn. */
 #define FX_MOD2_ROTARY 5u
 
+/* Mod 2 sub-model 6 (Pattern Slicer): 0.5..12.0 Hz quarter-note rate (16 steps per 4 beats). */
+#define FX_MOD2_SLICER 6u
+
 /* Mod 2 LFO rate (every Mod 2 model but the Rotary). */
 static inline float fx_curve_mod2_lfo_hz(uint8_t mode, uint8_t p0) {
+    if (mode == FX_MOD2_SLICER) {
+        return 0.5f + ((float)p0 * (11.5f / 127.0f));
+    }
     return 0.15f + ((float)p0 * ((mode == 3u || mode == 4u ? 10.5f : 6.5f) / 127.0f));
 }
 

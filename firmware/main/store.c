@@ -22,7 +22,8 @@ static const char *TAG = "store";
 #define ROOT       "/lib"
 #endif
 #define SONGS_FILE ROOT "/songs.json"
-#define TONE_MAGIC 0x32544C52u                   // "RLT2": bump when tone_t changes
+#define TONE_MAGIC 0x33544C52u                   // "RLT3": bump when tone_t changes
+#define TONE_V2    0x32544C52u                   // "RLT2": 3.17 to 3.19, and still any sound with nothing 1.4.0 added
 #define TONE_V1    0x31544C52u                   // "RLT1": before 3.17, and still any sound whose EQs have nothing of their own
 #define CAPTURE_MAGIC 0x31434C52u                // "RLC1": same for capture_t
 
@@ -186,21 +187,31 @@ typedef struct {
     uint16_t     bpm_x10;
     tone_asset_t asset[ORL_KINDS];
 } tone_v1_t;
+typedef struct {
+    uint16_t     id;
+    char         name[TONE_NAME_MAX];
+    uint8_t      st[ORL_ST_FXX];
+    uint16_t     bpm_x10;
+    tone_asset_t asset[ORL_KINDS];
+} tone_v2_t;
 // The tempo sits in what was padding: the files are as long as before 3.19, and older versions read them too
-_Static_assert(offsetof(tone_v1_t, asset) == 304 && offsetof(tone_t, asset) == 728, "the sound files' layout");
+_Static_assert(offsetof(tone_v1_t, asset) == 304 && offsetof(tone_v2_t, asset) == 728 && offsetof(tone_t, asset) == 800,
+               "the sound files' layout");
 
-// In the old form where that loses nothing, so an older version of the controller can read it too.
-static bool as_v1(const tone_t *t, tone_v1_t *o)
+static bool only(const tone_t *t, int len)               // nothing in the state after `len`
 {
-    for (int i = ORL_STATE_LEN; i < ORL_STATE_FULL; i++) if (t->st.b[i]) return false;
-    memset(o, 0, sizeof(*o));
-    o->id = t->id;
-    memcpy(o->name, t->name, sizeof(o->name));
-    memcpy(o->st, t->st.b, sizeof(o->st));
-    o->bpm_x10 = t->bpm_x10;
-    memcpy(o->asset, t->asset, sizeof(o->asset));
+    while (len < ORL_STATE_FULL) if (t->st.b[len++]) return false;
     return true;
 }
+
+#define COPY_TONE(to, to_st, from, from_st) do { \
+    memset(to, 0, sizeof(*(to))); \
+    (to)->id = (from)->id; \
+    (to)->bpm_x10 = (from)->bpm_x10; \
+    memcpy((to)->name, (from)->name, sizeof((to)->name)); \
+    memcpy(to_st, from_st, sizeof(to_st) < sizeof(from_st) ? sizeof(to_st) : sizeof(from_st)); \
+    memcpy((to)->asset, (from)->asset, sizeof((to)->asset)); \
+} while (0)
 
 esp_err_t store_write_tone(const tone_t *t, uint8_t *const data[ORL_KINDS])
 {
@@ -209,8 +220,17 @@ esp_err_t store_write_tone(const tone_t *t, uint8_t *const data[ORL_KINDS])
         if (t->asset[k].a.present) ESP_RETURN_ON_ERROR(write_asset(&t->asset[k], data[k]), TAG, "capture");
     }
     snprintf(path, sizeof(path), ROOT "/t%03u", t->id);
+    // In the oldest form that loses nothing, so older versions of the controller can read it too.
     tone_v1_t v1;
-    if (as_v1(t, &v1)) return write_checked(path, TONE_V1, &v1, sizeof(v1));
+    tone_v2_t v2;
+    if (only(t, ORL_STATE_LEN)) {
+        COPY_TONE(&v1, v1.st, t, t->st.b);
+        return write_checked(path, TONE_V1, &v1, sizeof(v1));
+    }
+    if (only(t, ORL_ST_FXX)) {
+        COPY_TONE(&v2, v2.st, t, t->st.b);
+        return write_checked(path, TONE_V2, &v2, sizeof(v2));
+    }
     return write_checked(path, TONE_MAGIC, t, sizeof(*t));
 }
 
@@ -220,12 +240,11 @@ bool store_read_tone(const char *path, tone_t *t)
     if (stat(path, &st) == 0 && st.st_size == sizeof(head_t) + sizeof(tone_v1_t)) {
         tone_v1_t v1;
         if (!read_checked(path, TONE_V1, &v1, sizeof(v1))) return false;
-        memset(t, 0, sizeof(*t));
-        t->id = v1.id;
-        memcpy(t->name, v1.name, sizeof(t->name));
-        memcpy(t->st.b, v1.st, sizeof(v1.st));
-        t->bpm_x10 = v1.bpm_x10;
-        memcpy(t->asset, v1.asset, sizeof(t->asset));
+        COPY_TONE(t, t->st.b, &v1, v1.st);
+    } else if (stat(path, &st) == 0 && st.st_size == sizeof(head_t) + sizeof(tone_v2_t)) {
+        tone_v2_t v2;
+        if (!read_checked(path, TONE_V2, &v2, sizeof(v2))) return false;
+        COPY_TONE(t, t->st.b, &v2, v2.st);
     } else if (!read_checked(path, TONE_MAGIC, t, sizeof(*t))) {
         return false;
     }

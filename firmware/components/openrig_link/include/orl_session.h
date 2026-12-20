@@ -17,7 +17,7 @@ typedef struct {
     orl_presets_t presets;
     orl_params_t  params;
     orl_tuner_t   tuner;         // also when it was started on the pedal itself
-    uint8_t       playing;       // slot we asked for last, else what the pedal reports
+    uint8_t       playing;       // slot we asked for last, else what the pedal reports (16-149: not one of ours)
     uint32_t      version;       // goes up with every change
     uint32_t      epoch;         // goes up with every connection: the slots may hold anything again
 } orl_status_t;
@@ -48,6 +48,8 @@ esp_err_t orl_live_settings(const orl_state_t *s, int i);
 esp_err_t orl_live_eq_cut(uint8_t block, uint8_t lo, uint8_t hi, uint8_t slopes);
 // 1.3.77 and later: the bands of one band EQ block (orl_eq_bands_msg)
 esp_err_t orl_live_eq_bands(const orl_state_t *s, uint8_t block);
+// 1.4.0 and later: what of ORL_ST_FXX differs from `was`, the state playing
+void orl_live_fxx(const orl_state_t *s, const orl_state_t *was);
 
 // For the whole pedal, not a preset. None of these are written to the pedal's flash.
 esp_err_t orl_split(const uint8_t split[9]);       // of the sound playing, as in orl_state_t
@@ -58,7 +60,7 @@ esp_err_t orl_tuner(bool on);         // the pedal mutes itself meanwhile, unles
 // its RAM), else into the firmware installed in its flash. Neither writes flash. The link drops.
 esp_err_t orl_restart(bool to_loader);
 
-uint16_t orl_sounding(void);          // bit n = slot n may be audible; 0 = not known
+uint32_t orl_sounding(void);          // bit n = slot n may be audible, ORL_ELSEWHERE another preset; 0 = not known
 
 // ---- For one background task only: these wait for the pedal's answers.
 

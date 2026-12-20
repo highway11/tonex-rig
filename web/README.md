@@ -30,10 +30,13 @@ How it works:
   sound directly where it can (settings, on/off, path levels, and with `orl_live_settings` the EQ bands and
   cuts, wet cuts and flags, ducking, motion, the Shimmer Plate's interval and the 4-tap units), or loads
   another slot and fades over. `/api/now` says which firmware the pedal runs ("" while not connected); the
-  editor warns when a Shimmer Plate needs a newer one. `temp` is the pedal's processor temperature in °C (from 1.3.81
+  editor warns when a Shimmer Plate, one of OpenRig 1.6's effects or a setting of its own needs a newer one. `temp` is the pedal's processor temperature in °C (from 1.3.81
   on, else 0), shown beside the CPU: orange from 75, red from 85, as in OpenRig.
 - The EQ's curve is worked out in the page the way the pedal's `fx.c` does it (RBJ biquads at 48 kHz, the tone
   stacks' one-pole crossovers, each EQ's own cuts), so it shows what is played, not an approximation.
+- OpenRig 1.6's settings are the last 72 bytes, from 695 (`AT.fxx`, `AT.vol`, `AT.ext` in `extras.js`; the layout is in
+  `orl_preset.h`): flags, the looper's place (kept, no control for it), an output level per block and four further settings
+  per block. 0 is the default of each.
 - Each EQ's own bands and cuts are 35 bytes per block from byte 275 (`orl_preset.h`). While a sound is open every band
   EQ has its bands there (`spreadEqs`); what is sent and kept is tidied as the controller does it (`tidyEqs`).
 - Behind the EQ's curve, the live spectrum of what goes into the block (grey) and comes out (blue): the page asks

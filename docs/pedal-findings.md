@@ -240,3 +240,31 @@ from the pedal before 3.17 have lost a second EQ's own cuts and bands: copy them
 then `probe.py info`, `probe.py roundtrip` (it now also writes two band EQs with bands of their own) and
 `play.py`. Then songs through the controller, one with several band EQs of its own and the master EQ on. If good,
 Step 3.
+
+## OpenRig v1.5.20 (1.3.83) and v1.6.0-rc.2 (1.4.1), checked 2026-12-19
+
+From the source only, and with the controller's code on the PC against a simulated 1.4.1. Not on the pedal yet.
+**3.19 and older don't work with either**: songs are off, and with 1.4.1 playing preset 17 or higher it never connects.
+
+1.3.83 speaks the same protocol as 1.3.81. 1.4.1:
+
+| Change | 3.20 |
+|---|---|
+| 150 presets instead of 16. Ping (`0x41`) is 45 bytes: byte 8 is the low 7 bits of the preset playing, byte 43 the high ones | Reads both. Uses presets 1 to 16 only, as before; one above 16 may be playing when it connects |
+| New effects: Pattern Slicer (category 7), and category 15 beside the Dynamic EQ: Galactic, kCyberCity, Lo-Fi Delay, Lo-Fi Reverb, Resonator, FB Looper. At most two of each of those six in a preset | In the sound editor with their own names, limits and tempo. On an older pedal such a block is left out of what plays; the library keeps it |
+| New settings per preset: Fine Mix, Unity level, the looper's place, an output level for each block, four further settings for each block | Kept in the library (below), edited live. The looper's place is kept and sent, without a control for it |
+| `0x6B`, answered by `0x53`: sub 1 flags, 2 output levels, 3 a block's further settings, 4 looper, 7 read all of a preset's (81 bytes). `0x7F` = the preset playing | Used. Subs 5 and 6 (the pedal's own footswitch) write flash at once: refused by `orl_allowed` |
+| The slot write (`0x35` ...) doesn't reset those settings | Reads them with sub 7 after each slot write and sends what differs |
+| Presets live in a new flash area. Old ones are read from the old area at start and written to the new one at the first save; the old area is never erased. Started in RAM, the firmware writes no flash | - |
+
+**3.20, the library:** `orl_state_t` grew from 695 to 767 bytes: flags at 695, the looper's place at 696, output levels
+from 697 (64, the default, is kept as 0), further settings from 711 (14 x 4, 0 = default). Sounds that use it are RLT3
+files, which a controller older than 3.20 can't read; others are written as RLT1 or RLT2 as before.
+
+**Found in the source, not heard:** `dsp_set_mtap` (`dsp.c`) keeps only `MTAP_FLAG_FREE` of the flags it gets, so the louder
+4-tap (`MTAP_FLAG_LOUD`) can't be switched on over SysEx. The OpenRig app already scales the tap levels for it, so a 4-tap
+delay edited in the app on 1.4.1 comes out about 10 dB quieter. The controller never sends that flag, and files made for
+the louder scale are converted when they are added.
+
+**Vetting on the pedal:** 3.20 on the controller first. Then 1.4.1 in RAM from More > Pedal test firmware
+(`tools/pedal_bundle.py`). A permanent install only after that.

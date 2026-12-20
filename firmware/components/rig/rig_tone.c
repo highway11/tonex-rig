@@ -7,17 +7,9 @@
 
 const char *const TONE_DIV_NAME[TONE_DIVS] = { "As set in the sound", "1/4", "Dotted 1/8", "1/8", "1/8 triplet", "1/2", "1/16" };
 
-uint8_t tone_category(int block, uint8_t model)
+static uint8_t tempo_kind(uint8_t cat, uint8_t model)
 {
-    static const uint8_t DEFAULT[ORL_BLOCKS] = { 1, 2, 3, 0, 0, 4, 6, 9, 10, 8, 5, 7, 0, 0 };   // fx.h
-    uint8_t def = DEFAULT[block], cat = model >> 3 & 0x0F;
-    if (def == 0) return 0;
-    return cat >= 1 && cat <= 15 ? cat : def;            // 15: Dynamic EQ (OpenRig 1.5, pedal 1.3.61)
-}
-
-static uint8_t tempo_kind(uint8_t cat)
-{
-    return cat == FX_DELAY ? TEMPO_KIND_DELAY : cat == FX_MOD1 ? TEMPO_KIND_MOD
+    return cat == FX_EXT && (model & 7) == 3 ? TEMPO_KIND_LOFI_DELAY : cat == FX_DELAY ? TEMPO_KIND_DELAY : cat == FX_MOD1 ? TEMPO_KIND_MOD
          : cat == FX_MOD2 ? TEMPO_KIND_MOD2 : TEMPO_KIND_NONE;
 }
 
@@ -57,9 +49,10 @@ void tone_tweak(orl_state_t *st, const tweak_t *list, int n)
 
 static uint8_t division(const orl_state_t *st, int b, const tone_tempo_t *tempo)
 {
-    uint8_t kind = tempo_kind(tone_category(b, orl_fx_c(st, b)[1])), d = tempo_div_valid(st->b[ORL_ST_TEMPO_DIV + b]);
+    const uint8_t model = orl_fx_c(st, b)[1];
+    uint8_t kind = tempo_kind(tone_category(b, model), model), d = tempo_div_valid(st->b[ORL_ST_TEMPO_DIV + b]);
     if (kind == TEMPO_KIND_NONE) return TEMPO_FREE;
-    if (kind == TEMPO_KIND_DELAY) {
+    if (kind == TEMPO_KIND_DELAY || kind == TEMPO_KIND_LOFI_DELAY) {
         if (tempo->delay_div) return tempo_div_valid(tempo->delay_div);
         if (d == TEMPO_FREE && tempo->tapped) return TEMPO_QUARTER;
     }
@@ -75,7 +68,7 @@ void tone_tempo(orl_state_t *st, const tone_tempo_t *tempo)
 {
     for (int b = 0; b < ORL_BLOCKS; b++) {
         uint8_t *fx = orl_fx(st, b), d = division(st, b, tempo);
-        if (d != TEMPO_FREE) fx[2] = tempo_block_p0(tempo_kind(tone_category(b, fx[1])), fx[1] & 7, 1, d, tempo->bpm_x10);
+        if (d != TEMPO_FREE) fx[2] = tempo_block_p0(tempo_kind(tone_category(b, fx[1]), fx[1]), fx[1] & 7, 1, d, tempo->bpm_x10);
         st->b[ORL_ST_TEMPO_DIV + b] = TEMPO_FREE;
     }
 }
@@ -155,6 +148,28 @@ static bool on_a_knob(const orl_state_t *st, int block)      // the pedal's own 
     return false;
 }
 
+bool tone_new_fx(int b, uint8_t model)
+{
+    const int m = model & 7;
+    switch (tone_category(b, model)) {
+    case FX_MOD2:   return m >= 6;
+    case FX_FREEZE: return m >= 2;
+    case FX_BOOST:  return m >= 3;
+    case FX_EXT:    return m >= 1;
+    default:        return false;
+    }
+}
+
+void tone_fx_fit(orl_state_t *st, bool new_fx)
+{
+    if (new_fx) return;
+    for (int b = 0; b < ORL_BLOCKS; b++) {
+        uint8_t *fx = orl_fx(st, b);
+        if (tone_new_fx(b, fx[1])) memcpy(fx, (const uint8_t[]){ 0, FX_EQ << 3, 64, 64, 64, 42 }, 6);
+    }
+    memset(st->b + ORL_ST_FXX, 0, ORL_STATE_FULL - ORL_ST_FXX);
+}
+
 void tone_eq_fit(orl_state_t *st, eq_own_t own)
 {
     orl_eq_tidy(st);
@@ -208,7 +223,7 @@ int tone_master_eq(orl_state_t *st, const master_eq_t *eq, uint16_t keep, eq_own
         if (own_bands) orl_eq_set_bands(st, b, eq->ext);
         else memcpy(b0 + ORL_ST_EQ_EXT, eq->ext, 32);
         b0[ORL_ST_LANES + b] = 3;                            // after the two amp paths merge
-        b0[ORL_ST_TEMPO_DIV + b] = 0;
+        b0[ORL_ST_TEMPO_DIV + b] = b0[ORL_ST_OUT_VOL + b] = 0;
         orl_eq_set_cut(st, b, NULL);
         if (b == 5 || !own_cuts) {                           // the preset's cuts, slopes in fx_tone's flags
             memcpy(b0 + ORL_ST_EQ_CUT, eq->cut, 2);
@@ -239,7 +254,7 @@ void tone_knobs_out(orl_state_t *st)
 
 bool tone_ok(const orl_state_t *st)
 {
-    uint8_t n[FX_CATS] = { 0 }, rotary = 0;
+    uint8_t n[FX_CATS] = { 0 }, rotary = 0, freeze = 0, grabber = 0, ext[8] = { 0 };
     uint16_t seen = 0;
     for (int i = ORL_ST_ORDER; i < ORL_STATE_FULL; i++) if (st->b[i] > 127) return false;
     for (int b = 0; b < ORL_BLOCKS; b++) {
@@ -250,15 +265,24 @@ bool tone_ok(const orl_state_t *st)
         if (cat == 0 ? fx[1] > 16 : fx_model_name(cat, fx[1] & 7)[0] == '?') return false;
         n[cat]++;
         rotary += cat == FX_MOD2 && (fx[1] & 7) == 5;
+        freeze += cat == FX_FREEZE && (fx[1] & 7) < 2;
+        grabber += cat == FX_FREEZE && (fx[1] & 7) == 3;
+        if (cat == FX_EXT && (fx[1] & 7) && ++ext[fx[1] & 7] > 2) return false;             // fx_v16.h: two of each
     }
     return seen == (1u << ORL_BLOCKS) - 1 && n[FX_DELAY] <= 2 && n[FX_REVERB] <= 2 && n[FX_PITCH] <= 2 && n[FX_MOD1] <= 2
-        && n[FX_FREEZE] <= 1 && n[FX_FEEDBACK] <= 1 && n[FX_ACOUSTIC] <= 1 && rotary <= 2;
+        && freeze <= 1 && grabber <= 2 && n[FX_FEEDBACK] <= 1 && n[FX_ACOUSTIC] <= 1 && rotary <= 2;
 }
 
 uint64_t tone_hash(uint64_t h, const void *d, size_t n)
 {
     const uint8_t *p = d;
     while (n--) h = (h ^ *p++) * 0x100000001B3ull;
+    return h;
+}
+
+static uint64_t hash_if_set(uint64_t h, const uint8_t *d, size_t n)
+{
+    for (size_t i = 0; i < n; i++) if (d[i]) return tone_hash(h, d, n);
     return h;
 }
 
@@ -276,11 +300,8 @@ uint64_t tone_key(const tone_t *t, const orl_state_t *s)
     const uint8_t rev = mark == ORL_LIB_MARK ? s->b[ORL_ST_REV_EXT] & 0x0F : 0;
     if (rev) h = tone_hash(h, &rev, 1);                  // only when set: keys from before 3.9 stay
     h = tone_hash(h, s->b + ORL_ST_SCALARS, 7);
-    for (int i = ORL_ST_EQ_OWN; i < ORL_STATE_FULL; i++) {                          // likewise: from before 3.17
-        if (!s->b[i]) continue;
-        h = tone_hash(h, s->b + ORL_ST_EQ_OWN, ORL_STATE_FULL - ORL_ST_EQ_OWN);
-        break;
-    }
+    h = hash_if_set(h, s->b + ORL_ST_EQ_OWN, ORL_ST_FXX - ORL_ST_EQ_OWN);            // likewise: from before 3.17
+    h = hash_if_set(h, s->b + ORL_ST_FXX, ORL_STATE_FULL - ORL_ST_FXX);              // and 3.20
     for (int k = 0; k < ORL_KINDS; k++) {
         uint64_t a = t->asset[k].a.present ? t->asset[k].hash : 0;
         h = tone_hash(h, &a, sizeof(a));
@@ -301,7 +322,7 @@ uint64_t tone_base(const tone_t *t, const orl_state_t *s)
     x.b[ORL_ST_SPLIT + 8] = 0;                           // blend
     memset(x.b + ORL_ST_EQ_EXT, 0, 32);                  // the preset's own messages (orl_live_settings)
     memset(x.b + ORL_ST_EQ_CUT, 0, 2);
-    memset(x.b + ORL_ST_EQ_OWN, 0, ORL_STATE_FULL - ORL_ST_EQ_OWN);
+    memset(x.b + ORL_ST_EQ_OWN, 0, ORL_STATE_FULL - ORL_ST_EQ_OWN);      // and what 1.4.0 added
     memset(x.b + ORL_ST_FX_TONE, 0, 5);
     memset(x.b + ORL_ST_MTAP, 0, 44);
     x.b[ORL_ST_DUCK] = x.b[ORL_ST_MOTION] = x.b[ORL_ST_REV_EXT] = 0;

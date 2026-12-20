@@ -47,12 +47,13 @@ static SemaphoreHandle_t s_answered;
 static void changed(void) { s_st.version++; }
 
 // Slots that may be audible. A PING reply can be older than our last change, so both count.
-static uint16_t sounding(void)
+static uint32_t bit_of(int slot) { return slot < ORL_SLOTS ? 1u << slot : ORL_ELSEWHERE; }
+static uint32_t sounding(void)
 {
     if (s_st.link != ORL_READY) return 0;
-    uint16_t m = (uint16_t)(1u << s_st.ping.active);
-    if (s_selected >= 0) m |= (uint16_t)(1u << s_selected);
-    if (s_old >= 0 && esp_timer_get_time() < s_old_until) m |= (uint16_t)(1u << s_old);
+    uint32_t m = bit_of(s_st.ping.active);
+    if (s_selected >= 0) m |= bit_of(s_selected);
+    if (s_old >= 0 && esp_timer_get_time() < s_old_until) m |= bit_of(s_old);
     return m;
 }
 
@@ -334,6 +335,15 @@ esp_err_t orl_live_eq_bands(const orl_state_t *s, uint8_t block)
     return live(cmd, p, n);
 }
 
+void orl_live_fxx(const orl_state_t *s, const orl_state_t *was)
+{
+    uint8_t cmd, p[ORL_MAX_TO_PEDAL];
+    for (int i = 0; i < ORL_FXX_MSGS; i++) {
+        const size_t n = orl_fxx_msg(s, was, ORL_PLAYING, i, &cmd, p);
+        if (n) live(cmd, p, n);
+    }
+}
+
 esp_err_t orl_volume(uint8_t value)
 {
     esp_err_t err = live(0x26, (const uint8_t[]){ ORL_P_VOLUME, value }, 2);
@@ -347,10 +357,10 @@ esp_err_t orl_volume(uint8_t value)
 
 esp_err_t orl_tuner(bool on) { return live(0x26, (const uint8_t[]){ ORL_P_TUNER, on ? 127 : 0 }, 2); }
 
-uint16_t orl_sounding(void)
+uint32_t orl_sounding(void)
 {
     xSemaphoreTake(s_mux, portMAX_DELAY);
-    uint16_t m = sounding();
+    uint32_t m = sounding();
     xSemaphoreGive(s_mux);
     return m;
 }

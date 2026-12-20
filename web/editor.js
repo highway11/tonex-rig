@@ -6,9 +6,13 @@
 'use strict';
 const AT = {order: 4, fx: 18, lane: 102, split: 116, div: 252};
 const AMP = [3, 4], CAB = [12, 13], LONG_IR = 4096, MAX_IR = 4096;
-const CATS = [1, 2, 3, 13, 4, 5, 8, 6, 7, 9, 10, 11, 12, 14];       // in the order they are offered
+const CATS = [1, 2, 3, 13, 4, 5, 8, 6, 7, 9, 10, 15, 11, 12, 14];   // in the order they are offered
 const OWN_CAT = [1, 2, 3, 0, 0, 4, 6, 9, 10, 8, 5, 7, 0, 0];        // what a block is when its model doesn't say
-const LIMIT = {6: 2, 8: 2, 9: 2, 10: 2, 11: 1, 12: 1, 14: 1, 15: 1};   // 15, Dynamic EQ: not offered, its bands aren't kept yet
+const LIMIT = {6: 2, 8: 2, 9: 2, 10: 2, 11: 1, 14: 1};
+// How many of an effect the pedal runs in one sound: [how many, which models of the kind count together]
+const limitOf = (cat, m) => cat === 7 && m === 5 ? [2, x => x === 5] : cat === 12 && m < 2 ? [1, x => x < 2] : cat === 12 && m === 3 ? [2, x => x === 3]
+  : cat === 15 ? [m ? 2 : 1, x => x === m] : LIMIT[cat] ? [LIMIT[cat], () => true] : [99, () => true];
+const DYNEQ = 15 << 3;                       // Dynamic EQ: not offered, its bands aren't kept yet
 const LANES = ['Before the split', 'Path A', 'Path B', 'After the split'];
 const SYNC = ['Set by hand', '1/4', 'Dotted 1/8', '1/8', '1/8 triplet', '1/2', '1/16'];
 let ed = null;
@@ -58,8 +62,22 @@ function pitch(sub, i, v) {                  // fx.c pitch_block, shown as the O
   }
   return percent(v);
 }
+const time = ms => ms < 1000 ? Math.round(ms) + ' ms' : (ms / 1000).toFixed(2) + ' s';
+const ROOTS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const NEW_MEANING = {                        // pedal firmware 1.4.1's effects, as OpenRig 1.6 shows them: kind/model/setting
+  '7/6/0': v => (0.5 + v * 11.5 / 127).toFixed(1) + ' Hz', '7/6/3': v => 'P' + (step(v, 15) + 1),
+  '12/2/1': v => time(20 * 2 ** (v * 6.643856 / 127)),
+  '12/3/0': v => time(15 * 2 ** (v * 6.058894 / 127)), '12/3/1': v => signed(-12 + v * 24 / 127, 1) + ' st',
+  '13/3/0': v => Math.max(2, 16 - step(v, 14)) + ' bits', '13/3/1': v => hz(48000 * 2 ** (-v * 6.321928 / 127)), '13/3/3': v => hz(600 * 2 ** (v * 4.736966 / 127)),
+  '13/5/2': v => time(10 * 2 ** (v * 6.321928 / 127)),
+  '15/3/0': v => time(20 + 1480 * (v / 127) ** 2), '15/3/1': v => Math.floor(v * 95 / 127) + '%', '15/3/2': v => v <= 42 ? 'Crush' : v <= 84 ? 'Pitch' : 'Stutter',
+  '15/4/0': v => (0.4 + v * 9.6 / 127).toFixed(1) + ' s',
+  '15/5/1': v => { const n = step(v, 23); return ROOTS[n % 12] + (2 + Math.floor(n / 12)); },
+  '15/6/1': v => time(2 * 2 ** (v * 7.965784 / 127)),
+};
 function meaning(b, i, v) {
-  const cat = catOf(b, fx(b)[1]), sub = fx(b)[1] & 7;
+  const cat = catOf(b, fx(b)[1]), sub = fx(b)[1] & 7, own = NEW_MEANING[[cat, sub, i].join('/')];
+  if (own) return own(v);
   if (cat === 8) return pitch(sub, i, v);
   if (cat === 9 && i === 0) return Math.round(delayMs(sub, v)) + ' ms';
   if (cat === 6 && i === 0) return (0.12 + v * (sub === 4 ? 8.5 : 5.5) / 127).toFixed(1) + ' Hz';
@@ -113,16 +131,15 @@ function undo() {
 }
 
 function setType(b, model) {                 // an effect block; `model` with its category
-  const cat = model >> 3, was = catOf(b, fx(b)[1]);
-  const others = ed.st.slice(AT.fx, AT.fx + 84).filter((_, i) => i % 6 === 1).reduce((n, m, o) => n + (o !== b && !!OWN_CAT[o] && catOf(o, m) === cat), 0);
-  const rotaries = [...Array(14).keys()].filter(o => o !== b && OWN_CAT[o] && catOf(o, fx(o)[1]) === 7 && (fx(o)[1] & 7) === 5).length;
-  if (others >= (LIMIT[cat] || 99) || (model === (7 << 3 | 5) && rotaries >= 2)) {
-    toast(`The pedal can't run more than ${model === (7 << 3 | 5) ? 2 : LIMIT[cat]} of those in one sound`);
+  const cat = model >> 3, was = catOf(b, fx(b)[1]), [most, counts] = limitOf(cat, model & 7);
+  if (effectBlocks(cat).filter(o => o !== b && counts(fx(o)[1] & 7)).length >= most) {
+    toast(`The pedal can't run more than ${most} of those in one sound`);
     return redraw();
   }
   change(() => {
     fx(b).set([1, model, ...EFFECTS[cat][1][model & 7][2].map(p => p[1])]);
-    if (cat !== was) ed.st[AT.div + b] = 0;
+    if (cat !== was || cat === 15) ed.st[AT.div + b] = 0;
+    if (cat !== was) ed.st[AT.vol + b] = 0;
     retyped(b, model);
   });
 }
@@ -183,21 +200,22 @@ function typePicker(b) {
     empty(b) ? '' : model ? 'm' + model : 'c' + ed.a[k], v => setSource(b, v), 'Type');
   }
   const cat = catOf(b, model), now = cat << 3 | model & 7;
-  const kinds = select(CATS.map(c => opt(c, EFFECTS[c][0])), cat, v => setType(b, v << 3), 'Kind of effect');
-  const models = select(EFFECTS[cat][1].map((m, i) => opt(cat << 3 | i, m[0])),
+  const kinds = select(CATS.map(c => opt(c, EFFECTS[c][0])), cat, v => setType(b, v << 3 | (+v === 15 ? 1 : 0)), 'Kind of effect');
+  const models = select(EFFECTS[cat][1].map((m, i) => [cat << 3 | i, m[0]]).filter(([v]) => v !== DYNEQ || now === DYNEQ)
+    .map(([v, name]) => opt(v, name + (isNew(v) && !has14() ? ' (needs OpenRig 1.6)' : ''))),
     now, v => setType(b, +v), 'Type');
   return h('div', {className: 'row'}, h('div', {className: 'grow'}, kinds), h('div', {className: 'grow'}, models));
 }
 
 function settings(b) {
   const cat = catOf(b, fx(b)[1]), sync = ed.st[AT.div + b], out = [typePicker(b)];
-  const timed = cat === 9 || cat === 6 || cat === 7, s = song(now.song);
-  const bySong = cat === 9 && s && s.delay;
+  const echo = !isAmp(b) && !isCab(b) && (cat === 9 || isLofi(fx(b)[1])), timed = echo || cat === 6 || cat === 7, s = song(now.song);
+  const bySong = echo && s && s.delay;
   if (isAmp(b) || isCab(b)) out.push(h('div', {className: 'row'}, btn(isAmp(b) ? 'Load a capture (.nam)' : 'Load a cab recording (.wav)', () => loadInto(b))));
   if (empty(b)) return out;
   if (timed) {
-    out.push(h('label', {}, cat === 9 ? 'Delay time' : 'Speed', select(SYNC.map((t, i) => opt(i, i ? t + ' of the song\'s tempo' : t)), sync,
-      v => change(() => { ed.st[AT.div + b] = +v; }), cat === 9 ? 'Delay time' : 'Speed')));
+    out.push(h('label', {}, echo ? 'Delay time' : 'Speed', select(SYNC.map((t, i) => opt(i, i ? t + ' of the song\'s tempo' : t)), sync,
+      v => change(() => { ed.st[AT.div + b] = +v; }), echo ? 'Delay time' : 'Speed')));
     if (bySong) out.push(h('p', {}, `"${s.name}" sets its own delay time: ${DIVS[s.delay]}.`));
   }
   out.push(...eqTop(b));

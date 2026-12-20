@@ -50,7 +50,7 @@ static bool one_of(uint8_t v, const uint8_t *list, size_t n)
 }
 #define ONE_OF(v, ...) one_of((v), (const uint8_t[]){ __VA_ARGS__ }, sizeof((uint8_t[]){ __VA_ARGS__ }))
 
-bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint16_t sounding)
+bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint32_t sounding)
 {
     if (len < 6 || len > ORL_MAX_TO_PEDAL || memcmp(m, HEADER, 4) != 0 || m[len - 1] != 0xF7) return false;
     for (size_t i = 1; i < len - 1; i++) {
@@ -70,6 +70,14 @@ bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint16_t sound
     if (cmd == 0x5C) return n == 1;                  // 1.3.68: which EQ blocks have their own cuts
     if (cmd == 0x53) return n == 1 && (p[0] < ORL_BLOCKS || p[0] == 0x7F);   // live spectrum of a block, 0x7F off
     if (cmd == 0x36) return n == 2 && p[0] == 5;     // the other sub-commands write flash
+    // 1.4.0's settings: <what> <0 ask, 1 set> <slot or 0x7F> <values>, or <7> <slot> to ask for all of a preset's.
+    // Only these sets: 5 and 6, the pedal's footswitch, are written to flash at once.
+    if (cmd == 0x6B && n == 2) return p[0] == 7 && (p[1] < ORL_SLOTS || p[1] == 0x7F);
+    const bool fxx = cmd == 0x6B && n > 3 && p[1] == 1
+        && ((p[0] == 1 && n == 5) || (p[0] == 2 && n == 4 + ORL_BLOCKS && p[3] == 0x7F) ||
+            (p[0] == 3 && n == 8 && p[3] < ORL_BLOCKS) || (p[0] == 4 && n == 4));
+    if (cmd == 0x6B && !fxx) return false;
+    if (fxx && p[2] == 0x7F) return level >= ORL_LIVE;                                 // of the preset playing: RAM only
     // 0x02 (audio counters) is harmless to flash but stalls the audio for 12 ms: not here.
 
     // Changes to the sound being played
@@ -96,6 +104,8 @@ bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint16_t sound
     if ((cmd == 0x57 && n != 33) || (cmd == 0x59 && n != 10) || (cmd == 0x5B && n != 5)) return false;
     if (ONE_OF(cmd, 0x10, 0x11, 0x13, 0x14, 0x15, 0x17, 0x35, 0x3B, 0x3C, 0x3F, 0x4B, 0x57, 0x59, 0x5B)) {
         slot = p[0];                                 // 0x7F would be the live preset: refused below
+    } else if (fxx) {
+        slot = p[2];
     } else if (cmd == 0x12 || cmd == 0x16) {
         if (!(p[0] & 0x40)) return false;            // commits must be silent
         slot = p[0] & 0x3F;
@@ -110,13 +120,15 @@ bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint16_t sound
 
 orl_fw_t orl_fw(const uint8_t fw[3])
 {
+    if (fw[0] == 1 && fw[1] == 4 && fw[2] == 1) return ORL_FW_141;
     if (fw[0] != 1 || fw[1] != 3) return ORL_FW_UNKNOWN;
     switch (fw[2]) {
     case 60: return ORL_FW_60;
     case 68: return ORL_FW_68;
     case 73:
     case 75: return ORL_FW_73;
-    case 81: return ORL_FW_81;
+    case 81:
+    case 83: return ORL_FW_81;
     default: return ORL_FW_UNKNOWN;
     }
 }
@@ -124,12 +136,15 @@ orl_fw_t orl_fw(const uint8_t fw[3])
 bool orl_parse_ping(const uint8_t *m, size_t len, orl_ping_t *out)
 {
     // 24 bytes up to 1.3.73. Later ones add to the end (1.3.75: the board and the chip's number, 43;
-    // 1.3.81: its temperature, 44), so a newer pedal still connects and orl_fw decides what it may do.
-    if (len < 24 || m[4] != ORL_RX_PING || m[8] >= ORL_SLOTS) return false;
+    // 1.3.81: its temperature, 44; 1.4.0: the high bits of the preset playing, 45), so a newer pedal still
+    // connects and orl_fw decides what it may do.
+    if (len < 24 || m[4] != ORL_RX_PING || (len < 45 && m[8] >= ORL_SLOTS)) return false;
+    const unsigned active = m[8] | (len >= 45 ? m[43] << 7 : 0);
+    if (active > 255) return false;
     out->fw[0] = m[5];
     out->fw[1] = m[6];
     out->fw[2] = m[21];
-    out->active = m[8];
+    out->active = (uint8_t)active;
     out->cpu = m[9];
     out->filled = (uint16_t)(m[10] | (m[11] << 7) | (m[12] << 14));
     out->installed = m[22] == 1;

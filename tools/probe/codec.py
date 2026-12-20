@@ -181,11 +181,12 @@ class Ping:
 
 def parse_ping(m: bytes) -> Ping:
     # 24 bytes up to 1.3.73; later ones add to the end: the board and the chip's number (1.3.75: 43),
-    # its temperature (1.3.81: 44).
+    # its temperature (1.3.81: 44), the high bits of the preset playing (1.4.0: 45), which can be 16 or more.
     if len(m) < 24 or m[4] != 0x41:
         raise ProtocolError(f"unexpected PING reply, {len(m)} bytes")
     mask = m[10] | m[11] << 7 | m[12] << 14
-    return Ping((m[5], m[6], m[21]), m[7], m[8], m[9],
+    active = m[8] | (m[43] << 7 if len(m) >= 45 else 0)
+    return Ping((m[5], m[6], m[21]), m[7], active, m[9],
                 [s for s in range(SLOTS) if mask >> s & 1], m[22] == 1)
 
 
@@ -347,8 +348,8 @@ class SlotState:
         return "rev_ext" in self.parts
 
     def dyneq_blocks(self) -> list[int]:
-        """Blocks that run a Dynamic EQ (category 15; amps and cabs use the model byte differently)."""
-        return [b for b in range(BLOCKS) if b not in (3, 4, 12, 13) and (self.block(b)[1] >> 3) & 15 == 15]
+        """Blocks that run a Dynamic EQ (category 15, type 0; amps and cabs use the model byte differently)."""
+        return [b for b in range(BLOCKS) if b not in (3, 4, 12, 13) and self.block(b)[1] & 0x7F == 15 << 3]
 
     def with_73(self) -> "SlotState":
         """For 1.3.73: the default interval, and each Dynamic EQ block on the preset's bands, as the

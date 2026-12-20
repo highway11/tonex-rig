@@ -41,7 +41,7 @@ int main(void)
     // Safety gate: every command that is not on the list is refused at every level
     static const uint8_t known[] = { 0x01, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x22,
                                      0x25, 0x26, 0x27, 0x28, 0x2A, 0x2C, 0x2D, 0x30, 0x31, 0x33, 0x35, 0x36, 0x38,
-                                     0x3B, 0x3C, 0x3F, 0x4B, 0x4C, 0x4F, 0x55, 0x56 };
+                                     0x3B, 0x3C, 0x3F, 0x4B, 0x4C, 0x4F, 0x55, 0x56, 0x6B };
     for (int cmd = 0; cmd < 128; cmd++) {
         if (memchr(known, cmd, sizeof(known))) continue;
         CHECK(!ok(ORL_SLOT, 1, (uint8_t)cmd, NULL, 0));
@@ -94,6 +94,22 @@ int main(void)
         m[5] = 14;
         CHECK(!orl_parse_spectrum(m, sizeof(m), &sp));
     }
+    // 1.4.0's settings: only the four that stay in RAM; the footswitch's (5 and 6) go to flash at once
+    for (int a = 0; a < 128; a++) {
+        CHECK(OK(ORL_READ, 1, 0x6B, (uint8_t)a, 5) == (a == 7));
+        CHECK(OK(ORL_READ, 1, 0x6B, 7, (uint8_t)a) == (a < ORL_SLOTS || a == 0x7F));
+        for (size_t n = 3; n < 24; n++) {
+            uint8_t p[24] = { (uint8_t)a, 1, 5, 0x7F };
+            if (a == 3) p[3] = 2;
+            const bool good = (a == 1 && n == 5) || (a == 2 && n == 4 + ORL_BLOCKS) || (a == 3 && n == 8) || (a == 4 && n == 4);
+            CHECK(ok(ORL_SLOT, 1, 0x6B, p, n) == good && !ok(ORL_LIVE, 1, 0x6B, p, n) && !ok(ORL_SLOT, 1 << 5, 0x6B, p, n));
+            p[2] = 0x7F;
+            CHECK(ok(ORL_LIVE, 1, 0x6B, p, n) == good && !ok(ORL_READ, 1, 0x6B, p, n));
+            p[1] = 0;
+            CHECK(!ok(ORL_SLOT, 1, 0x6B, p, n));
+        }
+    }
+
     uint8_t bad[] = { 0xF0, 0x7D, 0x4E, 0x32, 0x27, 0x83, 0xF7 };
     CHECK(!orl_allowed(bad, sizeof(bad), ORL_SLOT, 1));
 
@@ -134,6 +150,18 @@ int main(void)
     CHECK(orl_parse_ping(longer, 44, &g) && g.temp == 0);
     longer[21] = 75, longer[42] = 0xF7;
     CHECK(orl_parse_ping(longer, 43, &g) && orl_fw(g.fw) == ORL_FW_73 && g.temp == 0);
+
+    // 1.4.0 adds the high bits of the preset playing (44 bytes before the end), above the 16 we use
+    uint8_t newest[45] = { 0 };
+    memcpy(newest, ping, 23);
+    newest[6] = 4, newest[21] = 1, newest[8] = 20, newest[42] = 45, newest[44] = 0xF7;
+    CHECK(orl_parse_ping(newest, 45, &g) && orl_fw(g.fw) == ORL_FW_141 && g.active == 20 && g.temp == 45);
+    newest[43] = 1;
+    CHECK(orl_parse_ping(newest, 45, &g) && g.active == 148);
+    newest[43] = 2;
+    CHECK(!orl_parse_ping(newest, 45, &g));
+    newest[21] = 0;
+    CHECK(orl_fw((uint8_t[]){ 1, 4, 0 }) == ORL_FW_UNKNOWN && orl_fw((uint8_t[]){ 1, 3, 83 }) == ORL_FW_81);
 
     // 1.3.77: one EQ block's bands, live or to a silent slot; only an effect block's
     for (int a = 0; a < 128; a++) {

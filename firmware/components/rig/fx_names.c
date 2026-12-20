@@ -58,6 +58,7 @@ static const model_t CAT7[] = {
     { "Optical Trem", { "Rate", "Depth", "Mix", "Spread" } },
     { "Harmonic Trem", { "Rate", "Depth", "Mix", "Spread" } },
     { "Rotary Speaker", { "Speed", "Depth", "Mix", 0 } },
+    { "Pattern Slicer", { "Rate", "Depth", "Mix", "Pat" } },
 };
 static const model_t CAT8[] = {
     { "Octave Down", { "Octave", "Dry", "Tone", "Window" } },
@@ -100,11 +101,16 @@ static const model_t CAT11[] = {
 static const model_t CAT12[] = {
     { "Freeze (Latch)", { "Pad", "Rise", "Fall", "Tone" } },
     { "Freeze (Hold)", { "Pad", "Rise", "Fall", "Tone" } },
+    { "Auto Swell", { "Sens", "Attack", "Tone", "Mix" } },
+    { "Sample Grab", { "Len", "Pitch", "Scrub", "Mix" } },
 };
 static const model_t CAT13[] = {
     { "RC Booster", { "Gain", "Treble", "Volume", "Bass" } },
     { "Fuzz Face Ge", { "Fuzz", "Bias", "Volume", "Input" } },
     { "Fuzz Face Si", { "Fuzz", "Bias", "Volume", "Input" } },
+    { "Bitcrusher", { "Bits", "Rate", "Mix", "Filter" } },
+    { "Tape Cassette", { "Drive", "Wow", "Tone", "Mix" } },
+    { "Voltage Sag", { "Trig", "Sag", "Recov", "Mix" } },
 };
 static const model_t CAT14[] = {
     { "Fundamental", { "Level", "Onset", "Sens", "Drift" } },
@@ -118,6 +124,12 @@ static const model_t CAT14[] = {
 };
 static const model_t CAT15[] = {
     { "Dynamic EQ", { "Amt", "Level", "Thr", 0 } },
+    { "Galactic", { "Decay", "Bright", "Detune", "Mix" } },
+    { "kCyberCity", { "Regen", "Tone", "Air", "Mix" } },
+    { "Lo-Fi Delay", { "Time", "Fdbk", "Glitch", "Mix" } },
+    { "Lo-Fi Reverb", { "Decay", "Warp", "Crush", "Mix" } },
+    { "Resonator", { "Decay", "Root", "Damp", "Mix" } },
+    { "FB Looper", { "Fdbk", "Time", "Drive", "Mix" } },
 };
 static const model_t CAT32[] = {
     { "NAM Capture", { "Input", "Output", "Mix", "Align" } },
@@ -165,15 +177,15 @@ static const struct { const char *name; const model_t *model; uint8_t models; } 
     [4] = { "EQ", CAT4, 8 },
     [5] = { "Filter", CAT5, 5 },
     [6] = { "Mod 1", CAT6, 5 },
-    [7] = { "Mod 2", CAT7, 6 },
+    [7] = { "Mod 2", CAT7, 7 },
     [8] = { "Pitch", CAT8, 8 },
     [9] = { "Delay", CAT9, 8 },
     [10] = { "Reverb", CAT10, 8 },
     [11] = { "Acoustic Sim", CAT11, 6 },
-    [12] = { "Audio Freeze", CAT12, 2 },
-    [13] = { "Boost / Fuzz", CAT13, 3 },
+    [12] = { "Audio Freeze", CAT12, 4 },
+    [13] = { "Boost / Fuzz", CAT13, 6 },
     [14] = { "Feedbacker", CAT14, 8 },
-    [15] = { "Dynamic EQ", CAT15, 1 },
+    [15] = { "Extended FX", CAT15, 7 },
     [32] = { "Amp", CAT32, 17 },
     [33] = { "Cab", CAT33, 17 },
 };

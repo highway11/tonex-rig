@@ -72,6 +72,7 @@ static tweak_t s_tweak[TWEAKS_MAX];
 static master_eq_t s_master;
 static bool s_master_on = true;         // off: plays as if flat, the settings kept to compare
 static eq_own_t s_eq_own = EQ_OWN_CUTS; // what the pedal keeps for each EQ block
+static bool s_new_fx = true;            // it has 1.4.0's effects and settings
 
 // The sound open in the web page's editor. While heard it plays instead of the part we are on.
 // solo: 1 or 2 = only path A or B is heard, in the centre (the page's audition). Only what plays has it:
@@ -193,6 +194,7 @@ static const tone_t *resolve(const song_t *s, int part, bool current, orl_state_
     if (t) {
         const tone_tempo_t tempo = tempo_of(s, part, current);
         tone_tempo(out, &tempo);
+        tone_fx_fit(out, s_new_fx);
         tone_eq_fit(out, s_eq_own);
         master_eq_t off;
         const int eq = tone_master_eq(out, master_playing(&off), switched(s), s_eq_own);
@@ -234,7 +236,7 @@ static void sync_eqs(const orl_state_t *want)
         }
     }
     take(want, ORL_ST_EQ_EXT, 32);
-    take(want, ORL_ST_EQ_OWN, ORL_STATE_FULL - ORL_ST_EQ_OWN);
+    take(want, ORL_ST_EQ_OWN, ORL_ST_FXX - ORL_ST_EQ_OWN);
 }
 
 // Changes what is playing to `want`, which must have the same base. Leaves alone what the player
@@ -248,6 +250,10 @@ static void sync_live(const orl_state_t *want)
     if (take(want, ORL_ST_MTAP, 44)) {
         orl_live_settings(want, 6);
         orl_live_settings(want, 7);
+    }
+    if (s_new_fx) {
+        orl_live_fxx(want, &s_programmed);
+        take(want, ORL_ST_FXX, ORL_STATE_FULL - ORL_ST_FXX);
     }
     for (int b = 0; b < ORL_BLOCKS; b++) {
         const uint8_t *w = orl_fx_c(want, b);
@@ -887,8 +893,8 @@ static bool sound_from(const cJSON *j, tone_t *t)        // locked
     const char *hex = cJSON_GetStringValue(cJSON_GetObjectItem(j, "st"));
     const cJSON *a = cJSON_GetObjectItem(j, "a");
     const size_t n = hex ? strlen(hex) : 0;
-    // A page from before 3.17 sends the first part only
-    if ((n != ORL_STATE_LEN * 2 && n != ORL_STATE_FULL * 2) || strspn(hex, "0123456789abcdef") != n) return false;
+    // A page from before 3.17 sends the first part only, one from before 3.20 not the last
+    if ((n != ORL_STATE_LEN * 2 && n != ORL_ST_FXX * 2 && n != ORL_STATE_FULL * 2) || strspn(hex, "0123456789abcdef") != n) return false;
     memset(&t->st, 0, sizeof(t->st));
     for (size_t i = 0; i < n / 2; i++) {
         const char two[3] = { hex[i * 2], hex[i * 2 + 1], 0 };
@@ -1335,7 +1341,7 @@ static bool job_stop(void *arg)          // something more urgent came up
 static bool load_one(void)
 {
     int i, slot;
-    uint16_t sounding = orl_sounding();
+    uint32_t sounding = orl_sounding();
     lock();
     if (!s_pending && esp_timer_get_time() < s_load_after) {
         unlock();
@@ -1418,6 +1424,7 @@ static esp_err_t look_at_pedal(void)
         return ESP_OK;
     }
     lock();
+    s_new_fx = orl_fw(fw) >= ORL_FW_141;
     s_eq_own = orl_fw(fw) >= ORL_FW_81 ? EQ_OWN_BANDS : orl_fw(fw) >= ORL_FW_68 ? EQ_OWN_CUTS : EQ_SHARED;
     unlock();
     ESP_RETURN_ON_ERROR(orl_request(ORL_READ, 0x2A, NULL, 0, ORL_RX_PRESETS, -1, 0, reply, NULL), TAG, "names");
@@ -1434,6 +1441,10 @@ static esp_err_t look_at_pedal(void)
         ESP_RETURN_ON_ERROR(orl_slot_state(s, &kind, &f->t.st, &f->extras), TAG, "slot %d", s + 1);
         ESP_RETURN_ON_FALSE(kind != ORL_SLOT_UNKNOWN_LAYOUT, ESP_ERR_NOT_SUPPORTED, TAG, "unknown preset layout");
         if (kind == ORL_SLOT_EMPTY) continue;
+        if (s_new_fx) {
+            ESP_RETURN_ON_ERROR(orl_slot_fxx(s, &f->t.st), TAG, "slot %d", s + 1);
+            orl_eq_tidy(&f->t.st);
+        }
         ESP_RETURN_ON_ERROR(orl_slot_assets(s, a), TAG, "slot %d", s + 1);
         slot[s].dual = a[1].present;
         slot[s].wide = a[3].present || (a[2].present && a[2].len == ORL_IR_LONG);

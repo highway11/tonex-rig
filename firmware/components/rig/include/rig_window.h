@@ -20,4 +20,4 @@ int win_find_base(const win_t slot[WIN_SLOTS], uint64_t base);
 
 // The next load, with `need` in order of importance. Never picks a slot in `sounding`, never drops
 // something more important, never exceeds the limits. False when there is nothing (more) to do.
-bool win_next(const win_t slot[WIN_SLOTS], const win_t *need, int n, uint16_t sounding, int *need_i, int *slot_i);
+bool win_next(const win_t slot[WIN_SLOTS], const win_t *need, int n, uint32_t sounding, int *need_i, int *slot_i);

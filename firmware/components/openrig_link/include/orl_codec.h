@@ -1,5 +1,5 @@
-// OpenRig messages for the ToneX One (pedal firmware 1.3.60, 1.3.68, 1.3.73, 1.3.75 and 1.3.81). Plain C, no
-// ESP-IDF, so it is tested on the PC (test/test_codec.c). Same rules as tools/probe/codec.py.
+// OpenRig messages for the ToneX One (pedal firmware 1.3.60, 1.3.68, 1.3.73, 1.3.75, 1.3.81, 1.3.83
+// and 1.4.1). Plain C, no ESP-IDF, so it is tested on the PC (test/test_codec.c). Same rules as tools/probe/codec.py.
 #pragma once
 
 #include <stdbool.h>
@@ -8,7 +8,8 @@
 
 #define ORL_MAX_TO_PEDAL   320   // longest message the pedal accepts, F0..F7
 #define ORL_MAX_FROM_PEDAL 700   // longest reply: 669, 1.3.81's preset with ten Dynamic or band EQ blocks
-#define ORL_SLOTS          16
+#define ORL_SLOTS          16    // the ones we use: 1.4.1 has 150 presets, the first 16 as before
+#define ORL_ELSEWHERE      (1u << ORL_SLOTS)   // in a mask of slots: a preset we don't use is playing
 #define ORL_BLOCKS         14
 #define ORL_NAME_MAX       24
 
@@ -31,8 +32,8 @@ enum { ORL_P_VOLUME = 18, ORL_P_ONE_VOLUME = 23, ORL_P_TUNER = 30 };    // pedal
 typedef enum { ORL_READ = 0, ORL_LIVE = 1, ORL_SLOT = 2, ORL_RESTART = 3 } orl_level_t;
 
 // The safety gate. True only for messages we may send: nothing that writes flash or installs
-// firmware, and no slot writes to a slot in `sounding` (bit n = slot n) or while it is 0.
-bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint16_t sounding);
+// firmware, and no slot writes to a slot in `sounding` (bit n = slot n, ORL_ELSEWHERE) or while it is 0.
+bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint32_t sounding);
 
 // Builds F0 7D 4E 32 <cmd> <payload> F7. Returns the length, 0 if it does not fit or a payload
 // byte is above 0x7F. `out` holds ORL_MAX_TO_PEDAL bytes.
@@ -45,13 +46,15 @@ size_t orl_unpack7(const uint8_t *in, size_t n, uint8_t *out);
 // records per preset (Dynamic EQ, NAM calibration, Low/High Cut of further EQ blocks), which a slot
 // write must reset (orl_slot_write), and the stored-preset reply is 55 bytes longer. 1.3.73 adds the
 // reverb extras (Shimmer Plate interval) and each Dynamic EQ block's own bands to it; 1.3.75 is the same
-// to us. 1.3.77 and later give each graphic or parametric EQ block bands of its own (checked: 1.3.81).
-typedef enum { ORL_FW_UNKNOWN = 0, ORL_FW_60, ORL_FW_68, ORL_FW_73, ORL_FW_81 } orl_fw_t;   // in order: compare with >=
+// to us. 1.3.77 and later give each graphic or parametric EQ block bands of its own (checked: 1.3.81 and
+// 1.3.83). 1.4.0 and later have more effects, and an output level, up to four more settings per block and
+// three switches for each preset, which no other message carries or resets (checked: 1.4.1).
+typedef enum { ORL_FW_UNKNOWN = 0, ORL_FW_60, ORL_FW_68, ORL_FW_73, ORL_FW_81, ORL_FW_141 } orl_fw_t;   // in order: compare with >=
 orl_fw_t orl_fw(const uint8_t fw[3]);
 
 typedef struct {
     uint8_t  fw[3];
-    uint8_t  active;             // slot playing, 0-15
+    uint8_t  active;             // preset playing: a slot, or 16-149 on 1.4.0 and later
     uint8_t  cpu;                // percent
     uint8_t  temp;               // of the processor in degrees C (1.3.81 on), 0 = not known
     uint16_t filled;             // bit n = slot n holds a preset

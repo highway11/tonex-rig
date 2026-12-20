@@ -812,6 +812,20 @@ def test_openrig_files(page):
     assert plain["a"] == [starter_weights("Lead Boost")[0], "", "", ""]          # OpenRig's built-in capture
     assert bytes.fromhex(tone("Plain (2)")["st"])[272] == 1
     page.get_by_role("button", name="OK").click()
+    v16 = preset("From 1.6", v16_extras={"flags": 7, "looper_pos": 1, "fx_out_vol": [64] * 13 + [90], "fx_ext_p": [[b, 1, 1, 1] for b in range(14)]},
+                 mtap={"units": [{"block": 7, "flags": 2, "taps": [{"time": 4096, "fb": 127, "pan": 64, "lvl": v} for v in (38, 30, 127, 0)]},
+                                 {"block": 9, "flags": 1, "taps": [{"time": 4096, "fb": 127, "pan": 64, "lvl": 38}] * 4}]})
+    v16["fx"][2]["model"], v16["fx"][10]["model"], v16["fx"][7]["model"] = 13 << 3 | 4, 15 << 3 | 1, 9 << 3 | 6
+    add(page, "Add files", ("new.txpreset", bundle(kind="preset", preset=v16)))
+    page.get_by_role("button", name="Add", exact=True).click()
+    expect(page.get_by_text("Added: 0 captures and 1 sound.").or_(page.get_by_text("Added: 1 sound."))).to_be_visible()
+    st = st_of("From 1.6")
+    assert st[695:697] == bytes([3, 1]) and st[697:711] == bytes(13) + bytes([90])
+    assert st[711 + 8:711 + 12] == bytes([2, 1, 0, 0]) and st[711 + 40:711 + 44] == bytes([10, 0, 0, 0])
+    assert st[711 + 44:711 + 48] == bytes(4)
+    assert st[208:210] == bytes([7, 0]) and [st[214 + i * 5] for i in range(4)] == [127, 100, 127, 0]       # the louder scale isn't played
+    assert st[230:232] == bytes([9, 1]) and st[236] == 38
+    page.get_by_role("button", name="OK").click()
     open_sound(page, "From 1.5")                    # a block type this page can show but doesn't offer
     expect(page.get_by_text("Dynamic EQ").first).to_be_visible()
 
@@ -1203,7 +1217,7 @@ def test_tidy_as_the_controller(page):
     r = random.Random(8)
     states = []
     for _ in range(300):
-        st = bytearray(r.randrange(128) for _ in range(695))
+        st = bytearray(r.randrange(128) for _ in range(767))
         st[4:18] = r.sample(range(14), 14)
         for b in range(12):
             if r.random() < .5:
@@ -1215,6 +1229,82 @@ def test_tidy_as_the_controller(page):
         states.append(bytes(st))
     got = page.evaluate("list => list.map(s => hex(tidyEqs(libLayout(unhex(s)))))", [s.hex() for s in states])
     assert got == [dev.tidy(s).hex() for s in states]
+
+
+def test_openrig_16_effects(wide):                                   # pedal firmware 1.4.1
+    page = wide
+    dev.S["pedal"] = "1.4.1"
+    pick(page, "Lead Boost")
+    before = st_of("Lead Boost")
+    kind, model = page.get_by_label("Kind of effect"), page.get_by_label("Type", exact=True)
+    tile(page, 8).locator(".face").click()
+    kind.select_option("15")                                         # Extended FX: the Dynamic EQ isn't offered
+    expect(model).to_have_value(str(15 << 3 | 1))
+    expect(model.locator("option")).to_have_count(6)
+    expect(page.get_by_role("slider", name="Bigness")).to_have_value("64")
+    expect(page.get_by_text("OpenRig 1.6")).to_have_count(0)
+    slide(page, "Bigness", 100)
+    slide(page, "Output level", 40)
+    page.get_by_label("Fine Mix").check()
+    st = heard(page)
+    assert st[18 + 48:18 + 54] == bytes([1, 121, 76, 82, 48, 56]) and st[711 + 32:715 + 32] == bytes([100, 0, 0, 0])
+    assert st[697 + 8] == 40 and st[695:697] == bytes([1, 0])
+    page.screenshot(path=OUT / "wide_galactic.png")
+    expect(page.get_by_text("-6.9 dB")).to_be_visible()
+    slide(page, "Output level", 64)
+    assert heard(page)[697 + 8] == 0
+    model.select_option(str(15 << 3 | 3))                            # Lo-Fi Delay: another effect's settings don't stay
+    expect(page.get_by_role("slider", name="Pitch interval")).to_have_value("64")
+    expect(page.get_by_text("288 ms")).to_be_visible()               # 20 + 1480 x (54 / 127)^2
+    slide(page, "Degradation", 30)
+    page.get_by_label("Delay time").select_option("3")
+    expect(page.get_by_role("slider", name="Time")).to_have_count(0)
+    page.screenshot(path=OUT / "wide_lofi_delay.png")
+    st = heard(page)
+    assert st[711 + 32:715 + 32] == bytes([0, 30, 0, 0]) and st[252 + 8] == 3
+    tile(page, 11).locator(".face").click()
+    kind.select_option("7")
+    model.select_option(str(7 << 3 | 6))                             # Pattern Slicer
+    slide(page, "Pattern", 64)
+    expect(page.get_by_text("P9", exact=True)).to_be_visible()
+    for m, name, choice_, n, v in ((13 << 3 | 4, "Tape", "Worn VHS", 1, 2), (15 << 3 | 5, "Chord", "Octaves", 0, 4), (12 << 3 | 2, "Curve", "S-curve", 0, 2)):
+        kind.select_option(str(m >> 3))
+        model.select_option(str(m))
+        page.get_by_role("group", name=name, exact=True).get_by_role("button", name=choice_).click()
+        st = heard(page)
+        assert st[19 + 66] == m and list(st[711 + 44:715 + 44]) == [v if k == n else 0 for k in range(4)], name
+        page.screenshot(path=OUT / f"wide_{name.lower()}.png")
+    for b in (0, 1, 2):                                              # two of each of the big ones
+        tile(page, b).locator(".face").click()
+        kind.select_option("15")
+    expect(page.get_by_text("can't run more than 2 of those")).to_be_visible()
+    assert [heard(page)[19 + b * 6] >> 3 for b in (0, 1)] == [15, 15] and heard(page)[19 + 12] >> 3 != 15
+    tile(page, 2).locator(".face").click()
+    kind.select_option("3")
+    page.get_by_label("Unity level").check()
+    assert heard(page)[695] == 3
+    page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.get_by_text("Saved", exact=True).first).to_be_visible()
+    page.wait_for_timeout(300)
+    kept = st_of("Lead Boost")
+    assert kept == heard(page) and kept != before and dots(page) == []
+    names = page.evaluate("[6,7].flatMap(k => EFFECTS[7][1].slice(k).map(m => m[1])).concat(EFFECTS[15][1].map(m => m[1]))")
+    assert names == ["Pattern Slicer", "Dynamic EQ", "Galactic", "kCyberCity", "Lo-Fi Delay", "Lo-Fi Reverb", "Resonator", "FB Looper"]
+
+
+def test_openrig_16_effects_on_an_older_pedal(wide):
+    page = wide                                                      # 1.3.73
+    pick(page, "Lead Boost")
+    tile(page, 7).locator(".face").click()
+    expect(page.get_by_role("slider", name="Output level")).to_have_count(0)
+    expect(page.get_by_label("Fine Mix")).to_have_count(0)
+    page.evaluate("change(() => { ed.st[AT.fxx] = 1; ed.st[AT.vol + 7] = 80; })")        # a sound made for a newer one
+    expect(page.get_by_text("it plays this without Fine Mix (log taper), Output level.")).to_be_visible()
+    page.get_by_label("Kind of effect").select_option("15")
+    expect(page.get_by_label("Type", exact=True).locator("option").first).to_have_text("Airwindows Galactic (needs OpenRig 1.6)")
+    expect(page.get_by_text("it leaves this effect out until it gets 1.4.1 or later")).to_be_visible()
+    page.screenshot(path=OUT / "wide_needs_16.png")
+    heard(page)
 
 
 def test_wide_an_eq_for_each_amp(wide):

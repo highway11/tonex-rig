@@ -64,8 +64,9 @@ def reset():                                              # captures: hash, name
 
 
 def tidy(st):
-    """orl_eq_tidy, as orl_lib_layout ends: a sound of the library with what each EQ has of its own (695 bytes)."""
-    st = bytearray(st.ljust(695, b"\0"))
+    """orl_eq_tidy, as orl_lib_layout ends: a sound of the library with what each EQ has of its own and
+    what pedal firmware 1.4.0 added (767 bytes)."""
+    st = bytearray(st.ljust(767, b"\0"))
     cat = lambda b: -1 if b in (3, 4, 12, 13) else st[19 + b * 6] >> 3 & 15 or (4 if b == 5 else 0)
     bands = lambda b: cat(b) == 4 and st[19 + b * 6] & 7 >= 4
     own = lambda b: slice(275 + b * 35, 275 + b * 35 + 32)
@@ -78,7 +79,25 @@ def tidy(st):
         at = 275 + b * 35 + 32
         if cat(b) != 4 or b == 5 or not st[at + 2] & 64 or st[at:at + 2] == bytes([0, 127]):
             st[at:at + 3] = bytes(3)
+    st[695], st[696] = st[695] & 3, st[696] & 1
+    for b in range(14):
+        if st[697 + b] == 64:
+            st[697 + b] = 0
+        used = ext_used(b, st[19 + b * 6])
+        st[711 + b * 4 + used:715 + b * 4] = bytes(4 - used)
     return bytes(st)
+
+
+OWN_CAT = [1, 2, 3, 0, 0, 4, 6, 9, 10, 8, 5, 7, 0, 0]
+
+
+def ext_used(b, model):
+    """orl_ext_used: how many of 1.4.0's four further settings an effect has."""
+    if not OWN_CAT[b]:
+        return 0
+    cat = model >> 3 & 15 or OWN_CAT[b]
+    return {7: {3: 1, 4: 1, 6: 1}, 11: dict.fromkeys(range(8), 1), 12: {2: 1, 3: 1}, 13: {3: 1, 4: 2, 5: 1},
+            15: {1: 1, 2: 1, 3: 2, 4: 1, 5: 1, 6: 1}}.get(cat, {}).get(model & 7, 0)
 
 
 def files():
@@ -250,10 +269,11 @@ class Handler(BaseHTTPRequestHandler):
     @staticmethod
     def playable(e):                                        # sound_from in stage.c
         st, a = bytes.fromhex(e["st"]), e["a"]
-        own = [1, 2, 3, 0, 0, 4, 6, 9, 10, 8, 5, 7, 0, 0]
-        cats = [(m >> 3 & 15) or own[b] for b, m in enumerate(st[19:19 + 84:6]) if own[b]]
-        return len(st) in (275, 695) and len(a) == 4 and a[0] and max(st) < 128 and sorted(st[4:18]) == list(range(14)) \
-            and all(cats.count(c) <= 2 for c in (6, 8, 9, 10)) and all(not h or h in S["captures"] for h in a) \
+        fx = [((m >> 3 & 15) or OWN_CAT[b], m & 7) for b, m in enumerate(st[19:19 + 84:6]) if OWN_CAT[b]]
+        cats = [c for c, _ in fx]
+        return len(st) in (275, 695, 767) and len(a) == 4 and a[0] and max(st) < 128 and sorted(st[4:18]) == list(range(14)) \
+            and all(cats.count(c) <= 2 for c in (6, 8, 9, 10)) and all(fx.count(x) <= 2 for x in fx if x[0] == 15 and x[1]) \
+            and all(not h or h in S["captures"] for h in a) \
             and all(not h or (S["captures"][h][2] == 7484) == (k < 2) for k, h in enumerate(a)) \
             and not (a[2] and S["captures"][a[2]][2] == 4096 and a[3])
 

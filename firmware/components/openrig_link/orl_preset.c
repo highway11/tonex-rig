@@ -4,13 +4,32 @@
 
 #define CHUNK 168
 
+uint8_t orl_category(int block, uint8_t model)
+{
+    static const uint8_t DEFAULT[ORL_BLOCKS] = { 1, 2, 3, 0, 0, 4, 6, 9, 10, 8, 5, 7, 0, 0 };   // fx.h
+    const uint8_t cat = model >> 3 & 0x0F;
+    return DEFAULT[block] == 0 ? 0 : cat ? cat : DEFAULT[block];
+}
+
+int orl_ext_used(int block, uint8_t model)
+{
+    const int m = model & 7;
+    switch (orl_category(block, model)) {
+    case 7:  return m == 3 || m == 4 || m == 6;          // the tremolos' and the Pattern Slicer's shape
+    case 11: return 1;                                   // the acoustic body's size
+    case 12: return m == 2 || m == 3;
+    case 13: return m == 4 ? 2 : m == 3 || m == 5;
+    case 15: return m == 3 ? 2 : m >= 1 && m <= 6;
+    default: return 0;
+    }
+}
+
 static unsigned extras_68(const uint8_t *b)
 {
     unsigned x = 0;
     for (int blk = 0; blk < ORL_BLOCKS; blk++) {
-        // Amps (3, 4) and cabs (12, 13) use the model byte differently. Category 15 = Dynamic EQ.
-        if (blk == 3 || blk == 4 || blk >= 12) continue;
-        if (((b[ORL_ST_FX + blk * 6 + 1] >> 3) & 0x0F) == 15) x |= ORL_EXTRA_DYNEQ;
+        const uint8_t model = b[ORL_ST_FX + blk * 6 + 1];
+        if (orl_category(blk, model) == 15 && (model & 7) == 0) x |= ORL_EXTRA_DYNEQ;      // the others of 15 came with 1.4.0
     }
     if (b[ORL_ST68_NAM_CAL] & 0x3F) x |= ORL_EXTRA_NAM_CAL;
     return x;
@@ -89,6 +108,12 @@ void orl_eq_tidy(orl_state_t *s)
         if (!orl_is_eq(s, b) || !orl_eq_cut(s, b, cut) || (cut[0] == 0 && cut[1] == 127)) orl_eq_set_cut(s, b, NULL);
     }
     memcpy(s->b + ORL_ST_EQ_EXT, sound, 32);
+    s->b[ORL_ST_FXX] &= ORL_FXX_LOG_MIX | ORL_FXX_UNITY;
+    s->b[ORL_ST_LOOP_PRE] &= 1;
+    for (int b = 0; b < ORL_BLOCKS; b++) {
+        if (s->b[ORL_ST_OUT_VOL + b] == 64) s->b[ORL_ST_OUT_VOL + b] = 0;
+        for (int i = orl_ext_used(b, orl_fx_c(s, b)[1]); i < 4; i++) s->b[ORL_ST_EXT_P + b * 4 + i] = 0;
+    }
 }
 
 // ---- reading a preset
@@ -258,6 +283,35 @@ size_t orl_eq_bands_msg(const orl_state_t *s, uint8_t slot, uint8_t block, uint8
     n = put(p, n, s->b + ORL_ST_EQ_CUT, 2);
     p[n++] = block;
     return n;
+}
+
+bool orl_parse_fxx(const uint8_t *m, size_t len, uint8_t slot, orl_state_t *io)
+{
+    const size_t vols = 10, ext = vols + ORL_BLOCKS;         // F0 7D 4E 32 53 07 <slot> <flags, 2> <looper> ...
+    if (len != ext + ORL_BLOCKS * 4 + 1 || m[4] != ORL_RX_FXX || m[5] != 7 || m[6] != slot) return false;
+    io->b[ORL_ST_FXX] = m[7] | (m[8] ? 0x40 : 0);            // bits we don't know count as a difference
+    io->b[ORL_ST_LOOP_PRE] = m[9];
+    memcpy(io->b + ORL_ST_OUT_VOL, m + vols, ORL_BLOCKS);
+    memcpy(io->b + ORL_ST_EXT_P, m + ext, ORL_BLOCKS * 4);
+    for (int b = 0; b < ORL_BLOCKS; b++) if (io->b[ORL_ST_OUT_VOL + b] == 64) io->b[ORL_ST_OUT_VOL + b] = 0;
+    return true;
+}
+
+size_t orl_fxx_msg(const orl_state_t *s, const orl_state_t *was, uint8_t slot, int i, uint8_t *cmd, uint8_t *p)
+{
+    const int b = i - 3;
+    const int at = i == 0 ? ORL_ST_FXX : i == 1 ? ORL_ST_OUT_VOL : i == 2 ? ORL_ST_LOOP_PRE : ORL_ST_EXT_P + b * 4;
+    const size_t n = i == 1 ? ORL_BLOCKS : i > 2 ? 4 : 1;
+    if (i < 0 || i >= ORL_FXX_MSGS || memcmp(s->b + at, was->b + at, n) == 0) return 0;
+    *cmd = 0x6B;
+    p[0] = i == 0 ? 1 : i == 1 ? 2 : i == 2 ? 4 : 3;
+    p[1] = 1, p[2] = slot;
+    size_t k = 3;
+    if (i == 1) p[k++] = 0x7F;                               // all 14 at once
+    if (i > 2) p[k++] = (uint8_t)b;
+    k = put(p, k, s->b + at, n);
+    if (i == 0) p[k++] = 0;                                  // flags 7 to 13
+    return k;
 }
 
 bool orl_parse_assets(const uint8_t *m, size_t len, orl_asset_t out[ORL_KINDS])

@@ -227,11 +227,21 @@ function presetState(p, globalKnobs) {       // the bytes of orl_preset.h, in th
   st[207] = LIB_MARK;
   for (const i of [0, 1]) {
     const u = p.mtap?.units?.[i] || {block: 127, flags: 0, taps: Array(4).fill({time: 0, fb: 0, pan: 64, lvl: 0})};
-    put(208 + i * 22, [u.block, u.flags, ...u.taps.flatMap(x => [x.time >> 7, x.time & 127, x.fb, x.pan, x.lvl])]);
+    // OpenRig 1.6 writes levels on a scale that goes up to 2 (flag bit 1), which pedal firmware 1.4.1 doesn't
+    // take over: it plays them all up to 0.6. So back onto that scale, as they were meant as far as it goes.
+    const level = v => u.flags & 2 ? Math.min(127, Math.round(v * 2 / 0.6)) : v;
+    put(208 + i * 22, [u.block, u.flags & 1, ...u.taps.flatMap(x => [x.time >> 7, x.time & 127, x.fb, x.pan, level(x.lvl)])]);
   }
   put(252, p.tempo || []);
   put(266, [t.dly_duck_cc, t.frz_motion_cc]);                // the library keeps these here
   st[197] = num7(t.rev_ext) & 15;                            // and the reverb extras (Shimmer Plate interval) here
+  const x = p.v16_extras;                    // OpenRig 1.6 (pedal firmware 1.4.1)
+  if (x) {
+    st[AT.fxx] = x.flags & (LOG_MIX | UNITY);
+    st[AT.fxx + 1] = x.looper_pos & 1;
+    put(AT.vol, (x.fx_out_vol || []).slice(0, 14));
+    put(AT.ext, (x.fx_ext_p || []).slice(0, 14).flatMap(e => e.slice(0, 4)));
+  }
   // The output mode: a flag bit the pedal expects, and two older ways of writing it
   const r = p.route_mode || 0, route = r & 128 ? r & 63 : r & 64 ? r & 63 : r === 1 ? 0x35 : 0;
   put(268, [p.gain, p.bass, p.mid, p.treble, p.volume, p.color_idx & 7, route | 64]);
@@ -243,7 +253,7 @@ function presetState(p, globalKnobs) {       // the bytes of orl_preset.h, in th
 // OpenRig 1.5 (pedal firmware 1.3.61 on) settings the library doesn't keep yet: copied without them.
 function newerSettings(p) {
   const out = [], plain = m => m === undefined || m === null || m === 0 || m === 'Raw';
-  if (p.fx.some((f, b) => ![3, 4, 12, 13].includes(b) && (num7(f.model) >> 3 & 15) === 15)) out.push('Dynamic EQ');
+  if (p.fx.some((f, b) => ![3, 4, 12, 13].includes(b) && (num7(f.model) & 127) === DYNEQ)) out.push('Dynamic EQ');
   if (p.nam_cal?.units?.some(u => u && (u.in_cal_on || !plain(u.out_mode)))) out.push('NAM calibration');
   return out;
 }

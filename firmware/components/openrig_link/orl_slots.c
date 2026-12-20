@@ -27,6 +27,13 @@ esp_err_t orl_slot_state(uint8_t slot, orl_slot_kind_t *kind, orl_state_t *out, 
     return ESP_OK;
 }
 
+esp_err_t orl_slot_fxx(uint8_t slot, orl_state_t *io)
+{
+    size_t len;
+    ESP_RETURN_ON_ERROR(orl_request(ORL_READ, 0x6B, (const uint8_t[]){ 7, slot }, 2, ORL_RX_FXX, 6, slot, s_reply, &len), TAG, "1.4 settings");
+    return orl_parse_fxx(s_reply, len, slot, io) ? ESP_OK : ESP_ERR_INVALID_RESPONSE;
+}
+
 esp_err_t orl_slot_data(uint8_t slot, int kind, size_t total, uint8_t *out)
 {
     for (size_t off = 0; off < total;) {
@@ -125,6 +132,14 @@ esp_err_t orl_slot_write(uint8_t slot, const orl_slot_write_t *w)
             if (fw < ORL_FW_81 || orl_eq_bands(w->state, b) == w->state->b + ORL_ST_EQ_EXT) continue;
             n = orl_eq_bands_msg(w->state, slot, b, &cmd, p, &ack);
             ESP_RETURN_ON_ERROR(orl_request(ORL_SLOT, cmd, p, n, ack, 5, slot, s_reply, NULL), TAG, "EQ bands");
+        }
+    }
+    if (fw >= ORL_FW_141) {                              // these stay from what the slot held before, so always look
+        static orl_state_t there;
+        ESP_RETURN_ON_ERROR(orl_slot_fxx(slot, &there), TAG, "slot %d", slot + 1);
+        for (int i = 0; i < ORL_FXX_MSGS; i++) {
+            n = orl_fxx_msg(w->state, &there, slot, i, &cmd, p);
+            if (n) ESP_RETURN_ON_ERROR(orl_request(ORL_SLOT, cmd, p, n, ORL_RX_FXX, 6, slot, s_reply, NULL), TAG, "1.4 settings");
         }
     }
     // So the session knows at once that this slot can be selected.
