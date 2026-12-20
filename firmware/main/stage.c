@@ -17,6 +17,7 @@
 #include "orl_session.h"
 #include "orl_slots.h"
 #include "pedalfw.h"
+#include "rig_beat.h"
 #include "rig_window.h"
 #include "tempo.h"
 
@@ -59,6 +60,9 @@ static int64_t s_load_after;
 static bool s_clocked;                   // the pedal has the beat clock (orl_beat)
 static int s_pedal_bpm = -1;             // the tempo it was told, x10; -1 = none yet
 static bool s_one;                       // and where beat one is
+static beat_taps_t s_ones;               // the presses of Beat 1
+static int64_t s_one_due;                // when s_one_timer tells the pedal their average
+static esp_timer_handle_t s_one_timer;
 
 // What is sounding
 static bool s_pending;                   // s_part isn't playing yet: still loading
@@ -342,6 +346,7 @@ static void start_song(int part)
     s_tapped = s_bpm_set = false;
     s_tap.n = 0;
     s_one = false;
+    s_ones.n = 0;
     s_pedal_bpm = -1;                    // tells the pedal to forget it too
     s_bpm = s ? s->bpm_x10 : 0;
     s_beat = esp_timer_get_time();
@@ -397,18 +402,45 @@ static void tap(void)
     update_live();
 }
 
+static bool one_now(int64_t beat)
+{
+    const uint16_t bpm = bpm_now();
+    if (orl_beat(1, bpm) != ESP_OK) return false;
+    s_pedal_bpm = bpm;
+    s_one = true;
+    s_beat = beat;
+    return true;
+}
+
+// The pedal can only be told that beat one is now, so an average waits for the next downbeat, where the small
+// correction is also the least heard.
+static void one_due(void *arg)
+{
+    (void)arg;
+    lock();
+    const int64_t now = esp_timer_get_time();
+    // Not when the song or the tempo changed, or another press moved it, while this waited
+    if (s_one && s_ones.n > 1 && s_ones.bpm_x10 == bpm_now() && now >= s_one_due - 1000) one_now(s_ones.at);
+    unlock();
+}
+
+// The first press is beat one at once. Further ones on the quarter notes after it are averaged (beat_tap).
 static void beat_one(void)
 {
+    const int64_t now = esp_timer_get_time();
     if (!stage_song()) return;
     if (!s_clocked) {
         NOTE("Beat 1 needs pedal firmware with the beat clock");
         return;
     }
-    const uint16_t bpm = bpm_now();
-    if (orl_beat(1, bpm) != ESP_OK) return;
-    s_pedal_bpm = bpm;
-    s_one = true;
-    s_beat = esp_timer_get_time();
+    esp_timer_stop(s_one_timer);
+    if (beat_tap(&s_ones, now, bpm_now())) {
+        if (!one_now(now)) s_ones.n = 0;
+        return;
+    }
+    s_beat = s_ones.at;
+    s_one_due = beat_next_one(&s_ones, now);
+    esp_timer_start_once(s_one_timer, (uint64_t)(s_one_due - now));
 }
 
 esp_err_t stage_tempo(uint16_t bpm_x10)
@@ -1249,7 +1281,8 @@ static void view_box(const song_t *s, btn_t b, stage_box_t *o)
         break;
     case BTN_ONE:
         strcpy(o->label, "BEAT 1");
-        strcpy(o->sub, !s_clocked ? "not with this pedal firmware" : s_one ? "set: press to set again" : "press on the one");
+        if (s_clocked && s_one && s_ones.n > 1) snprintf(o->sub, sizeof(o->sub), "%d taps averaged", s_ones.n);
+        else strcpy(o->sub, !s_clocked ? "not with this pedal firmware" : s_one ? "set" : "press on the one");
         o->on = s_one;
         o->dim = !s_clocked;
         break;
@@ -1468,6 +1501,7 @@ static esp_err_t look_at_pedal(void)
     s_clocked = st.beat;
     s_pedal_bpm = -1;
     s_one = false;
+    s_ones.n = 0;
     s_eq_own = orl_fw(fw) >= ORL_FW_81 ? EQ_OWN_BANDS : orl_fw(fw) >= ORL_FW_68 ? EQ_OWN_CUTS : EQ_SHARED;
     unlock();
     ESP_RETURN_ON_ERROR(orl_request(ORL_READ, 0x2A, NULL, 0, ORL_RX_PRESETS, -1, 0, reply, NULL), TAG, "names");
@@ -1688,6 +1722,8 @@ esp_err_t stage_start(void)
     if (s_job) s_job->buf = heap_caps_malloc(ORL_ASSET_MAX, MALLOC_CAP_SPIRAM);
     ESP_RETURN_ON_FALSE(s_mux && s_slot_st && s_found && s_ref && s_job && s_job->buf, ESP_ERR_NO_MEM, TAG, "memory");
 
+    const esp_timer_create_args_t one = { .callback = one_due, .name = "beat one" };
+    ESP_RETURN_ON_ERROR(esp_timer_create(&one, &s_one_timer), TAG, "timer");
     s_master = MASTER_FLAT;
     int at[2] = { lib.sets ? 0 : -1, 0 };
     size_t n = sizeof(at);

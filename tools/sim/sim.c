@@ -123,6 +123,7 @@ static bool s_fw73;                      // the pedal runs 1.3.73 or later
 static bool s_fw81;                      // the pedal runs 1.3.81 or later
 static bool s_fw141;                     // the pedal runs 1.4.1
 static bool s_beat_fw;                   // with the beat clock ("beat")
+static int64_t s_fw_one_at;
 static int s_fw_bpm = 1200, s_fw_one;    // its tempo; how often beat one was set, -1 = forgotten
 static uint8_t s_live_v16[73];
 static uint8_t s_live_eq[14][32];        // 1.3.81: the bands of each block, as they play
@@ -411,7 +412,7 @@ static size_t pedal(uint8_t cmd, const uint8_t *p, size_t n, uint8_t *r)
         if (p[0] == 4 || p[0] == 2) {
             if (!s_beat_fw) { CHECK(0, "beat clock message to a pedal without it"); return 0; }
             if (p[0] == 4) {
-                if (p[1] == 1) s_fw_one = s_fw_one < 0 ? 1 : s_fw_one + 1;
+                if (p[1] == 1) s_fw_one = s_fw_one < 0 ? 1 : s_fw_one + 1, s_fw_one_at = esp_timer_get_time();
                 if (p[1] == 2) s_fw_one = -1;
                 if (n == 4) s_fw_bpm = p[2] << 7 | p[3];
             } else {
@@ -512,6 +513,17 @@ static void flush(lv_disp_drv_t *d, const lv_area_t *a, lv_color_t *px)
 }
 static void finger(lv_indev_drv_t *d, lv_indev_data_t *o) { (void)d; o->point = s_finger; o->state = s_touching; }
 
+struct esp_timer { esp_timer_create_args_t a; int64_t due; } s_timer[4];
+static int s_timers;
+esp_err_t esp_timer_create(const esp_timer_create_args_t *a, esp_timer_handle_t *out)
+{
+    *out = &s_timer[s_timers++];
+    (*out)->a = *a;
+    return ESP_OK;
+}
+esp_err_t esp_timer_start_once(esp_timer_handle_t t, uint64_t us) { t->due = esp_timer_get_time() + (int64_t)us; return ESP_OK; }
+esp_err_t esp_timer_stop(esp_timer_handle_t t) { t->due = 0; return ESP_OK; }
+
 static void run(int ms)
 {
     int64_t end = esp_timer_get_time() + ms * 1000LL;
@@ -521,6 +533,9 @@ static void run(int ms)
         if (last) lv_tick_inc((uint32_t)(now / 1000 - last / 1000));
         last = now;
         lv_timer_handler();
+        for (int i = 0; i < s_timers; i++) {
+            if (s_timer[i].due && now >= s_timer[i].due) s_timer[i].due = 0, s_timer[i].a.callback(s_timer[i].a.arg);
+        }
         Sleep(2);
     } while (esp_timer_get_time() < end);
 }
@@ -946,8 +961,30 @@ static void beat_clock(void)
     CHECK(edit_send(t.id, &t, true) == ESP_OK, "by hand"); run(300);
     check_edit("by hand", &t);
     CHECK(live[11] == 0 && orl_fx(&s_live, 11)[2] == 70 && s_selects == sel, "its own speed again");
-    stage_edit_end(); run(500);
-    press(1); run(100);
+    stage_edit_end(); run(2500);
+    {                                                                       // taps on the quarters: averaged
+        const int q = 600000 / s->bpm_x10, was_one = LV_MAX(s_fw_one, 0);
+        const int64_t t0 = esp_timer_get_time() + 100000;
+        static const int OFF[4] = { 0, 60, -20, 40 };                       // ms late: 20 on average
+        for (int i = 0; i < 4; i++) {
+            run((int)((t0 - esp_timer_get_time()) / 1000) + i * q + OFF[i]);
+            stage_button(1, true); stage_button(1, false);
+        }
+        CHECK(s_fw_one == (s_beat_fw ? was_one + 1 : -1), "the first tap at once, the others wait: %d", s_fw_one);
+        stage_view(&v);
+        if (s_beat_fw) CHECK(!strcmp(v.box[1].sub, "4 taps averaged"), "says so: %s", v.box[1].sub);
+        shot("31_beat_taps");
+        run(2 * q);
+        const double late = (s_fw_one_at - t0) / 1000. - 4 * 600000. / s->bpm_x10;
+        if (s_beat_fw) CHECK(s_fw_one == was_one + 2 && late > 8 && late < 40, "the next one: %d, %.0f ms after the beat", s_fw_one, late);
+        run(3 * q);
+        stage_button(1, true); stage_button(1, false); run(q + q / 2);      // after a pause: at once again, as a lone press
+        if (s_beat_fw) CHECK(s_fw_one == was_one + 3, "a lone press: %d", s_fw_one);
+        stage_button(1, true); stage_button(1, false); run(30);             // between the beats: a correction, at once
+        if (s_beat_fw) CHECK(s_fw_one == was_one + 4, "off the beat: %d", s_fw_one);
+        run(q - 30);
+        stage_button(1, true); stage_button(1, false);                      // its average would come during the next song
+    }
     stage_step(1); run(1500);
     CHECK(s_fw_one == -1, "a new song starts without it: %d", s_fw_one);
     const song_t *next = stage_song();

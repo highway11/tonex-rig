@@ -1160,6 +1160,39 @@ def test_the_beat_clock_gets_the_division(lib, presets):
     assert lib.tone_key(ct.byref(t), ct.byref(old)) != lib.tone_key(ct.byref(t), ct.byref(new))
 
 
+class BeatTaps(ct.Structure):
+    _fields_ = [("at", ct.c_int64), ("last", ct.c_int64), ("bpm_x10", ct.c_uint16), ("n", ct.c_uint16)]
+
+
+def test_beat_one_taps(lib):
+    lib.beat_tap.argtypes = [ct.c_void_p, ct.c_int64, ct.c_uint16]
+    lib.beat_tap.restype = ct.c_bool
+    lib.beat_next_one.argtypes = [ct.c_void_p, ct.c_int64]
+    lib.beat_next_one.restype = ct.c_int64
+    q = 60e6 / 113
+    tap = lambda t, at: lib.beat_tap(ct.byref(t), round(at), 1130)
+    t = BeatTaps()
+    assert tap(t, 5e6) and t.n == 1 and t.at == 5e6                          # the first: now
+    assert not tap(t, 5e6 + q + 60e3) and abs(t.at - 5.03e6) < 2             # the average of 0 and 60 ms late
+    assert abs(lib.beat_next_one(ct.byref(t), round(5e6 + q)) - (5.03e6 + 4 * q)) < 2
+    assert not tap(t, 5e6 + 3 * q) and abs(t.at - 5.02e6) < 2                # one left out is fine
+    assert tap(t, 5e6 + 3.5 * q) and t.n == 1                                # between the beats: a new one
+    assert tap(t, 5e6 + 7.5 * q) and t.n == 1                                # the next downbeat: likewise, as 3.22
+    assert lib.beat_tap(ct.byref(t), round(5e6 + 8.5 * q), 1200) and t.n == 1        # another tempo
+    r, one, four = random.Random(1), [], []                                  # is it any better? 20 ms of scatter
+    for _ in range(4000):
+        t, off = BeatTaps(), [r.gauss(0, 20e3) for _ in range(4)]
+        for i, o in enumerate(off):
+            tap(t, 1e9 + i * q + o)
+        assert t.n == 4
+        one.append(off[0] ** 2), four.append((t.at - 1e9) ** 2)
+    assert .45 < (sum(four) / sum(one)) ** .5 < .55                          # four taps: half
+    t = BeatTaps()
+    for i in range(400):                                                     # keeps up over minutes
+        tap(t, i * q + r.gauss(0, 15e3))
+    assert t.n == 400 and abs((t.at + q * 2) % (4 * q) - 2 * q) < 25e3
+
+
 def test_the_master_eq_takes_nothing_from_the_block_it_uses(lib, presets):
     flat = Master.in_dll(lib, "MASTER_FLAT")
     s = State.from_buffer_copy(lib_body(presets[0][0]))
