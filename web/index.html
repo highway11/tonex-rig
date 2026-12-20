@@ -311,8 +311,10 @@ const typing = () => main.contains(document.activeElement) && document.activeEle
 async function poll() {
   if (key && lib && !document.hidden && !paused) {
     try {
-      const was = now.song + '/' + now.part, n = masterEdits, got = await api('GET', 'now');
-      now = n === masterEdits ? got : {...got, eq: now.eq};                // asked before our last change
+      const was = now.song + '/' + now.part, n = masterEdits, l = lateEdits, got = await api('GET', 'now');
+      if (l !== lateEdits || lateBusy) got.oneLate = now.oneLate;          // asked before our last change
+      now = n === masterEdits ? got : {...got, eq: now.eq};
+      showLate();
       if (now.rev !== rev && !unsaved && !saving && !typing() && !paused) { await load(); if (!editing()) redraw(); else if (desk()) fillSide(); }
       else if (was !== now.song + '/' + now.part) mark();
       showNow();
@@ -406,6 +408,30 @@ function viewPart(s, p, i, pos) {
       btn('Drop them', () => { delete p.tweaks; edited(); })));
 }
 
+// How long after Beat 1 tremolos start, in every song. Sent at once, the newest one at a time.
+let lateEdits = 0, lateBusy = false;
+function showLate() {
+  const e = $('#late');
+  if (e && e !== document.activeElement) e.value = now.oneLate ?? '';
+}
+async function setLate(ms) {
+  if (!Number.isFinite(ms)) return showLate();
+  now.oneLate = clamp(Math.round(ms), 0, 150);
+  lateEdits++;
+  $('#late').value = now.oneLate;
+  if (lateBusy) return;
+  lateBusy = true;
+  await attempt(async () => { for (let sent; sent !== now.oneLate;) await api('POST', 'late?ms=' + (sent = now.oneLate)); });
+  lateBusy = false;
+  lateEdits++;
+}
+function viewLate() {
+  const ms = h('input', {id: 'late', type: 'number', min: 0, max: 150, step: 10, value: now.oneLate ?? '', inputMode: 'numeric', onchange: () => setLate(ms.value === '' ? NaN : +ms.value)});
+  return [h('div', {className: 'row low'}, h('label', {className: 'grow'}, 'Tremolos start after Beat 1 (ms)', ms),
+    btn('Earlier', () => setLate(now.oneLate - 10), '', '10 ms earlier'), btn('Later', () => setLate(now.oneLate + 10), '', '10 ms later')),
+  h('p', {className: 'small'}, 'The same in every song. Heard from the next bar.')];
+}
+
 function viewSong(s) {
   const pos = sorted().indexOf(s), n = s.parts.length;
   const bpm = h('input', {type: 'number', min: 20, max: 400, step: 0.1, value: s.bpm, inputMode: 'decimal', onchange: () => {
@@ -431,6 +457,7 @@ function viewSong(s) {
       s.buttons = all.flat();
       edited();
     }, place[i]))),
+    ...(buttonsOf(s).some(([t]) => t === ONE) ? viewLate() : []),
     s.buttons && h('div', {className: 'row'}, btn('Standard layout', () => { delete s.buttons; edited(); })),
     h('h2', {}, 'This song'),
     h('div', {className: 'row wrap'},

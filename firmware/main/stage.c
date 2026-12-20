@@ -905,6 +905,7 @@ char *stage_now(void)
     cJSON_AddStringToObject(o, "eq", hex);                   // master_eq_t
     cJSON_AddBoolToObject(o, "eqFits", fits);
     cJSON_AddBoolToObject(o, "eqOn", on);
+    cJSON_AddNumberToObject(o, "oneLate", stage_one_late(0));
     // The pedal's volume, 0-127: the page's level column takes it out of what it measures
     if (link.link == ORL_READY && link.params.known) cJSON_AddNumberToObject(o, "volume", link.params.volume);
     else cJSON_AddNullToObject(o, "volume");

@@ -217,6 +217,15 @@ static esp_err_t post_tempo(httpd_req_t *r)
     return stage_tempo((uint16_t)x10) == ESP_OK ? done(r) : fail(r, BUSY, "No song is playing");
 }
 
+static esp_err_t post_late(httpd_req_t *r)                // how long after beat one tremolos start
+{
+    if (!allowed(r)) return ESP_FAIL;
+    const int ms = query_int(r, "ms", -1);
+    if (ms < 0 || ms > ONE_LATE_MAX) return fail(r, BAD, "Tremolos can start 0 to 150 ms after Beat 1");
+    stage_one_late(ms - stage_one_late(0));
+    return done(r);
+}
+
 // The page asks about 10 times a second while its meters show. With spec=<block>&ss=<number> it also gets the
 // loudness of that block's input and output (orl_loudness): "s": {"b": block, "n": newest, "e": [[in, out], ...]}
 static esp_err_t get_meters(httpd_req_t *r)
@@ -634,6 +643,7 @@ void web_start(void)
         { .uri = "/api/play", .method = HTTP_POST, .handler = post_play },
         { .uri = "/api/master", .method = HTTP_POST, .handler = post_master },
         { .uri = "/api/tempo", .method = HTTP_POST, .handler = post_tempo },
+        { .uri = "/api/late", .method = HTTP_POST, .handler = post_late },
         { .uri = "/api/tone", .method = HTTP_POST, .handler = post_tone },
         { .uri = "/api/tone", .method = HTTP_PUT, .handler = put_tone },
         { .uri = "/api/tone", .method = HTTP_DELETE, .handler = delete_tone },

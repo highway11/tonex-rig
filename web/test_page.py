@@ -65,6 +65,31 @@ def open_song(page, name):
     page.get_by_role("button", name=name, exact=True).click()
 
 
+def test_late(page):
+    open_song(page, "Are You Gonna Be My Girl")
+    late = page.get_by_label("Tremolos start after Beat 1")
+    expect(page.get_by_label("Top right")).to_be_visible()
+    expect(late).to_have_count(0)                      # only where a switch is Beat 1
+    page.get_by_label("Top right").select_option("Beat 1 (tremolos start here)")
+    expect(late).to_have_value("50")
+    for _ in range(4):                                 # faster than the answers
+        page.get_by_role("button", name="10 ms later").click()
+    expect(late).to_have_value("90")
+    page.get_by_role("button", name="10 ms earlier").click()
+    page.wait_for_timeout(2000)                        # the page asked the controller again
+    expect(late).to_have_value("80")
+    assert dev.S["late"] == 80
+    page.screenshot(path=OUT / "late.png", full_page=True)
+    late.fill("400")
+    late.press("Enter")
+    expect(late).to_have_value("150")
+    late.fill("")
+    late.blur()
+    expect(late).to_have_value("150")
+    dev.S["late"] = 30                                 # changed on the touchscreen
+    expect(late).to_have_value("30")
+
+
 def test_code(page):
     assert page.url == page.url0                       # the code doesn't stay in the address
     page.evaluate("localStorage.clear()")

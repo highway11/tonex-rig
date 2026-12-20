@@ -48,6 +48,8 @@ How it works:
   low and high cut and their slopes), with `eqFits` and `eqBlock`, where it plays (its spectrum); the page sends
   the whole of it back as the body of `POST /api/master`, the newest one at a time. `eqOn` false: switched off to
   compare (plays as if flat, the settings kept); the body `on` or `off` switches it.
+- How long after Beat 1 tremolos start (`viewLate`, on the page of a song with that switch) is one setting for all
+  songs: `oneLate` in `/api/now`, changed at once by `POST /api/late?ms=` (0 to 150).
 - The 4-tap timeline snaps a dragged tap to note values (Alt places it between them). A tap is a note of the
   song's tempo or a fixed number of milliseconds. The pedal keeps the first as a share of the block's Time, so the page
   looks after Time itself (`writeUnit` in `extras.js`): a 1/4, or a 1/2 when a tap is longer than that. There is no Time

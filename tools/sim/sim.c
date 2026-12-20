@@ -1001,6 +1001,9 @@ static void beat_clock(void)
             lv_obj_t *b = lv_obj_get_parent(find_text(lv_scr_act(), "Later"));       // the heading is above it
             const char *now = lv_label_get_text(lv_obj_get_child(lv_obj_get_parent(b), (int)lv_obj_get_index(b) - 1));
             CHECK(strstr(now, "70 ms after beat 1") && stage_one_late(0) == 70, "on the screen: %s", now);
+            char *js = stage_now();
+            CHECK(js && strstr(js, "\"oneLate\":70,"), "the web page is told: %s", js);
+            free(js);
             CHECK(s_fw_one <= x + 3, "one correction at most: %d", s_fw_one - x);
             tap_on("Close"); tap_on("Done");
             CHECK(stage_one_late(1000) == ONE_LATE_MAX && stage_one_late(-1000) == 0, "its limits");
