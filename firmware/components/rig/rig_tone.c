@@ -71,7 +71,8 @@ void tone_tempo(orl_state_t *st, const tone_tempo_t *tempo)
     for (int b = 0; b < ORL_BLOCKS; b++) {
         uint8_t *fx = orl_fx(st, b), d = division(st, b, tempo);
         if (d != TEMPO_FREE) fx[2] = tempo_block_p0(tempo_kind(tone_category(b, fx[1]), fx[1]), fx[1] & 7, 1, d, tempo->bpm_x10);
-        st->b[ORL_ST_TEMPO_DIV + b] = TEMPO_FREE;
+        const uint8_t kind = tempo_kind(tone_category(b, fx[1]), fx[1]);
+        st->b[ORL_ST_TEMPO_DIV + b] = tempo->clock && (kind == TEMPO_KIND_MOD || kind == TEMPO_KIND_MOD2) ? d : TEMPO_FREE;
     }
 }
 
@@ -327,6 +328,7 @@ uint64_t tone_base(const tone_t *t, const orl_state_t *s)
     memset(x.b + ORL_ST_EQ_OWN, 0, ORL_STATE_FULL - ORL_ST_EQ_OWN);      // and what 1.4.0 added
     memset(x.b + ORL_ST_FX_TONE, 0, 5);
     memset(x.b + ORL_ST_MTAP, 0, 44);
+    memset(x.b + ORL_ST_TEMPO_DIV, 0, ORL_BLOCKS);       // orl_live_div
     x.b[ORL_ST_DUCK] = x.b[ORL_ST_MOTION] = x.b[ORL_ST_REV_EXT] = 0;
     return tone_key(t, &x);
 }

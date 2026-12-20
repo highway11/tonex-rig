@@ -268,3 +268,19 @@ the louder scale are converted when they are added.
 
 **Vetting on the pedal:** 3.20 on the controller first. Then 1.4.1 in RAM from More > Pedal test firmware
 (`tools/pedal_bundle.py`). A permanent install only after that.
+
+## Tempo on tremolos, and the beat clock, 2026-12-19
+
+The user's recording of the Optical Tremolo, 1/8 at 113 BPM, 36 s: 113.635 BPM, steady within about 3 ms. Not drift:
+Rate has 128 steps and the nearest one, 44, is 3.7878 Hz = 113.634 BPM. Steps are 2.5 BPM apart for eighths, so any
+tempo can be up to 1.2 BPM off. The pedal's own tempo sync picks the same step. Delays are rounded too, but start
+again with every note, so nothing adds up.
+
+Fixed in the fork (branch `beat-clock`, on 1.4.1; not upstream): the LFOs of Mod and Mod 2 blocks with a division
+run on one clock in the audio block. `0x4F 04 <what> [<BPM x 10, hi lo>]`: 1 = beat one is now, 2 = forget it, 0 = neither;
+the BPM is played, not stored (`0x4F 00` would write flash 2 s later). Feature bit 7 in the answer to hello (`0x65`, byte 15).
+Tremolos and the Pattern Slicer keep to beat one, through part changes too; other effects would click at the jump
+and only get the exact speed. Setting Rate by hand (`0x30` ... 0) takes a block off the tempo, as before.
+
+3.22 uses it when the pedal says it has it: it leaves the division on those blocks, sends each song's tempo before
+the sound, and has a button type Beat 1. A new song forgets beat one. On other firmware nothing changes.

@@ -46,11 +46,13 @@ typedef struct {
     uint16_t bpm_x10;
     uint8_t  delay_div;          // for every delay in the song; 0 = leave it to the tone
     bool     tapped;             // delays without a division follow a tapped tempo in quarters
+    bool     clock;              // the pedal has the beat clock: it keeps Mod and Mod 2 exactly on their division
 } tone_tempo_t;
 #define TONE_DIVS 7
 extern const char *const TONE_DIV_NAME[TONE_DIVS];
 
-// Works the tempo into Time and Rate, and turns the pedal's own tempo sync off.
+// Works the tempo into Time and Rate, and turns the pedal's own tempo sync off, except where its beat clock does
+// better than Rate's 128 steps (up to about 1 % off: audible as drift).
 void tone_tempo(orl_state_t *st, const tone_tempo_t *tempo);
 bool tone_follows_tempo(const orl_state_t *st, int block, const tone_tempo_t *tempo);    // before tone_tempo
 

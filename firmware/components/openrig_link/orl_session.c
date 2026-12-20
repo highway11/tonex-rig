@@ -98,7 +98,9 @@ static void handle(const uint8_t *m, size_t len)
     if (s_st.link != ORL_NO_PEDAL) {
         orl_ping_t g;
         orl_presets_t names;
-        if (m[4] == ORL_RX_PING && orl_parse_ping(m, len, &g)) {
+        if (m[4] == ORL_RX_HELLO) {
+            s_st.beat = orl_parse_beat(m, len);
+        } else if (m[4] == ORL_RX_PING && orl_parse_ping(m, len, &g)) {
             bool first = s_st.link != ORL_READY;
             s_st.ping = g;
             if (first) {
@@ -192,6 +194,7 @@ static void set_link(orl_link_t link)
     xSemaphoreTake(s_mux, portMAX_DELAY);
     s_st.link = link;
     if (link == ORL_CONNECTING) s_st.epoch++;
+    s_st.beat = false;
     answer(NULL, 0);
     memset(&s_st.presets, 0, sizeof(s_st.presets));
     memset(&s_st.params, 0, sizeof(s_st.params));
@@ -343,6 +346,13 @@ void orl_live_fxx(const orl_state_t *s, const orl_state_t *was)
         if (n) live(cmd, p, n);
     }
 }
+
+esp_err_t orl_beat(uint8_t what, uint16_t bpm_x10)
+{
+    return live(0x4F, (const uint8_t[]){ 4, what, bpm_x10 >> 7 & 0x7F, bpm_x10 & 0x7F }, 4);
+}
+
+esp_err_t orl_live_div(uint8_t block, uint8_t div) { return live(0x4F, (const uint8_t[]){ 2, ORL_PLAYING, block, div }, 4); }
 
 esp_err_t orl_volume(uint8_t value)
 {

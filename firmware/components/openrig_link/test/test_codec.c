@@ -57,6 +57,14 @@ int main(void)
     }
     CHECK(!OK(ORL_SLOT, 1, 0x4F, 0, 9, 48));                      // set BPM
     CHECK(!OK(ORL_SLOT, 1, 0x4F, 1));                             // tap
+    CHECK(OK(ORL_LIVE, 1, 0x4F, 4, 1, 8, 106) && OK(ORL_LIVE, 1, 0x4F, 4, 2) && !OK(ORL_READ, 1, 0x4F, 4, 1));   // beat one
+    CHECK(!OK(ORL_LIVE, 1, 0x4F, 4) && !OK(ORL_LIVE, 1, 0x4F, 4, 3) && !OK(ORL_LIVE, 1, 0x4F, 4, 1, 8));
+    CHECK(OK(ORL_LIVE, 1, 0x4F, 2, 0x7F, 11, 3) && !OK(ORL_LIVE, 1, 0x4F, 2, 1, 11, 3));                         // live only
+    CHECK(!OK(ORL_LIVE, 1, 0x4F, 2, 0x7F, 14, 3) && !OK(ORL_LIVE, 1, 0x4F, 2, 0x7F, 11, 7) && !OK(ORL_LIVE, 1, 0x4F, 0, 9, 48));
+    uint8_t hi[18] = { 0xF0, 0x7D, 0x4E, 0x32, 0x65, 1, 0, 1, 1, 4, 1, 16, 0, 14, 0x7F, 0, 0, 0xF7 };            // 1.4.1's
+    CHECK(!orl_parse_beat(hi, 18));
+    hi[15] = 1;
+    CHECK(orl_parse_beat(hi, 18) && !orl_parse_beat(hi, 17));
     CHECK(!OK(ORL_SLOT, (1 << 4) | (1 << 5), 0x35, 5));           // both slots of a part change
     CHECK(!OK(ORL_SLOT, (1 << 4) | (1 << 5), 0x35, 4));
     CHECK(OK(ORL_SLOT, (1 << 4) | (1 << 5), 0x35, 6));

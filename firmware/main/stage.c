@@ -56,6 +56,9 @@ static bool s_bpm_set;                   // the web page's sound editor set s_bp
 static tempo_tap_t s_tap;
 static int64_t s_beat;                   // a moment a beat fell on
 static int64_t s_load_after;
+static bool s_clocked;                   // the pedal has the beat clock (orl_beat)
+static int s_pedal_bpm = -1;             // the tempo it was told, x10; -1 = none yet
+static bool s_one;                       // and where beat one is
 
 // What is sounding
 static bool s_pending;                   // s_part isn't playing yet: still loading
@@ -145,8 +148,8 @@ static uint16_t bpm_now(void) { return own_tempo() ? s_edit.t.bpm_x10 : s_bpm; }
 
 static tone_tempo_t tempo_of(const song_t *s, int part, bool current)
 {
-    if (current && part == s_part && own_tempo()) return (tone_tempo_t){ s_edit.t.bpm_x10, s->delay_div, false };
-    return (tone_tempo_t){ current ? s_bpm : s->bpm_x10, s->delay_div, current && s_tapped };
+    if (current && part == s_part && own_tempo()) return (tone_tempo_t){ s_edit.t.bpm_x10, s->delay_div, false, s_clocked };
+    return (tone_tempo_t){ current ? s_bpm : s->bpm_x10, s->delay_div, current && s_tapped, s_clocked };
 }
 
 static uint16_t switched(const song_t *s)        // effect categories on this song's buttons, as bits
@@ -239,6 +242,13 @@ static void sync_eqs(const orl_state_t *want)
     take(want, ORL_ST_EQ_OWN, ORL_ST_FXX - ORL_ST_EQ_OWN);
 }
 
+// The tempo for the pedal's beat clock. Before the sound that needs it, which may come from a slot loaded for this tempo.
+static void tell_tempo(void)
+{
+    const int bpm = bpm_now();
+    if (s_clocked && bpm != s_pedal_bpm && orl_beat(s_one ? 0 : 2, (uint16_t)bpm) == ESP_OK) s_pedal_bpm = bpm;
+}
+
 // Changes what is playing to `want`, which must have the same base. Leaves alone what the player
 // switched with a button, unless that is what changed.
 static void sync_live(const orl_state_t *want)
@@ -258,9 +268,12 @@ static void sync_live(const orl_state_t *want)
     for (int b = 0; b < ORL_BLOCKS; b++) {
         const uint8_t *w = orl_fx_c(want, b);
         uint8_t *was = orl_fx(&s_programmed, b), *live = orl_fx(&s_live, b);
+        const uint8_t div = want->b[ORL_ST_TEMPO_DIV + b];
+        if (take(want, ORL_ST_TEMPO_DIV + b, 1)) orl_live_div(b, div);
         for (int i = 0; i < 4; i++) {
             if (was[2 + i] == w[2 + i]) continue;
             was[2 + i] = live[2 + i] = w[2 + i];
+            if (i == 0 && div) continue;                     // the pedal works it out, and a Rate sent would end that
             orl_block_param(b, i, w[2 + i]);
         }
         if (was[0] != w[0]) {
@@ -283,6 +296,7 @@ static void play(int part)
     s_pending = false;
     if (!s || part >= s->parts) return;
     s_part = part;
+    tell_tempo();
 
     orl_state_t st;
     const tone_t *t = resolve(s, part, true, &st);
@@ -314,6 +328,7 @@ static void update_live(void)
         play(s_part);
         return;
     }
+    tell_tempo();
     const tone_t *t = resolve(s, s_part, true, &st);
     if (!t) return;
     if (tone_base(t, &st) == s_live_base) sync_live(&st);
@@ -326,6 +341,8 @@ static void start_song(int part)
     s_edit.heard = false;
     s_tapped = s_bpm_set = false;
     s_tap.n = 0;
+    s_one = false;
+    s_pedal_bpm = -1;                    // tells the pedal to forget it too
     s_bpm = s ? s->bpm_x10 : 0;
     s_beat = esp_timer_get_time();
     s_load_after = 0;
@@ -378,6 +395,20 @@ static void tap(void)
     s_bpm_set = false;
     s_edit.own = false;                  // a tap is heard, also over the tempo of the sound being edited
     update_live();
+}
+
+static void beat_one(void)
+{
+    if (!stage_song()) return;
+    if (!s_clocked) {
+        NOTE("Beat 1 needs pedal firmware with the beat clock");
+        return;
+    }
+    const uint16_t bpm = bpm_now();
+    if (orl_beat(1, bpm) != ESP_OK) return;
+    s_pedal_bpm = bpm;
+    s_one = true;
+    s_beat = esp_timer_get_time();
 }
 
 esp_err_t stage_tempo(uint16_t bpm_x10)
@@ -442,6 +473,9 @@ void stage_button(int box, bool down)
             break;
         case BTN_TAP:
             if (down) tap();
+            break;
+        case BTN_ONE:
+            if (down) beat_one();
             break;
         case BTN_TOGGLE:
             if (down && s_live_ok && !s_pending && effect(&s_live, arg, &on, &model)) set_effect(arg, !on);
@@ -1213,6 +1247,12 @@ static void view_box(const song_t *s, btn_t b, stage_box_t *o)
         strcpy(o->label, "TAP");
         snprintf(o->sub, sizeof(o->sub), "%d BPM%s", (bpm_now() + 5) / 10, own_tempo() ? "  the sound's" : s_tapped ? "  tapped" : s_bpm_set ? "  from the page" : "");
         break;
+    case BTN_ONE:
+        strcpy(o->label, "BEAT 1");
+        strcpy(o->sub, !s_clocked ? "not with this pedal firmware" : s_one ? "set: press to set again" : "press on the one");
+        o->on = s_one;
+        o->dim = !s_clocked;
+        break;
     case BTN_TOGGLE:
     case BTN_HOLD:
         // Delay and Reverb are known by their kind; for the others the model says more.
@@ -1425,6 +1465,9 @@ static esp_err_t look_at_pedal(void)
     }
     lock();
     s_new_fx = orl_fw(fw) >= ORL_FW_141;
+    s_clocked = st.beat;
+    s_pedal_bpm = -1;
+    s_one = false;
     s_eq_own = orl_fw(fw) >= ORL_FW_81 ? EQ_OWN_BANDS : orl_fw(fw) >= ORL_FW_68 ? EQ_OWN_CUTS : EQ_SHARED;
     unlock();
     ESP_RETURN_ON_ERROR(orl_request(ORL_READ, 0x2A, NULL, 0, ORL_RX_PRESETS, -1, 0, reply, NULL), TAG, "names");

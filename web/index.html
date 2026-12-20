@@ -150,7 +150,7 @@ const DIVS = ['As set in the sound', '1/4', 'Dotted 1/8', '1/8', '1/8 triplet', 
 const FX = [[9, 'Delay'], [10, 'Reverb'], [6, 'Mod 1'], [7, 'Mod 2'], [3, 'Drive'], [13, 'Boost / Fuzz'], [8, 'Pitch'], [5, 'Filter'],
   [2, 'Compressor'], [4, 'EQ'], [12, 'Audio Freeze'], [14, 'Feedbacker'], [15, 'Extended FX']];
 const MAX = {songs: 200, sets: 30, inSet: 80, parts: 6, name: 47, part: 23};
-const NONE = 0, PART = 1, TAP = 2, TOGGLE = 3, HOLD = 4;          // rig_song.h
+const NONE = 0, PART = 1, TAP = 2, TOGGLE = 3, HOLD = 4, ONE = 5;          // rig_song.h
 const NO_SOUND = 65535;              // a part's tone: none chosen yet (TONE_NONE). Left out = the sound for its kind of part
 const $ = s => document.querySelector(s);
 const main = $('main');
@@ -413,7 +413,7 @@ function viewSong(s) {
     if (v >= 20 && v <= 400) { s.bpm = v; edited(false); } else { bpm.value = s.bpm; toast('A tempo is between 20 and 400 BPM'); }
   }});
   const tap = btn('Tap', tapper(v => { bpm.value = v; bpm.dispatchEvent(new Event('change')); }));
-  const jobs = () => [opt('0,0', 'Nothing'), h('optgroup', {label: 'Part'}, s.parts.map((p, i) => opt(`${PART},${i}`, p.name))), opt(`${TAP},0`, 'Tap tempo'),
+  const jobs = () => [opt('0,0', 'Nothing'), h('optgroup', {label: 'Part'}, s.parts.map((p, i) => opt(`${PART},${i}`, p.name))), opt(`${TAP},0`, 'Tap tempo'), opt(`${ONE},0`, 'Beat 1 (tremolos start here)'),
     h('optgroup', {label: 'On / off'}, FX.map(([c, t]) => opt(`${TOGGLE},${c}`, t))),
     h('optgroup', {label: 'While held'}, FX.map(([c, t]) => opt(`${HOLD},${c}`, t + ' (hold)')))];
   const place = ['Top left', 'Top middle', 'Top right', 'Bottom left', 'Bottom middle', 'Bottom right'];

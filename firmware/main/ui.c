@@ -278,6 +278,7 @@ static void open_jobs(lv_event_t *e)
             ui_item(t, now.type == BTN_PART && now.arg == p, on_job, BTN_PART << 8 | p);
         }
         ui_item("Tap tempo", now.type == BTN_TAP, on_job, BTN_TAP << 8);
+        ui_item("Beat 1:  tremolos start when you press it", now.type == BTN_ONE, on_job, BTN_ONE << 8);
         for (size_t i = 0; i < sizeof(EFFECTS); i++) {
             snprintf(t, sizeof(t), "%s on / off", fx_category_name(EFFECTS[i]));
             ui_item(t, now.type == BTN_TOGGLE && now.arg == EFFECTS[i], on_job, BTN_TOGGLE << 8 | EFFECTS[i]);

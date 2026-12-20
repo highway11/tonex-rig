@@ -48,7 +48,7 @@ class Master(ct.Structure):
 
 
 class Tempo(ct.Structure):
-    _fields_ = [("bpm_x10", ct.c_uint16), ("delay_div", U8), ("tapped", ct.c_bool)]
+    _fields_ = [("bpm_x10", ct.c_uint16), ("delay_div", U8), ("tapped", ct.c_bool), ("clock", ct.c_bool)]
 
 
 class Win(ct.Structure):
@@ -674,8 +674,9 @@ def test_base_is_what_cannot_change_live(lib, presets):
     base = lib.tone_base(ct.byref(t), ct.byref(a))
     live = [18 + 20, 268, 269, 270, 271, 118, 119, 120, 121, 122, 124,
             151, 182, 195, 196, 197, 202, 206, 208, 251, 266, 267,     # orl_live_settings
+            252, 265,                                                  # orl_live_div
             275, 694, 695, 696, 697, 710, 711, 766]                    # each EQ's own, orl_live_fxx
-    fixed = [4, 19, 102, 116, 117, 123, 127, 183, 198, 252, 265, 272]
+    fixed = [4, 19, 102, 116, 117, 123, 127, 183, 198, 272]
     for i in live + fixed:
         b = State.from_buffer_copy(a)
         b.b[i] ^= 1
@@ -1141,6 +1142,22 @@ def test_new_effects_follow_the_tempo(lib, presets):
     assert y.b[18 + 8] == 9                                   # set by hand
     lib.tone_tempo(ct.byref(x), ct.byref(Tempo(1200, 0, True)))
     assert abs(20 + 1480 * (x.b[18 + 8] / 127) ** 2 - 500) < 12                # but a tapped tempo moves it, as the delays
+
+
+def test_the_beat_clock_gets_the_division(lib, presets):
+    """A pedal with the beat clock keeps the tremolo on its division: Rate alone is up to 1 % off."""
+    s = State.from_buffer_copy(lib_body(presets[0][0]))
+    s.b[18 + 6:18 + 12], s.b[18 + 66:18 + 72] = [1, 9 << 3 | 1, 9, 0, 0, 0], [1, 7 << 3 | 3, 9, 0, 0, 0]
+    s.b[252 + 1], s.b[252 + 11] = 1, 3                        # a delay in quarters, a tremolo in eighths
+    old, new = State.from_buffer_copy(s), State.from_buffer_copy(s)
+    lib.tone_tempo(ct.byref(old), ct.byref(Tempo(1130, 0, False, False)))
+    lib.tone_tempo(ct.byref(new), ct.byref(Tempo(1130, 0, False, True)))
+    assert old.b[18 + 68] == new.b[18 + 68] == 44 and not any(old.b[252:266])
+    assert list(new.b[252:266]) == [0] * 11 + [3, 0, 0]       # delays stay the controller's
+    t = Tone(1, b"x", s)
+    lib.tone_base.restype = lib.tone_key.restype = ct.c_uint64
+    assert lib.tone_base(ct.byref(t), ct.byref(old)) == lib.tone_base(ct.byref(t), ct.byref(new))      # can change while it plays
+    assert lib.tone_key(ct.byref(t), ct.byref(old)) != lib.tone_key(ct.byref(t), ct.byref(new))
 
 
 def test_the_master_eq_takes_nothing_from_the_block_it_uses(lib, presets):

@@ -100,6 +100,9 @@ def test_edit_song(page):
     page.get_by_role("button", name="Remove Main Sound").click()
     saved(page)
     assert song("Are You Gonna Be My Girl")["buttons"][6:] == [0, 0, 1, 1, 1, 0]
+    page.get_by_label("Top right").select_option("Beat 1 (tremolos start here)")
+    saved(page)
+    assert song("Are You Gonna Be My Girl")["buttons"][4:6] == [5, 0]
     page.get_by_role("button", name="Standard layout").click()
     saved(page)
     assert "buttons" not in song("Are You Gonna Be My Girl")

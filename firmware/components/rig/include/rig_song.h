@@ -21,6 +21,7 @@ typedef enum {
     BTN_TAP,
     BTN_TOGGLE,                  // arg = effect category, on/off
     BTN_HOLD,                    // arg = effect category, switched while held
+    BTN_ONE,                     // beat one is now: tremolos on the song's tempo start here (orl_beat)
     BTN_TYPES
 } btn_type_t;
 typedef struct { uint8_t type, arg; } btn_t;

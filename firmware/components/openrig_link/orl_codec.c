@@ -93,6 +93,9 @@ bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint32_t sound
     if (ONE_OF(cmd, 0x3B, 0x3F, 0x4B) && n > 0 && p[0] == 0x7F) {
         return level >= ORL_LIVE && n == (cmd == 0x3B ? 35u : cmd == 0x3F ? 9u : 24u);
     }
+    // The beat clock (orl_parse_beat): 4 <what> [<BPM x 10>] and 2 <0x7F> <block> <division>, RAM only. 0 and 1 store the BPM.
+    if (cmd == 0x4F && n > 1 && p[0] == 4) return level >= ORL_LIVE && p[1] <= 2 && (n == 2 || n == 4);
+    if (cmd == 0x4F && n == 4 && p[0] == 2 && p[1] == 0x7F) return level >= ORL_LIVE && p[2] < ORL_BLOCKS && p[3] <= 6;
     // 1.3.68: the cuts of one EQ block of the preset playing (dsp_set_eq_cut_block with -1), RAM only
     if (cmd == 0x5B && n > 0 && p[0] == 0x7F) {
         return level >= ORL_LIVE && n == 5 && p[1] < 12 && p[1] != 3 && p[1] != 4;
@@ -150,6 +153,11 @@ bool orl_parse_ping(const uint8_t *m, size_t len, orl_ping_t *out)
     out->installed = m[22] == 1;
     out->temp = len >= 44 && m[42] < 127 ? m[42] : 0;        // 127: the pedal can't tell
     return true;
+}
+
+bool orl_parse_beat(const uint8_t *m, size_t len)
+{
+    return len >= 18 && m[4] == ORL_RX_HELLO && (m[15] & 1);         // features: 7 bits each, this is the eighth
 }
 
 bool orl_parse_presets(const uint8_t *m, size_t len, orl_presets_t *out)

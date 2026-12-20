@@ -21,6 +21,7 @@
 #include "orl_preset.h"
 #include "orl_session.h"
 #include "stage.h"
+#include "tempo.h"
 #include "ui.h"
 
 int sim_errors, sim_failures;
@@ -121,6 +122,8 @@ static bool s_fw68;                      // the pedal runs 1.3.68 or later ("fw6
 static bool s_fw73;                      // the pedal runs 1.3.73 or later
 static bool s_fw81;                      // the pedal runs 1.3.81 or later
 static bool s_fw141;                     // the pedal runs 1.4.1
+static bool s_beat_fw;                   // with the beat clock ("beat")
+static int s_fw_bpm = 1200, s_fw_one;    // its tempo; how often beat one was set, -1 = forgotten
 static uint8_t s_live_v16[73];
 static uint8_t s_live_eq[14][32];        // 1.3.81: the bands of each block, as they play
 
@@ -207,6 +210,8 @@ static void plug(void)                   // power on: RAM is what flash holds
     s_status.epoch = ++epoch;
     s_status.link = ORL_READY;
     s_status.ping.fw[0] = 1, s_status.ping.fw[1] = s_fw141 ? 4 : 3, s_status.ping.fw[2] = s_fw141 ? 1 : s_fw81 ? 81 : s_fw73 ? 73 : s_fw68 ? 68 : 60;
+    s_status.beat = s_beat_fw;
+    s_fw_bpm = 1200, s_fw_one = -1;
     s_status.ping.cpu = 81;
     s_status.ping.temp = s_fw81 ? 48 : 0;
     s_status.params = (orl_params_t){ true, 80, true };
@@ -227,6 +232,14 @@ static void pedal_limits(void)
 static size_t hl(const uint8_t *p) { return (size_t)p[0] << 7 | p[1]; }
 
 // Handles a command like the pedal; returns the reply length.
+static void synced(void)                 // dsp_tempo_apply: Rates of what follows the tempo
+{
+    for (int b = 0; b < ORL_BLOCKS && s_beat_fw; b++) {
+        uint8_t *fx = orl_fx(&s_live, b), d = s_live.b[ORL_ST_TEMPO_DIV + b], cat = tone_category(b, fx[1]);
+        if (d && (cat == FX_MOD1 || cat == FX_MOD2)) fx[2] = tempo_block_p0(cat == FX_MOD1 ? TEMPO_KIND_MOD : TEMPO_KIND_MOD2, fx[1] & 7, 1, d, (uint16_t)s_fw_bpm);
+    }
+}
+
 static size_t pedal(uint8_t cmd, const uint8_t *p, size_t n, uint8_t *r)
 {
     static const uint8_t H[4] = { 0xF0, 0x7D, 0x4E, 0x32 };
@@ -394,11 +407,24 @@ static size_t pedal(uint8_t cmd, const uint8_t *p, size_t n, uint8_t *r)
     case 0x4B:
         if (p[0] == 0x7F) { memcpy(s_live.b + ORL_ST_MTAP + p[1] * 22, p + 2, 22); s_live_msgs++; return 0; }
         r[4] = 0x64; memcpy(s->st.b + ORL_ST_MTAP + p[1] * 22, p + 2, 22); break;
-    case 0x4F: r[4] = 0x73; memcpy(s_ram[p[1]].st.b + ORL_ST_TEMPO_DIV, p + 2, 14); s_writes++; break;
+    case 0x4F:
+        if (p[0] == 4 || p[0] == 2) {
+            if (!s_beat_fw) { CHECK(0, "beat clock message to a pedal without it"); return 0; }
+            if (p[0] == 4) {
+                if (p[1] == 1) s_fw_one = s_fw_one < 0 ? 1 : s_fw_one + 1;
+                if (p[1] == 2) s_fw_one = -1;
+                if (n == 4) s_fw_bpm = p[2] << 7 | p[3];
+            } else {
+                s_live.b[ORL_ST_TEMPO_DIV + p[2]] = p[3];
+            }
+            synced();
+            return 0;
+        }
+        r[4] = 0x73; memcpy(s_ram[p[1]].st.b + ORL_ST_TEMPO_DIV, p + 2, 14); s_writes++; break;
     case 0x27:
         if (!s->filled) return 0;
         s_old = s_active; s_old_until = esp_timer_get_time() + 500000;
-        s_active = p[0]; live_from(s); tone_knobs_in(&s_live); s_selects++;         // as the pedal does
+        s_active = p[0]; live_from(s); tone_knobs_in(&s_live); synced(); s_selects++;         // as the pedal does
         return 0;
     case 0x26:
         if (p[0] == 18) s_status.params.volume = p[1];
@@ -406,7 +432,8 @@ static size_t pedal(uint8_t cmd, const uint8_t *p, size_t n, uint8_t *r)
         else CHECK(0, "pedal setting %d", p[0]);
         return 0;
     case 0x31: orl_fx(&s_live, p[0])[0] = p[1]; return 0;
-    case 0x30: orl_fx(&s_live, p[0])[2 + p[1]] = p[2]; tone_knobs_out(&s_live); return 0;
+    case 0x30: if (p[1] == 0) s_live.b[ORL_ST_TEMPO_DIV + p[0]] = 0;          // by hand: off the tempo
+        orl_fx(&s_live, p[0])[2 + p[1]] = p[2]; tone_knobs_out(&s_live); return 0;
     case 0x38: memcpy(s_live.b + ORL_ST_SPLIT, p, 9); return 0;
     default: CHECK(0, "unexpected command %02x", cmd);
     }
@@ -468,6 +495,8 @@ void orl_live_fxx(const orl_state_t *s, const orl_state_t *was)
         if (n) talk(ORL_LIVE, cmd, p, n, NULL, NULL);
     }
 }
+esp_err_t orl_beat(uint8_t what, uint16_t bpm) { return talk(ORL_LIVE, 0x4F, (uint8_t[]){ 4, what, bpm >> 7, bpm & 127 }, 4, NULL, NULL); }
+esp_err_t orl_live_div(uint8_t b, uint8_t d) { return talk(ORL_LIVE, 0x4F, (uint8_t[]){ 2, 0x7F, b, d }, 4, NULL, NULL); }
 esp_err_t orl_volume(uint8_t v) { return talk(ORL_LIVE, 0x26, (uint8_t[]){ 18, v }, 2, NULL, NULL); }
 esp_err_t orl_tuner(bool on) { return talk(ORL_LIVE, 0x26, (uint8_t[]){ 30, on ? 127 : 0 }, 2, NULL, NULL); }
 
@@ -499,7 +528,7 @@ static void shot(const char *name)
 {
     run(120);
     char p[64];
-    sprintf(p, "shots/%s%s.ppm", s_fw141 ? "fw141_" : s_fw81 ? "fw81_" : s_fw73 ? "fw73_" : s_fw68 ? "fw68_" : "", name);
+    sprintf(p, "shots/%s%s.ppm", s_beat_fw ? "beat_" : s_fw141 ? "fw141_" : s_fw81 ? "fw81_" : s_fw73 ? "fw73_" : s_fw68 ? "fw68_" : "", name);
     FILE *f = fopen(p, "wb");
     fprintf(f, "P6 %d %d 255\n", LCD_W, LCD_H);
     for (int i = 0; i < LCD_W * LCD_H; i++) {
@@ -595,7 +624,7 @@ static void check_sound(const char *where)
             for (int k = 0; k < s->parts; k++) {
                 if (!strcmp(s->part[k].name, v.box[i].label)) tone_tweak(&want, s->part[k].tweak, s->part[k].tweaks);
             }
-            tone_tempo(&want, &(tone_tempo_t){ v.bpm_x10, s->delay_div, v.tapped });
+            tone_tempo(&want, &(tone_tempo_t){ v.bpm_x10, s->delay_div, v.tapped, s_beat_fw });
             uint16_t keep = 0;
             btn_t bt[6];
             song_buttons(s, bt);
@@ -666,7 +695,7 @@ static orl_state_t played(const tone_t *t)      // the sound being edited, as th
 {
     orl_state_t want = t->st;
     const song_t *s = stage_song();
-    tone_tempo(&want, &(tone_tempo_t){ s_at ? s_at : s->bpm_x10, s->delay_div, false });
+    tone_tempo(&want, &(tone_tempo_t){ s_at ? s_at : s->bpm_x10, s->delay_div, false, s_beat_fw });
     uint16_t keep = 0;
     btn_t bt[6];
     song_buttons(s, bt);
@@ -863,6 +892,75 @@ static void new_effects(void)
     if (!s_fw141) CHECK(f.st_size < (long)sizeof(tone_t) - 400, "in the oldest form (%ld)", (long)f.st_size);
     stage_edit_end(); run(1500);
     check_sound("without 1.4.1's effects");
+}
+
+// The beat clock: the pedal keeps a tremolo on its division itself, and a button says where beat one is
+static void beat_clock(void)
+{
+    printf("== beat one\n");
+    stage_goto(0, 4); run(3000);
+    press(3); run(1500);
+    stage_lock();
+    song_t *s = stage_song();
+    const song_t was = *s;
+    song_buttons(s, s->button);
+    s->own_buttons = true;
+    s->button[1] = (btn_t){ BTN_ONE, 0 };
+    stage_edited();
+    stage_unlock();
+    run(300);
+    const tone_t *lt = lib_tone(s->part[0].tone);
+    if (!lt) lt = lib_tone(lib.role[s->part[0].role]);
+    tone_t t = *lt;
+    const tone_t old = t;
+    uint16_t id;
+    stage_view_t v;
+    stage_view(&v);
+    CHECK(!strcmp(v.box[1].label, "BEAT 1") && v.box[1].dim == !s_beat_fw && !v.box[1].on, "its button: %s", v.box[1].sub);
+    memcpy(orl_fx(&t.st, 11), (uint8_t[]){ 1, FX_MOD2 << 3 | 3, 44, 120, 127, 0 }, 6);          // Optical Tremolo, on eighths
+    t.st.b[ORL_ST_TEMPO_DIV + 11] = 3;
+    CHECK(edit_send(t.id, &t, true) == ESP_OK && stage_edit_keep(NULL, &id) == ESP_OK, "a tremolo"); run(5000);
+    stage_edit_end(); run(1500);
+    check_sound("a tremolo on the tempo");
+    const uint8_t *live = s_live.b + ORL_ST_TEMPO_DIV;
+    CHECK(live[11] == (s_beat_fw ? 3 : 0), "the pedal follows the tempo: %d", live[11]);
+    if (s_beat_fw) CHECK(s_fw_bpm == s->bpm_x10 && s_fw_one == -1, "at %d, one %d", s_fw_bpm, s_fw_one);
+    shot("30_beat_one");
+    press(1); run(100);
+    stage_view(&v);
+    CHECK(v.box[1].on == s_beat_fw && s_fw_one == (s_beat_fw ? 1 : -1), "set: %d", s_fw_one);
+    if (!s_beat_fw) CHECK(strstr(v.note, "Beat 1 needs"), "says why not: %s", v.note);
+    press(4); run(800); press(3); run(800);                                 // it stays through part changes
+    check_sound("back on the tremolo's part");
+    CHECK(live[11] == (s_beat_fw ? 3 : 0) && s_fw_one == (s_beat_fw ? 1 : -1), "still on the one");
+    const int sel = s_selects;
+    CHECK(stage_tempo(1000) == ESP_OK, "another tempo"); run(300);
+    CHECK(live[11] == (s_beat_fw ? 3 : 0) && s_selects == sel, "followed without a restart");
+    if (s_beat_fw) CHECK(s_fw_bpm == 1000 && s_fw_one == 1, "the pedal was told: %d", s_fw_bpm);
+    stage_tempo(0); run(300);
+    t.st.b[ORL_ST_TEMPO_DIV + 11] = 1;                                      // quarters, then by hand, while it plays
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "quarters"); run(300);
+    check_edit("quarters", &t);
+    CHECK(live[11] == (s_beat_fw ? 1 : 0) && s_selects == sel, "changed live");
+    t.st.b[ORL_ST_TEMPO_DIV + 11] = 0, orl_fx(&t.st, 11)[2] = 70;
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "by hand"); run(300);
+    check_edit("by hand", &t);
+    CHECK(live[11] == 0 && orl_fx(&s_live, 11)[2] == 70 && s_selects == sel, "its own speed again");
+    stage_edit_end(); run(500);
+    press(1); run(100);
+    stage_step(1); run(1500);
+    CHECK(s_fw_one == -1, "a new song starts without it: %d", s_fw_one);
+    const song_t *next = stage_song();
+    if (next && s_beat_fw) CHECK(s_fw_bpm == next->bpm_x10, "at its tempo: %d", s_fw_bpm);
+    stage_step(-1); run(1500);
+    CHECK(edit_send(t.id, &old, true) == ESP_OK && stage_edit_keep(NULL, &id) == ESP_OK, "as it was"); run(3000);
+    stage_edit_end();
+    stage_lock();
+    *stage_song() = was;
+    stage_edited();
+    stage_unlock();
+    run(1500);
+    check_sound("after beat one");
 }
 
 // The tempo a sound is usually played at: kept with it, heard only while it is edited by itself
@@ -1222,7 +1320,8 @@ static int s_part_box(int part)          // the button of a part of the song tha
 int main(int argc, char **argv)
 {
     const bool second = argc > 1 && !strcmp(argv[1], "again");
-    s_fw141 = argc > 1 && !strcmp(argv[1], "fw141");
+    s_beat_fw = argc > 1 && !strcmp(argv[1], "beat");
+    s_fw141 = s_beat_fw || (argc > 1 && !strcmp(argv[1], "fw141"));
     s_fw81 = s_fw141 || (argc > 1 && !strcmp(argv[1], "fw81"));
     s_fw73 = s_fw81 || (argc > 1 && !strcmp(argv[1], "fw73"));
     s_fw68 = s_fw73 || (argc > 1 && !strcmp(argv[1], "fw68"));
@@ -1586,6 +1685,7 @@ int main(int argc, char **argv)
         stage_where(&set, &pos);
         own_eqs();
         own_tempos();
+        beat_clock();
         new_effects();
         stage_goto(set, pos); run(3000);
     }

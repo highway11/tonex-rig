@@ -16,6 +16,7 @@ typedef struct {
     orl_ping_t    ping;          // valid when link is ORL_READY
     orl_presets_t presets;
     orl_params_t  params;
+    bool          beat;          // it keeps tempo-following LFOs on a beat clock (orl_beat)
     orl_tuner_t   tuner;         // also when it was started on the pedal itself
     uint8_t       playing;       // slot we asked for last, else what the pedal reports (16-149: not one of ours)
     uint32_t      version;       // goes up with every change
@@ -50,6 +51,11 @@ esp_err_t orl_live_eq_cut(uint8_t block, uint8_t lo, uint8_t hi, uint8_t slopes)
 esp_err_t orl_live_eq_bands(const orl_state_t *s, uint8_t block);
 // 1.4.0 and later: what of ORL_ST_FXX differs from `was`, the state playing
 void orl_live_fxx(const orl_state_t *s, const orl_state_t *was);
+
+// Only with orl_status_t.beat. Plays at this tempo, and: 1 = beat one is now, tremolos on the tempo start here and
+// stay on it through part changes; 2 = forget that; 0 = neither.
+esp_err_t orl_beat(uint8_t what, uint16_t bpm_x10);
+esp_err_t orl_live_div(uint8_t block, uint8_t div);      // the note value a block's speed follows (ORL_ST_TEMPO_DIV)
 
 // For the whole pedal, not a preset. None of these are written to the pedal's flash.
 esp_err_t orl_split(const uint8_t split[9]);       // of the sound playing, as in orl_state_t
