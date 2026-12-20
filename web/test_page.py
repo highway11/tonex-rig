@@ -403,15 +403,28 @@ def test_four_tap_delay(page):                     # the song playing is at 113 
     expect(page.get_by_label("Tempo (BPM)")).to_have_attribute("placeholder", "113")
     block(page, 7).locator(".name").click()
     page.get_by_label("Type").select_option(str(9 << 3 | 6))
-    page.get_by_label("Delay time").select_option("1")                # 1/4: Time is a quarter note
-    expect(page.get_by_text("Original · drag a tap to make it yours")).to_be_visible()
+    expect(page.get_by_label("Delay time")).to_have_count(0)         # the taps are the delay times
+    expect(page.get_by_role("slider", name="Time", exact=True)).to_have_count(0)
+    expect(page.get_by_text("The pedal's own pattern · drag a tap to make it yours")).to_be_visible()
+    follow, fixed = (page.get_by_role("button", name=n, exact=True) for n in ("Follow the song's tempo", "Fixed milliseconds"))
+    expect(follow).to_have_attribute("aria-pressed", "true")
     st = heard(page)
-    assert st[18 + 42 + 1] == 9 << 3 | 6 and st[208] == 127 == st[230]
+    assert st[18 + 42 + 1] == 9 << 3 | 6 and st[208] == 127 == st[230] and st[252 + 7] == 1
     page.get_by_label("Tap 1 time as a note").select_option(label="Dotted 1/8")
     original = [[2048, 127, 35, 123], [4096, 127, 92, 127], [6144, 127, 30, 123], [8192, 127, 97, 127]]
     picked = heard(page)
     assert tap_unit(picked) == (7, 0, [[6144, 127, 35, 123]] + original[1:])
-    expect(page.locator("button", has_text="Original taps")).to_be_visible()
+    expect(page.locator("button", has_text="Reset taps")).to_be_visible()
+    note = page.get_by_label("Tap 1 time as a note")
+    assert note.evaluate("s => [...s.options].map(o => o.textContent)") == [
+        "1/32", "1/16 triplet", "1/16", "1/8 triplet", "Dotted 1/16", "1/8", "1/4 triplet", "Dotted 1/8", "1/4", "1/2 triplet",
+        "Dotted 1/4", "1/2", "Dotted 1/2"]                          # in order; a whole note is over the pedal's 2 s at 113 BPM
+    note.select_option(label="Dotted 1/2")                          # needs a longer Time: the others stay on their notes
+    st = heard(page)
+    assert st[252 + 7] == 5 and [t[0] for t in tap_unit(st)[2]] == [12288, 2048, 3072, 4096]
+    expect(page.get_by_text("Dotted 1/2 · 1593 ms")).to_be_visible()
+    note.select_option(label="Dotted 1/8")
+    assert heard(page) == picked
     page.get_by_role("button", name="Edit tap 2").click()
     drag_tap(page, (0.25, 127), (0.75, 64))                         # a dotted 1/4, at about half the level
     block_, flags, taps = tap_unit(heard(page))
@@ -423,11 +436,29 @@ def test_four_tap_delay(page):                     # the song playing is at 113 
     page.get_by_role("button", name="Edit tap 1").click()
     page.get_by_role("slider", name="Tap 1 feedback").fill("0")
     assert tap_unit(heard(page))[2][0] == [6144, 0, 35, 123]
-    page.get_by_role("button", name="Free", exact=True).click()     # the taps stay where they are, in ms
+    before = heard(page)
+    fixed.click()                                                    # the taps stay where they are, in ms
     _, flags, taps = tap_unit(heard(page))
     assert flags == 1 and taps[0][0] == round(0.75 * 60000 / 113 / 2000 * 16383) and taps[3][0] == round(60000 / 113 / 2000 * 16383)
-    page.locator("button", has_text="Original taps").click()
-    assert tap_unit(heard(page)) == (127, 0, [[0, 0, 64, 0]] * 4)
+    expect(page.get_by_text("These times stay the same at any tempo. The notes shown are at 113 BPM.")).to_be_visible()
+    follow.click()                                                   # and back on their notes
+    assert heard(page) == before
+    # A sound from before, its taps shares of a 1/8: shown as the notes they play, the same after a change of something else
+    page.evaluate("change(() => { ed.st[AT.div + 7] = 3; })")
+    expect(page.get_by_text("Dotted 1/16 · 199 ms")).to_be_visible()
+    page.get_by_role("slider", name="Tap 1 pan").fill("64")
+    st = heard(page)
+    assert st[252 + 7] == 1 and [t[0] for t in tap_unit(st)[2]] == [3072, 2048, 3072, 4096]
+    # ... and of a Time set by hand: fixed times
+    page.evaluate("change(() => { ed.st[AT.div + 7] = 0; fx(7)[2] = 64; })")
+    expect(fixed).to_have_attribute("aria-pressed", "true")
+    page.get_by_role("slider", name="Tap 1 pan").fill("35")
+    _, flags, taps = tap_unit(heard(page))
+    assert flags == 1 and abs(taps[0][0] - 0.375 * 622 / 2000 * 16383) < 5
+    page.locator("button", has_text="Reset taps").click()
+    st = heard(page)
+    assert tap_unit(st) == (127, 0, [[0, 0, 64, 0]] * 4) and st[252 + 7] == 1
+    expect(follow).to_have_attribute("aria-pressed", "true")
     page.locator("button", has_text="Dual delay (2 taps)").click()
     assert tap_unit(heard(page)) == (7, 0, [[6144, 127, 12, 120], [8192, 127, 115, 120], [0, 0, 64, 0], [0, 0, 64, 0]])
     page.get_by_label("Snap to").select_option("off")
@@ -1117,14 +1148,21 @@ def test_wide_four_tap_delay(wide):
     pick(page, "Lead Boost")
     tile(page, 7).locator(".face").click()
     expect(page.get_by_label("Tempo (BPM)")).to_have_attribute("placeholder", "113")
-    page.get_by_label("Type").select_option(str(9 << 3 | 6))      # its Time knob: 396 ms
-    expect(page.get_by_text("Time is set by hand, so the notes are at 113 BPM", exact=False)).to_be_visible()
-    drag_tap(page, (0.375, 123), (0.49, 100))                      # tap 3 to the nearest note: a dotted 1/8 at 113 BPM
-    _, _, taps = tap_unit(heard(page))
-    want = page.evaluate("timeFor({free: false}, noteMs(NOTES[7], delayTime(7)), delayTime(7))")
-    assert taps[2][0] == want and abs(taps[2][3] - 100) <= 1 and taps[0] == [2048, 127, 35, 123]
-    expect(page.get_by_text("Dotted 1/8 · 398 ms")).to_be_visible()
+    page.get_by_label("Type").select_option(str(9 << 3 | 6))      # the timeline: up to a 1/2 note
+    drag_tap(page, (0.375, 123), (0.64, 100))                      # tap 3, a dotted 1/8, to the nearest note: a 1/2 triplet
+    _, flags, taps = tap_unit(heard(page))
+    assert flags == 0 and taps[2][0] == round(4 / 3 * 8192) and abs(taps[2][3] - 100) <= 1 and taps[0] == [2048, 127, 35, 123]
+    expect(page.get_by_text("1/2 triplet · 708 ms")).to_be_visible()
     page.screenshot(path=OUT / "wide_taps.png")
+    page.get_by_role("slider", name="Tap 3 time").fill("8300")     # between notes
+    expect(page.get_by_text("538 ms", exact=True)).to_be_visible()
+    assert tap_unit(heard(page))[2][2][0] == 8300
+    page.get_by_role("button", name="Fixed milliseconds").click()
+    drag_tap(page, (538 / (538 * 1.25), 100), (398 / (538 * 1.25), 100))      # notes at the song's tempo here too
+    _, flags, taps = tap_unit(heard(page))
+    assert flags == 1 and abs(taps[2][0] - 45000 / 113 / 2000 * 16383) <= 1
+    expect(page.get_by_text("Dotted 1/8 · 398 ms")).to_be_visible()
+    page.screenshot(path=OUT / "wide_taps_fixed.png")
 
 
 def centre(loc):

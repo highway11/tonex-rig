@@ -575,10 +575,12 @@ function geqSliders(src) {                   // a graphic EQ's bands, upright as
 
 // ---- the 4-tap delay: one delay line read at four places. A block without taps of its own plays
 // the original ones (25 / 50 / 75 / 100% of Time); the first change makes them its own.
+// The pedal keeps a tap as a share of the block's Time (up to twice that) or, Free, in milliseconds. Here a tap
+// is a note of the song's tempo or a fixed time, and Time is looked after: a quarter, or a half when a tap needs it.
 
 const MTAP_ONE = 8192, MTAP_MAX = 16383, MEMORY = 2000, TAP_GAIN = 0.6;
 const ORIGINAL = [[2048, 127, 35, 123], [4096, 127, 92, 127], [6144, 127, 30, 123], [8192, 127, 97, 127]];   // time, feedback, pan, level
-const DUAL = [[6144, 127, 12, 120], [8192, 127, 115, 120], [0, 0, 64, 0], [0, 0, 64, 0]];
+const DUAL = [[3 / 4, 127, 12, 120], [1, 127, 115, 120], [0, 0, 64, 0], [0, 0, 64, 0]];      // in quarter notes
 const NOTES = [                              // quarters, name, short name, s(traight) d(otted) t(riplet)
   [1 / 8, '1/32', '1/32', 's'], [1 / 6, '1/16 triplet', '1/16t', 't'], [1 / 4, '1/16', '1/16', 's'], [1 / 3, '1/8 triplet', '1/8t', 't'],
   [3 / 8, 'Dotted 1/16', '1/16d', 'd'], [1 / 2, '1/8', '1/8', 's'], [2 / 3, '1/4 triplet', '1/4t', 't'], [3 / 4, 'Dotted 1/8', '1/8d', 'd'],
@@ -600,17 +602,23 @@ const fourTap = o => o < 14 && !isAmp(o) && !isCab(o) && catOf(o, fx(o)[1]) === 
 const tapsOf = list => list.map(([time, fb, pan, lvl]) => ({time, fb, pan, lvl}));
 function readUnit(b) {
   const u = unitOf(b);
-  if (u < 0) return {own: false, free: false, taps: tapsOf(ORIGINAL)};
-  const a = unitAt(u);
-  return {own: true, free: !!(a[1] & 1), taps: [0, 1, 2, 3].map(i => {
+  const T = delayTime(b), a = u < 0 ? [] : unitAt(u), free = !!(a[1] & 1), follow = !free && !!T.q;
+  const raw = u < 0 ? tapsOf(ORIGINAL) : [0, 1, 2, 3].map(i => {
     const [hi, lo, fb, pan, lvl] = a.subarray(2 + i * 5, 7 + i * 5);
     return {time: (hi & 127) << 7 | lo & 127, fb, pan, lvl};
-  })};
+  });
+  // at: quarter notes when they follow the tempo, else milliseconds
+  return {own: u >= 0, follow, taps: raw.map(({time, ...t}) => ({at: free ? time * MEMORY / MTAP_MAX : time / MTAP_ONE * (follow ? T.q : T.ms), ...t}))};
 }
 function writeUnit(b, unit) {                // into its own unit, else a free one, else one another block let go of
   let u = unitOf(b);
   if (u < 0) u = [0, 1].find(x => unitAt(x)[0] === 0x7F) ?? [0, 1].find(x => !fourTap(unitAt(x)[0])) ?? 1;
-  unitAt(u).set([b, unit.free ? 1 : 0, ...unit.taps.flatMap(t => [t.time >> 7 & 127, t.time & 127, t.fb, t.pan, t.lvl])]);
+  const div = Math.max(...unit.taps.map(t => t.at)) > 2.001 ? 5 : 1;      // 1/2 or 1/4
+  if (unit.follow) ed.st[AT.div + b] = div;
+  unitAt(u).set([b, unit.follow ? 0 : 1, ...unit.taps.flatMap(t => {
+    const time = clamp(Math.round(unit.follow ? t.at / DIVQ[div] * MTAP_ONE : t.at / MEMORY * MTAP_MAX), 0, MTAP_MAX);
+    return [time >> 7, time & 127, t.fb, t.pan, t.lvl];
+  })]);
 }
 function editUnit(b, f, gesture) {
   change(() => { const u = readUnit(b); f(u); writeUnit(b, u); }, gesture);
@@ -619,19 +627,24 @@ function editUnit(b, f, gesture) {
 // The block's Time as it plays: the note it follows at the tempo now, else its Time knob
 function delayTime(b) {
   const s = song(now.song), bpm = heardBpm() || s?.bpm || 120;
-  const div = (s && s.delay) || ed.st[AT.div + b] || (now.tempo === 'tapped' ? 1 : 0);
+  const div = ed.st[AT.div + b] || (s && s.delay) || (now.tempo === 'tapped' ? 1 : 0);      // as division() in rig_tone.c
   return div ? {ms: 60000 / bpm * DIVQ[div], q: DIVQ[div], bpm} : {ms: delayMs(6, fx(b)[2]), q: 0, bpm};
 }
-const tapMs = (u, i, T) => Math.min(u.taps[i].time, MTAP_MAX) * (u.free ? MEMORY / MTAP_MAX : T.ms / MTAP_ONE);
-const timeFor = (u, ms, T) => clamp(Math.round(u.free ? ms / MEMORY * MTAP_MAX : ms / Math.max(T.ms, 1) * MTAP_ONE), 0, MTAP_MAX);
-const noteMs = (n, T) => n[0] * 60000 / T.bpm;
-const longest = (u, T) => Math.min(u.free ? MEMORY : MTAP_MAX * T.ms / MTAP_ONE, MEMORY);
+const quarter = T => 60000 / T.bpm;
+const tapMs = (u, i, T) => u.taps[i].at * (u.follow ? quarter(T) : 1);
+const atFor = (u, ms, T) => u.follow ? ms / quarter(T) : ms;
+const noteMs = (n, T) => n[0] * quarter(T);
+const longest = (u, T) => Math.min(u.follow ? 4 * quarter(T) : MEMORY, MEMORY);
+// How far the timeline and the Time slider go: a 1/2 note, or a whole one when a tap is longer than a 1/2
+function tapSpan(u, T) {
+  const far = Math.max(...[0, 1, 2, 3].map(i => tapMs(u, i, T)));
+  return u.follow ? (far > 2.001 * quarter(T) ? 4 : 2) * quarter(T) : clamp(far * 1.25, 250, MEMORY);
+}
 const snapNotes = (u, T) => NOTES.filter(n => (snap === 'all' || snap === 'off' || n[3] === 's' || n[3] === snap[1]) && noteMs(n, T) <= longest(u, T) + 0.5);
-const noteOf = (u, i, T) => NOTES.find(n => Math.abs(timeFor(u, noteMs(n, T), T) - u.taps[i].time) <= 1);
-function timeText(u, i, T, time = u.taps[i].time) {
-  const v = {...u, taps: u.taps.map((t, k) => k === i ? {...t, time} : t)}, ms = tapMs(v, i, T), n = noteOf(v, i, T);
-  const far = ms > MEMORY + 0.5 ? ` (plays at ${MEMORY})` : '';
-  return (n ? n[1] + ' · ' : u.free ? '' : Math.round(time / MTAP_ONE * 100) + '% · ') + Math.round(ms) + ' ms' + far;
+const noteNear = (ms, T, by) => NOTES.find(n => Math.abs(noteMs(n, T) - ms) <= by);
+function timeText(ms, T) {
+  const n = noteNear(ms, T, 0.5);
+  return (n ? n[1] + ' · ' : '') + Math.round(ms) + ' ms' + (ms > MEMORY + 0.5 ? ` (plays at ${MEMORY})` : '');
 }
 const tapLevel = v => v ? (20 * Math.log10(v / 127 * TAP_GAIN)).toFixed(1) + ' dB' : 'off';
 function panColour(p) {                      // left cyan, centre white, right orange: as in OpenRig
@@ -655,8 +668,7 @@ function taps(b) {
 
   function draw() {
     const u = readUnit(b), T = delayTime(b), sel = tapSel[b] || 0;
-    const far = Math.max(...[0, 1, 2, 3].map(i => tapMs(u, i, T)));
-    const span = drag ? drag.span : u.free ? clamp(Math.max(far, T.ms) * 1.25, 250, MEMORY) : Math.max(T.ms * 2, 50);
+    const span = drag ? drag.span : tapSpan(u, T);
     const x = ms => L + clamp(ms / span, 0, 1) * (W - L - R), y = lvl => BOT - lvl / 127 * (BOT - TOP);
     g = {span, x, ms: px => clamp((px - L) / (W - L - R), 0, 1) * span, lvl: py => Math.round(clamp((BOT - py) / (BOT - TOP), 0, 1) * 127)};
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
@@ -672,10 +684,6 @@ function taps(b) {
       }
     }
     kids.push(svgEl('line', {x1: L, x2: W - R, y1: BOT, y2: BOT, stroke: '#a9b3bf', 'stroke-opacity': 0.5}));
-    if (T.ms <= span) {
-      kids.push(svgEl('line', {x1: x(T.ms), x2: x(T.ms), y1: TOP, y2: BOT, stroke: '#a9b3bf', 'stroke-dasharray': '3 3'}));
-      kids.push(svgEl('text', {x: x(T.ms), y: H - 6, 'text-anchor': 'middle'}, `Time ${Math.round(T.ms)} ms`));
-    }
     kids.push(svgEl('text', {x: L, y: H - 6}, '0'), svgEl('text', {x: W - R, y: H - 6, 'text-anchor': 'end'}, `${Math.round(span)} ms`));
     for (const i of [0, 1, 2, 3].filter(i => i !== sel).concat(sel)) {
       const t = u.taps[i], hx = x(Math.min(tapMs(u, i, T), MEMORY)), hy = y(t.lvl), c = panColour(t.pan), on = i === sel;
@@ -691,23 +699,29 @@ function taps(b) {
 
   function head() {                          // what a change of one setting can change above the rows
     const u = readUnit(b), T = delayTime(b), sel = tapSel[b] || 0;
-    const preset = (list, free) => () => editUnit(b, x => { x.free = free; x.taps = tapsOf(list); });
-    const why = snap === 'off' ? '' : u.free ? `Free taps keep their milliseconds: the notes are at ${Math.round(T.bpm)} BPM.`
-      : !T.q ? `Time is set by hand, so the notes are at ${Math.round(T.bpm)} BPM and stay there if the tempo changes. With Delay time on a note, the taps follow the tempo.` : '';
+    const why = u.follow || snap === 'off' ? '' : `These times stay the same at any tempo. The notes shown are at ${Math.round(T.bpm)} BPM.`;
+    const follow = on => {                   // where they are now: on the note when it's as good as there
+      if (on && !u.own) return change(() => { ed.st[AT.div + b] = 1; });
+      editUnit(b, x => {
+        const ms = [0, 1, 2, 3].map(i => Math.min(tapMs(x, i, T), longest({follow: on}, T)));
+        x.follow = on;
+        ms.forEach((m, i) => { x.taps[i].at = on ? noteNear(m, T, 3)?.[0] ?? atFor(x, m, T) : m; });
+      });
+    };
     top.replaceChildren(
       h('div', {className: 'row wrap'},
-        choice('Taps', [[false, 'Sync', 'Tap times are shares of Time, and follow it'], [true, 'Free', 'Tap times in milliseconds, whatever Time is']], u.free,
-          free => editUnit(b, x => { const ms = [0, 1, 2, 3].map(i => tapMs(x, i, T)); x.free = free; ms.forEach((m, i) => { x.taps[i].time = timeFor(x, m, T); }); })),
-        btn('Dual delay (2 taps)', preset(DUAL, false), '', 'Two stereo taps at 75% (left) and 100% (right) of Time; taps 3 and 4 off, for less CPU'),
-        u.own ? btn('Original taps', () => change(() => clearUnit(unitOf(b))), '', 'Back to the original 25 / 50 / 75 / 100% taps')
-          : h('span', {className: 'small'}, 'Original · drag a tap to make it yours')),
+        choice('Taps', [[true, 'Follow the song\'s tempo', 'A tap on a 1/8 is a 1/8 at any tempo'], [false, 'Fixed milliseconds', 'The same times whatever the tempo is']], u.follow, follow),
+        btn('Dual delay (2 taps)', () => editUnit(b, x => { x.follow = true; x.taps = DUAL.map(([at, fb, pan, lvl]) => ({at, fb, pan, lvl})); }), '',
+          'Two taps: a dotted 1/8 on the left and a 1/4 on the right; taps 3 and 4 off, for less CPU'),
+        u.own ? btn('Reset taps', () => change(() => { clearUnit(unitOf(b)); ed.st[AT.div + b] = 1; }), '', 'Back to the pedal\'s own pattern: 1/16, 1/8, dotted 1/8 and 1/4')
+          : h('span', {className: 'small'}, 'The pedal\'s own pattern · drag a tap to make it yours')),
       h('label', {className: 'row'}, h('span', {}, 'Snap to'), select(SNAPS.map(([v, t]) => opt(v, t)), snap,
         v => { snap = v; localStorage.setItem('snap', v); redraw(); }, 'Snap to')),
       why && h('p', {}, why));
     picker.replaceChildren(h('span', {className: 'small'}, 'Edit tap'), ...[0, 1, 2, 3].map(i => {
       const t = u.taps[i], c = panColour(t.pan);
       return h('button', {type: 'button', 'aria-pressed': String(i === sel), style: i === sel ? `background:${c};color:#0c0e11;border-color:${c}` : `color:${c}`,
-        title: `Tap ${i + 1}: ${timeText(u, i, T)}, ${tapLevel(t.lvl)}, ${pan(t.pan)}`, 'aria-label': `Edit tap ${i + 1}`,
+        title: `Tap ${i + 1}: ${timeText(tapMs(u, i, T), T)}, ${tapLevel(t.lvl)}, ${pan(t.pan)}`, 'aria-label': `Edit tap ${i + 1}`,
         onclick: () => { tapSel[b] = i; paint(true); }}, i + 1);
     }));
   }
@@ -716,11 +730,14 @@ function taps(b) {
     const u = readUnit(b), T = delayTime(b), i = tapSel[b] || 0, t = u.taps[i];
     const after = () => { head(); draw(); };
     const knob = (title, value, show, set) => named(range(title, value, show, v => { editUnit(b, x => set(x.taps[i], v), `tap ${i} ${title}`); after(); }, () => { ed.gesture = null; }), `Tap ${i + 1} ${title.toLowerCase()}`);
-    const time = named(range('Time', t.time, v => timeText(u, i, T, v), v => { editUnit(b, x => { x.taps[i].time = v; }, `tap ${i} time`); after(); }, () => { ed.gesture = null; }, MTAP_MAX), `Tap ${i + 1} time`);
-    const n = noteOf(u, i, T), notes = snapNotes(u, T);
+    const fine = u.follow ? MTAP_ONE : MTAP_MAX / MEMORY, ms = v => v / fine * (u.follow ? quarter(T) : 1);      // the slider's steps
+    const most = u.follow ? Math.min(tapSpan(u, T), MEMORY) / quarter(T) : MEMORY;
+    const time = named(range('Time', Math.round(t.at * fine), v => timeText(ms(v), T), v => { editUnit(b, x => { x.taps[i].at = v / fine; }, `tap ${i} time`); after(); },
+      () => { ed.gesture = null; }, Math.round(most * fine)), `Tap ${i + 1} time`);
+    const n = noteNear(tapMs(u, i, T), T, 0.5), notes = snapNotes(u, T);
     return [
-      snap !== 'off' && h('label', {}, 'Time as a note', select([opt('', n ? n[1] : 'Between notes'), ...notes.filter(x => x !== n).map(x => opt(NOTES.indexOf(x), x[1]))], '',
-        v => editUnit(b, x => { x.taps[i].time = timeFor(x, noteMs(NOTES[+v], T), T); }), `Tap ${i + 1} time as a note`)),
+      snap !== 'off' && h('label', {}, 'Time as a note', select([!n && opt('', 'Between notes'), ...NOTES.map((x, k) => (x === n || notes.includes(x)) && opt(k, x[1]))].filter(Boolean),
+        n ? NOTES.indexOf(n) : '', v => { if (v !== '') editUnit(b, x => { x.taps[i].at = atFor(x, noteMs(NOTES[+v], T), T); }); }, `Tap ${i + 1} time as a note`)),
       time,
       knob('Level', t.lvl, tapLevel, (x, v) => { x.lvl = v; }),
       knob('Pan', t.pan, pan, (x, v) => { x.pan = v; }),
@@ -755,10 +772,10 @@ function taps(b) {
     editUnit(b, u => {
       let ms = Math.min(g.ms(px), longest(u, T));
       if (snap !== 'off' && !e.altKey) {
-        const best = snapNotes(u, T).map(n => [noteMs(n, T), Math.abs(g.x(noteMs(n, T)) - px)]).sort((a, c) => a[1] - c[1])[0];
+        const best = snapNotes(u, T).filter(n => noteMs(n, T) <= g.span + 0.5).map(n => [noteMs(n, T), Math.abs(g.x(noteMs(n, T)) - px)]).sort((a, c) => a[1] - c[1])[0];
         if (best) ms = best[0];
       }
-      u.taps[i].time = timeFor(u, ms, T);
+      u.taps[i].at = atFor(u, ms, T);
       u.taps[i].lvl = g.lvl(py);
     }, drag.gesture);
     paint(true);

@@ -261,6 +261,16 @@ def test_tempo(lib, presets):
     t.st.b[252 + 7] = 3
     assert abs(delay_ms(3, p0(120)) - 250) < 10
     assert p0(120, 0, True) == p0(120) and bytes(out.b[252:266]) == bytes(14)
+    # a 4-tap on the tempo keeps its notes whatever delay time the song has; one set by hand follows the song's
+    t.st.b[18 + 7 * 6 + 1] = 9 << 3 | 6
+    t.st.b[252 + 7] = 1
+    for div in range(7):
+        assert p0(120, div) == p0(120) and abs(delay_ms(6, p0(120, div)) - 500) < 10
+    t.st.b[252 + 7] = 0
+    assert p0(120) == own and abs(delay_ms(6, p0(120, 3)) - 250) < 10
+    t.st.b[18 + 7 * 6 + 1] = st.block(7)[1]
+    t.st.b[252 + 7] = 3
+    p0(120, 0, True)
     # nothing but Time and the divisions changes
     diff = [i for i in range(275) if out.b[i] != t.st.b[i]]
     assert set(diff) <= {18 + 7 * 6 + 2, 252 + 7}

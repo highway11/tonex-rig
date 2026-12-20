@@ -48,9 +48,10 @@ How it works:
   low and high cut and their slopes), with `eqFits` and `eqBlock`, where it plays (its spectrum); the page sends
   the whole of it back as the body of `POST /api/master`, the newest one at a time. `eqOn` false: switched off to
   compare (plays as if flat, the settings kept); the body `on` or `off` switches it.
-- The 4-tap timeline snaps a dragged tap to note values (Alt places it between them). In Sync the taps are
-  shares of Time, so they stay on the notes when Time follows the tempo; with Time set by hand, or in Free,
-  the notes are worked out at the tempo now.
+- The 4-tap timeline snaps a dragged tap to note values (Alt places it between them). A tap is a note of the
+  song's tempo or a fixed number of milliseconds. The pedal keeps the first as a share of the block's Time, so the page
+  looks after Time itself (`writeUnit` in `extras.js`): a 1/4, or a 1/2 when a tap is longer than that. There is no Time
+  control for a 4-tap, and a song's own delay time doesn't move its taps (`division` in `rig_tone.c`).
 - A sound opened by itself: the tempo field is the sound's own BPM (`bpm` in `/api/edit`, 0 = none, `bpm_x10` in
   `tone_t`), changed and saved like its settings, and heard while it is edited (`own`). Without one it plays at the
   song's. Songs and parts never use it. `/api/now` then gives `tempo` as "sound".

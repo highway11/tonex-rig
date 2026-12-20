@@ -53,7 +53,9 @@ static uint8_t division(const orl_state_t *st, int b, const tone_tempo_t *tempo)
     uint8_t kind = tempo_kind(tone_category(b, model), model), d = tempo_div_valid(st->b[ORL_ST_TEMPO_DIV + b]);
     if (kind == TEMPO_KIND_NONE) return TEMPO_FREE;
     if (kind == TEMPO_KIND_DELAY || kind == TEMPO_KIND_LOFI_DELAY) {
-        if (tempo->delay_div) return tempo_div_valid(tempo->delay_div);
+        // A 4-tap on the tempo has a note for each tap, and they are shares of this time: the song's own would move them all
+        const bool taps = kind == TEMPO_KIND_DELAY && (model & 7) == 6 && d != TEMPO_FREE;
+        if (tempo->delay_div && !taps) return tempo_div_valid(tempo->delay_div);
         if (d == TEMPO_FREE && tempo->tapped) return TEMPO_QUARTER;
     }
     return d;
