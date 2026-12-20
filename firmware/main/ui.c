@@ -340,12 +340,20 @@ static void on_adjust(lv_event_t *e)
     adjust(s_edit_box);
 }
 
+static void open_button(int box);
+static void on_late(lv_event_t *e)       // the list stays, to go on until it feels right
+{
+    stage_one_late((int)DATA(e));
+    open_button(s_edit_box);
+}
+
 static void open_button(int box)
 {
     char t[96];
     stage_view_t v;
     stage_view(&v);
     s_edit_box = box;
+    const int late = stage_one_late(0);
     stage_lock();
     const song_t *s = stage_song();
     if (s) {
@@ -365,6 +373,13 @@ static void open_button(int box)
         if (now.type == BTN_TAP && v.tapped && v.bpm_x10 != s->bpm_x10) {
             snprintf(t, sizeof(t), LV_SYMBOL_SAVE "  Keep %d BPM for this song", (v.bpm_x10 + 5) / 10);
             ui_item(t, false, on_keep_bpm, v.bpm_x10);
+        }
+        if (now.type == BTN_ONE) {
+            if (late) snprintf(t, sizeof(t), "Tremolos start %d ms after beat 1", late);
+            else strcpy(t, "Tremolos start right on beat 1");
+            ui_heading(t);
+            ui_item(LV_SYMBOL_RIGHT "  Later (+10 ms)", false, on_late, 10);
+            ui_item(LV_SYMBOL_LEFT "  Earlier (-10 ms)", false, on_late, -10);
         }
         if (now.type == BTN_TAP || ((now.type == BTN_TOGGLE || now.type == BTN_HOLD) && now.arg == FX_DELAY)) {
             snprintf(t, sizeof(t), "Delay time in this song (%d BPM)", (v.bpm_x10 + 5) / 10);

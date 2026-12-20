@@ -75,6 +75,8 @@ char *stage_library(void);                       // {"rev":..,"tones":[{id,name}
 esp_err_t stage_library_set(const char *json, uint32_t *rev);
 char *stage_now(void);                           // what is playing, as JSON; free() it
 void stage_play(int set, int pos, int part);     // part -1 = start the song; set as in stage_goto
+#define ONE_LATE_MAX 150
+int stage_one_late(int by);              // how long after beat one tremolos start, ms: changed by this much, heard from the next bar
 esp_err_t stage_tempo(uint16_t bpm_x10);         // until the song changes; 0 = the song's own. ESP_ERR_NOT_FOUND: no song
 
 // Editing a sound: a copy that plays instead of the current part while `hear` is true. A part or song

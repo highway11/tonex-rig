@@ -63,6 +63,7 @@ static bool s_one;                       // and where beat one is
 static beat_taps_t s_ones;               // the presses of Beat 1
 static int64_t s_one_due;                // when s_one_timer tells the pedal their average
 static esp_timer_handle_t s_one_timer;
+static int s_one_late = 50;              // ms: how long after beat one tremolos start
 
 // What is sounding
 static bool s_pending;                   // s_part isn't playing yet: still loading
@@ -412,19 +413,26 @@ static bool one_now(int64_t beat)
     return true;
 }
 
-// The pedal can only be told that beat one is now, so an average waits for the next downbeat, where the small
-// correction is also the least heard.
+// The pedal can only be told that beat one is now. So what comes later than the press, an average or the
+// player's own delay (s_one_late), waits for its moment, at a downbeat: there a small correction is heard the least.
 static void one_due(void *arg)
 {
     (void)arg;
     lock();
-    const int64_t now = esp_timer_get_time();
     // Not when the song or the tempo changed, or another press moved it, while this waited
-    if (s_one && s_ones.n > 1 && s_ones.bpm_x10 == bpm_now() && now >= s_one_due - 1000) one_now(s_ones.at);
+    if (s_ones.n && s_ones.bpm_x10 == bpm_now() && esp_timer_get_time() >= s_one_due - 1000) one_now(s_ones.at);
     unlock();
 }
 
-// The first press is beat one at once. Further ones on the quarter notes after it are averaged (beat_tap).
+static void one_wait(int64_t now)
+{
+    const int64_t late = s_one_late * 1000LL;
+    esp_timer_stop(s_one_timer);
+    s_one_due = beat_next_one(&s_ones, now - late) + late;
+    esp_timer_start_once(s_one_timer, (uint64_t)(s_one_due - now));
+}
+
+// The first press is beat one. Further ones on the quarter notes after it are averaged (beat_tap).
 static void beat_one(void)
 {
     const int64_t now = esp_timer_get_time();
@@ -433,14 +441,28 @@ static void beat_one(void)
         NOTE("Beat 1 needs pedal firmware with the beat clock");
         return;
     }
-    esp_timer_stop(s_one_timer);
-    if (beat_tap(&s_ones, now, bpm_now())) {
+    if (beat_tap(&s_ones, now, bpm_now()) && !s_one_late) {
+        esp_timer_stop(s_one_timer);
         if (!one_now(now)) s_ones.n = 0;
         return;
     }
     s_beat = s_ones.at;
-    s_one_due = beat_next_one(&s_ones, now);
-    esp_timer_start_once(s_one_timer, (uint64_t)(s_one_due - now));
+    one_wait(now);
+}
+
+int stage_one_late(int by)
+{
+    lock();
+    const int was = s_one_late, to = was + by;
+    s_one_late = to < 0 ? 0 : to > ONE_LATE_MAX ? ONE_LATE_MAX : to;
+    if (s_one_late != was) {
+        s_master_dirty = true;           // saved with the master EQ's settings
+        s_master_at = esp_timer_get_time();
+        if (s_ones.n && s_ones.bpm_x10 == bpm_now()) one_wait(s_master_at);
+    }
+    const int late = s_one_late;
+    unlock();
+    return late;
 }
 
 esp_err_t stage_tempo(uint16_t bpm_x10)
@@ -1281,8 +1303,11 @@ static void view_box(const song_t *s, btn_t b, stage_box_t *o)
         break;
     case BTN_ONE:
         strcpy(o->label, "BEAT 1");
-        if (s_clocked && s_one && s_ones.n > 1) snprintf(o->sub, sizeof(o->sub), "%d taps averaged", s_ones.n);
-        else strcpy(o->sub, !s_clocked ? "not with this pedal firmware" : s_one ? "set" : "press on the one");
+        char late[16] = "";
+        if (s_one_late) snprintf(late, sizeof(late), ", +%d ms", s_one_late);
+        if (s_clocked && s_one && s_ones.n > 1) snprintf(o->sub, sizeof(o->sub), "%d taps%s", s_ones.n, late);
+        else if (s_clocked && s_one) snprintf(o->sub, sizeof(o->sub), "set%s", late);
+        else strcpy(o->sub, !s_clocked ? "not with this pedal firmware" : "press on the one");
         o->on = s_one;
         o->dim = !s_clocked;
         break;
@@ -1648,7 +1673,7 @@ static void save_if_due(void)
     }
     const bool master = s_master_dirty && now - s_master_at > SAVE_AFTER_US;
     const master_eq_t eq = s_master;
-    const uint8_t off = !s_master_on;
+    const uint8_t off = !s_master_on, late = (uint8_t)s_one_late;
     if (master) s_master_dirty = false;
     s_saving = json || moved || master;
     unlock();
@@ -1672,6 +1697,7 @@ static void save_if_due(void)
     if (moved) save_blob("at", at, sizeof(at));        // to carry on here after a restart
     if (master) save_blob("master_eq", &eq, sizeof(eq));
     if (master) save_blob("master_off", &off, 1);
+    if (master) save_blob("one_late", &late, 1);
     s_saving = false;
 }
 
@@ -1742,6 +1768,9 @@ esp_err_t stage_start(void)
         uint8_t off = 0;
         n = 1;
         nvs_get_blob(h, "master_off", &off, &n);
+        uint8_t late;
+        n = 1;
+        if (nvs_get_blob(h, "one_late", &late, &n) == ESP_OK && n == 1 && late <= ONE_LATE_MAX) s_one_late = late;
         s_master_on = !off;
         nvs_close(h);
     }

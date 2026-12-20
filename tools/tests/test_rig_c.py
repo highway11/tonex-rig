@@ -1173,6 +1173,8 @@ def test_beat_one_taps(lib):
     tap = lambda t, at: lib.beat_tap(ct.byref(t), round(at), 1130)
     t = BeatTaps()
     assert tap(t, 5e6) and t.n == 1 and t.at == 5e6                          # the first: now
+    for late in (10e3, 50e3, 150e3):                                         # or later: this beat one, not the next bar's
+        assert lib.beat_next_one(ct.byref(t), round(5e6 - late)) == 5e6
     assert not tap(t, 5e6 + q + 60e3) and abs(t.at - 5.03e6) < 2             # the average of 0 and 60 ms late
     assert abs(lib.beat_next_one(ct.byref(t), round(5e6 + q)) - (5.03e6 + 4 * q)) < 2
     assert not tap(t, 5e6 + 3 * q) and abs(t.at - 5.02e6) < 2                # one left out is fine

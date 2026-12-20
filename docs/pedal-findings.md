@@ -284,3 +284,8 @@ and only get the exact speed. Setting Rate by hand (`0x30` ... 0) takes a block 
 
 3.22 uses it when the pedal says it has it: it leaves the division on those blocks, sends each song's tempo before
 the sound, and has a button type Beat 1. A new song forgets beat one. On other firmware nothing changes.
+
+3.24: the pedal only knows "beat one is now", so anything later than the press is the controller waiting (`esp_timer`):
+the average of several presses, and the player's own delay (50 ms by default, NVS `one_late`), because the user likes
+the loud part slightly behind the beat. In their two recordings the pulses started about 50 ms after the beat (liked)
+and about 50 to 60 ms before it, read off a screenshot; recording latency may be part of both.

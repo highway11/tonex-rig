@@ -73,7 +73,9 @@ The songs and sounds shown are examples.
 - The current, next and previous songs are preloaded into the pedal's 16 slots, so changes are instant.
 - Delays follow the song's tempo. Tap tempo is on a switch.
 - Tremolos that stay with the band, with pedal firmware that has the beat clock (a test build so far): they run at
-  exactly the song's tempo, and a **Beat 1** button starts them on the press.
+  exactly the song's tempo, and a **Beat 1** button starts them on the press,
+  or a little later: 50 ms unless you change it (tap Edit, then the Beat 1 button; 0 to 150 ms, for all songs). More
+  presses on the quarter notes are averaged.
 - Hold a button on the touchscreen to adjust that part or effect with sliders. Keep the change for
   this part, the whole song, or everywhere the sound is used.
 - Master volume (the pedal's own knob) and a master EQ on every sound: OpenRig's 5-band parametric with

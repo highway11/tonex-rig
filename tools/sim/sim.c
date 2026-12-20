@@ -913,6 +913,7 @@ static void new_effects(void)
 static void beat_clock(void)
 {
     printf("== beat one\n");
+    CHECK(stage_one_late(0) == 50 && stage_one_late(-60) == 0, "late by itself");
     stage_goto(0, 4); run(3000);
     press(3); run(1500);
     stage_lock();
@@ -972,7 +973,7 @@ static void beat_clock(void)
         }
         CHECK(s_fw_one == (s_beat_fw ? was_one + 1 : -1), "the first tap at once, the others wait: %d", s_fw_one);
         stage_view(&v);
-        if (s_beat_fw) CHECK(!strcmp(v.box[1].sub, "4 taps averaged"), "says so: %s", v.box[1].sub);
+        if (s_beat_fw) CHECK(!strcmp(v.box[1].sub, "4 taps"), "says so: %s", v.box[1].sub);
         shot("31_beat_taps");
         run(2 * q);
         const double late = (s_fw_one_at - t0) / 1000. - 4 * 600000. / s->bpm_x10;
@@ -983,6 +984,29 @@ static void beat_clock(void)
         stage_button(1, true); stage_button(1, false); run(30);             // between the beats: a correction, at once
         if (s_beat_fw) CHECK(s_fw_one == was_one + 4, "off the beat: %d", s_fw_one);
         run(q - 30);
+        if (s_beat_fw) {                                                    // later than the press, as the player likes it
+            run(3 * q);
+            stage_lock(); const int x = s_fw_one; stage_unlock();
+            CHECK(stage_one_late(60) == 60, "60 ms"); run(5 * q);
+            CHECK(s_fw_one == x + 1, "moved at the next bar");
+            const int64_t t = esp_timer_get_time();
+            stage_button(1, true); stage_button(1, false);
+            CHECK(s_fw_one == x + 1, "not yet"); run(300);
+            const double ms = (s_fw_one_at - t) / 1000.;
+            CHECK(s_fw_one == x + 2 && ms >= 59 && ms < 85, "a press: %.0f ms later", ms);
+            stage_view(&v);
+            CHECK(!strcmp(v.box[1].sub, "set, +60 ms"), "says so: %s", v.box[1].sub);
+            shot("32_beat_late"); tap_on("Edit"); tap_on("BEAT 1"); run(100);
+            tap_on("Later"); tap_on("Later"); tap_on("Earlier"); shot("33_beat_later");
+            lv_obj_t *b = lv_obj_get_parent(find_text(lv_scr_act(), "Later"));       // the heading is above it
+            const char *now = lv_label_get_text(lv_obj_get_child(lv_obj_get_parent(b), (int)lv_obj_get_index(b) - 1));
+            CHECK(strstr(now, "70 ms after beat 1") && stage_one_late(0) == 70, "on the screen: %s", now);
+            CHECK(s_fw_one <= x + 3, "one correction at most: %d", s_fw_one - x);
+            tap_on("Close"); tap_on("Done");
+            CHECK(stage_one_late(1000) == ONE_LATE_MAX && stage_one_late(-1000) == 0, "its limits");
+            run(5 * q);
+            stage_button(1, true); stage_button(1, false); run(q);
+        }
         stage_button(1, true); stage_button(1, false);                      // its average would come during the next song
     }
     stage_step(1); run(1500);
@@ -1722,13 +1746,18 @@ int main(int argc, char **argv)
         stage_where(&set, &pos);
         own_eqs();
         own_tempos();
-        beat_clock();
         new_effects();
         stage_goto(set, pos); run(3000);
     }
     WaitForSingleObject(s_pm, INFINITE); s_status.params.volume = 100; ReleaseSemaphore(s_pm, 1, 0);   // the pedal's knob
     shot("20_master_knob");
     tap_on("Close");
+    {
+        int set, pos;
+        stage_where(&set, &pos);
+        beat_clock();
+        stage_goto(set, pos); run(3000);
+    }
 
     printf("== tuner\n");
     ui_nav(true, true); run(800); ui_nav(true, false); run(100);
