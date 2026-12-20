@@ -173,6 +173,16 @@ void tone_fx_fit(orl_state_t *st, bool new_fx)
     memset(st->b + ORL_ST_FXX, 0, ORL_STATE_FULL - ORL_ST_FXX);
 }
 
+void tone_taps_fit(orl_state_t *st, bool loud)
+{
+    for (int u = 0; u < 2 && !loud; u++) {
+        uint8_t *t = st->b + ORL_ST_MTAP + u * 22;           // block, flags, 4 x { time (2), feedback, pan, level }
+        if (!(t[1] & 2)) continue;
+        t[1] &= ~2;
+        for (int i = 6; i < 22; i += 5) t[i] = t[i] >= 38 ? 127 : (uint8_t)((t[i] * 20 + 3) / 6);
+    }
+}
+
 void tone_eq_fit(orl_state_t *st, eq_own_t own)
 {
     orl_eq_tidy(st);

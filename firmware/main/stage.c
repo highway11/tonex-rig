@@ -81,6 +81,7 @@ static master_eq_t s_master;
 static bool s_master_on = true;         // off: plays as if flat, the settings kept to compare
 static eq_own_t s_eq_own = EQ_OWN_CUTS; // what the pedal keeps for each EQ block
 static bool s_new_fx = true;            // it has 1.4.0's effects and settings
+static bool s_loud_taps = true;         // and plays 4-tap delays on the louder scale (1.4.2)
 
 // The sound open in the web page's editor. While heard it plays instead of the part we are on.
 // solo: 1 or 2 = only path A or B is heard, in the centre (the page's audition). Only what plays has it:
@@ -203,6 +204,7 @@ static const tone_t *resolve(const song_t *s, int part, bool current, orl_state_
         const tone_tempo_t tempo = tempo_of(s, part, current);
         tone_tempo(out, &tempo);
         tone_fx_fit(out, s_new_fx);
+        tone_taps_fit(out, s_loud_taps);
         tone_eq_fit(out, s_eq_own);
         master_eq_t off;
         const int eq = tone_master_eq(out, master_playing(&off), switched(s), s_eq_own);
@@ -1524,6 +1526,7 @@ static esp_err_t look_at_pedal(void)
     }
     lock();
     s_new_fx = orl_fw(fw) >= ORL_FW_141;
+    s_loud_taps = orl_fw(fw) >= ORL_FW_142;
     s_clocked = st.beat;
     s_pedal_bpm = -1;
     s_one = false;
@@ -1545,7 +1548,9 @@ static esp_err_t look_at_pedal(void)
         ESP_RETURN_ON_FALSE(kind != ORL_SLOT_UNKNOWN_LAYOUT, ESP_ERR_NOT_SUPPORTED, TAG, "unknown preset layout");
         if (kind == ORL_SLOT_EMPTY) continue;
         if (s_new_fx) {
-            ESP_RETURN_ON_ERROR(orl_slot_fxx(s, &f->t.st), TAG, "slot %d", s + 1);
+            bool trigger;
+            ESP_RETURN_ON_ERROR(orl_slot_fxx(s, &f->t.st, &trigger), TAG, "slot %d", s + 1);
+            if (trigger) f->extras |= ORL_EXTRA_TRIGGER;
             orl_eq_tidy(&f->t.st);
         }
         ESP_RETURN_ON_ERROR(orl_slot_assets(s, a), TAG, "slot %d", s + 1);

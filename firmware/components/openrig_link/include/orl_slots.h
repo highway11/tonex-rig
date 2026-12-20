@@ -7,7 +7,7 @@
 
 esp_err_t orl_slot_assets(uint8_t slot, orl_asset_t out[ORL_KINDS]);
 esp_err_t orl_slot_state(uint8_t slot, orl_slot_kind_t *kind, orl_state_t *out, unsigned *extras);   // ORL_EXTRA_*, may be NULL
-esp_err_t orl_slot_fxx(uint8_t slot, orl_state_t *io);         // 1.4.0 and later: fills in the part from ORL_ST_FXX, as the pedal has it
+esp_err_t orl_slot_fxx(uint8_t slot, orl_state_t *io, bool *trigger);         // 1.4.0 and later: fills in the part from ORL_ST_FXX, as the pedal has it
 esp_err_t orl_slot_data(uint8_t slot, int kind, size_t len, uint8_t *out);     // a capture or IR, checksummed
 
 typedef struct {

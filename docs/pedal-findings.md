@@ -269,6 +269,21 @@ the louder scale are converted when they are added.
 **Vetting on the pedal:** 3.20 on the controller first. Then 1.4.1 in RAM from More > Pedal test firmware
 (`tools/pedal_bundle.py`). A permanent install only after that.
 
+## OpenRig v1.6.0-rc.4 (1.4.2), rc.6 (1.4.4) and rc.8 (1.4.5), checked 2026-12-20
+
+From the source, and with the controller's code on the PC against a simulated 1.4.5. Not on the pedal yet. 3.25 and older
+say "songs are off" on all three.
+
+| Change | 3.26 |
+|---|---|
+| 1.4.2: the louder 4-tap scale (`MTAP_FLAG_LOUD`, levels up to 2 instead of 0.6) really switches on | Kept from files and presets, shown and edited in its own dB. For an older pedal the levels go back to the old scale, as far as it goes (`tone_taps_fit`). New taps still use the old scale |
+| 1.4.4: Level Trigger per preset. The meters (`0x42`) get one byte more (101), the answer to `0x6B 07` 11 more (92), and `0x6B 08` reads or sets it | Not kept, and switched off in the slots we write, because the slot write doesn't reset it. Copying a preset that uses it says "partly copied" |
+| 1.4.4: new further settings, 0 = as before: Expander Max reduction, Modulation of the Spring, the plates and Cloud, Acoustic Sim Pick attack, Voltage Sag Volume collapse | In the sound editor and the library |
+| 1.4.4, heard without changing anything: a reverb's Mix above half now also turns the dry sound down (fully wet at 127; up to half is as before). The gate's threshold reaches lower in its bottom quarter (the rest is the same), the Expander's ratio, knee and release go further, the Voltage Sag also drops the volume, Spring and Lo-Fi Reverb ring longer | Nothing to do here. Listen to sounds with those |
+
+`firmware/updates/pedal-1.4.5-beat-clock.orb` is rc.8 plus the beat clock (fork branch `beat-clock-rc8`). The full-size pedal
+has 0.5 ms audio blocks since 1.4.2: the first version of the beat clock would have run at twice the tempo there.
+
 ## Tempo on tremolos, and the beat clock, 2026-12-19
 
 The user's recording of the Optical Tremolo, 1/8 at 113 BPM, 36 s: 113.635 BPM, steady within about 3 ms. Not drift:

@@ -1,5 +1,7 @@
 #include "orl_slots.h"
 
+#include <string.h>
+
 #include "esp_check.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -27,11 +29,11 @@ esp_err_t orl_slot_state(uint8_t slot, orl_slot_kind_t *kind, orl_state_t *out, 
     return ESP_OK;
 }
 
-esp_err_t orl_slot_fxx(uint8_t slot, orl_state_t *io)
+esp_err_t orl_slot_fxx(uint8_t slot, orl_state_t *io, bool *trigger)
 {
     size_t len;
     ESP_RETURN_ON_ERROR(orl_request(ORL_READ, 0x6B, (const uint8_t[]){ 7, slot }, 2, ORL_RX_FXX, 6, slot, s_reply, &len), TAG, "1.4 settings");
-    return orl_parse_fxx(s_reply, len, slot, io) ? ESP_OK : ESP_ERR_INVALID_RESPONSE;
+    return orl_parse_fxx(s_reply, len, slot, io, trigger) ? ESP_OK : ESP_ERR_INVALID_RESPONSE;
 }
 
 esp_err_t orl_slot_data(uint8_t slot, int kind, size_t total, uint8_t *out)
@@ -136,7 +138,14 @@ esp_err_t orl_slot_write(uint8_t slot, const orl_slot_write_t *w)
     }
     if (fw >= ORL_FW_141) {                              // these stay from what the slot held before, so always look
         static orl_state_t there;
-        ESP_RETURN_ON_ERROR(orl_slot_fxx(slot, &there), TAG, "slot %d", slot + 1);
+        bool trigger;
+        ESP_RETURN_ON_ERROR(orl_slot_fxx(slot, &there, &trigger), TAG, "slot %d", slot + 1);
+        if (trigger) {
+            static const uint8_t NONE[ORL_TRIGGER];
+            p[0] = 8, p[1] = 1, p[2] = slot;
+            memcpy(p + 3, NONE, sizeof(NONE));
+            ESP_RETURN_ON_ERROR(orl_request(ORL_SLOT, 0x6B, p, 3 + sizeof(NONE), ORL_RX_FXX, 6, slot, s_reply, NULL), TAG, "Level Trigger");
+        }
         for (int i = 0; i < ORL_FXX_MSGS; i++) {
             n = orl_fxx_msg(w->state, &there, slot, i, &cmd, p);
             if (n) ESP_RETURN_ON_ERROR(orl_request(ORL_SLOT, cmd, p, n, ORL_RX_FXX, 6, slot, s_reply, NULL), TAG, "1.4 settings");

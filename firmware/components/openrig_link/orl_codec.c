@@ -75,8 +75,9 @@ bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint32_t sound
     if (cmd == 0x6B && n == 2) return p[0] == 7 && (p[1] < ORL_SLOTS || p[1] == 0x7F);
     const bool fxx = cmd == 0x6B && n > 3 && p[1] == 1
         && ((p[0] == 1 && n == 5) || (p[0] == 2 && n == 4 + ORL_BLOCKS && p[3] == 0x7F) ||
-            (p[0] == 3 && n == 8 && p[3] < ORL_BLOCKS) || (p[0] == 4 && n == 4));
+            (p[0] == 3 && n == 8 && p[3] < ORL_BLOCKS) || (p[0] == 4 && n == 4) || (p[0] == 8 && n == 3 + ORL_TRIGGER));
     if (cmd == 0x6B && !fxx) return false;
+    for (size_t i = 3; p[0] == 8 && fxx && i < n; i++) if (p[i]) return false;       // the Level Trigger: only switched off
     if (fxx && p[2] == 0x7F) return level >= ORL_LIVE;                                 // of the preset playing: RAM only
     // 0x02 (audio counters) is harmless to flash but stalls the audio for 12 ms: not here.
 
@@ -123,7 +124,9 @@ bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint32_t sound
 
 orl_fw_t orl_fw(const uint8_t fw[3])
 {
-    if (fw[0] == 1 && fw[1] == 4 && fw[2] == 1) return ORL_FW_141;
+    if (fw[0] == 1 && fw[1] == 4) {
+        return fw[2] == 1 ? ORL_FW_141 : fw[2] == 2 ? ORL_FW_142 : fw[2] == 4 || fw[2] == 5 ? ORL_FW_145 : ORL_FW_UNKNOWN;
+    }
     if (fw[0] != 1 || fw[1] != 3) return ORL_FW_UNKNOWN;
     switch (fw[2]) {
     case 60: return ORL_FW_60;
@@ -238,8 +241,9 @@ bool orl_parse_params(const uint8_t *m, size_t len, orl_params_t *io)
 bool orl_parse_meters(const uint8_t *m, size_t len, orl_meters_t *io)
 {
     // in, out, 3 x 10 for compressors, 3 for loops, 14 blocks, limiter (send_meters_sysex in main.c),
-    // since 1.3.61 four Dynamic EQ bands, and since 1.3.73 four for each of the 10 effect blocks
-    if ((len != 56 && len != 60 && len != 100) || m[4] != ORL_RX_METERS) return false;
+    // since 1.3.61 four Dynamic EQ bands, and since 1.3.73 four for each of the 10 effect blocks,
+    // and since 1.4.4 the Level Trigger
+    if ((len != 56 && len != 60 && len != 100 && len != 101) || m[4] != ORL_RX_METERS) return false;
     uint8_t *v = io->v[io->n++ % ORL_METER_KEPT];
     memcpy(v, m + 5, 2);
     memcpy(v + 2, m + 40, ORL_BLOCKS + 1);

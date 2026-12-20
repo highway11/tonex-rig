@@ -227,10 +227,8 @@ function presetState(p, globalKnobs) {       // the bytes of orl_preset.h, in th
   st[207] = LIB_MARK;
   for (const i of [0, 1]) {
     const u = p.mtap?.units?.[i] || {block: 127, flags: 0, taps: Array(4).fill({time: 0, fb: 0, pan: 64, lvl: 0})};
-    // OpenRig 1.6 writes levels on a scale that goes up to 2 (flag bit 1), which pedal firmware 1.4.1 doesn't
-    // take over: it plays them all up to 0.6. So back onto that scale, as they were meant as far as it goes.
-    const level = v => u.flags & 2 ? Math.min(127, Math.round(v * 2 / 0.6)) : v;
-    put(208 + i * 22, [u.block, u.flags & 1, ...u.taps.flatMap(x => [x.time >> 7, x.time & 127, x.fb, x.pan, level(x.lvl)])]);
+    // OpenRig 1.6 writes levels on a louder scale (flag bit 1). The controller brings them back for a pedal from before 1.4.2.
+    put(208 + i * 22, [u.block, u.flags & 3, ...u.taps.flatMap(x => [x.time >> 7, x.time & 127, x.fb, x.pan, x.lvl])]);
   }
   put(252, p.tempo || []);
   put(266, [t.dly_duck_cc, t.frz_motion_cc]);                // the library keeps these here

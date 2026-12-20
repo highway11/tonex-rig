@@ -1,8 +1,9 @@
 # Controller firmware
 
 Waveshare ESP32-S3-Touch-LCD-4.3B, SX1509 footswitch board, ToneX One running OpenRig firmware 1.3.60, 1.3.68, 1.3.73, 1.3.75,
-1.3.81, 1.3.83 or 1.4.1 (OpenRig v1.4.96, v1.5.11, v1.5.15, v1.5.16, v1.5.20-rc.1, v1.5.20 or v1.6.0-rc.2; 1.3.75 and
-1.3.81 from 3.16 on, the last two from 3.20 on). With any other version songs are off.
+1.3.81, 1.3.83, 1.4.1, 1.4.2, 1.4.4 or 1.4.5 (OpenRig v1.4.96, v1.5.11, v1.5.15, v1.5.16, v1.5.20-rc.1, v1.5.20, or
+v1.6.0-rc.2, -rc.4, -rc.6 or -rc.8; 1.3.75 and 1.3.81 from 3.16 on, 1.3.83 and 1.4.1 from 3.20 on, the last three from
+3.26 on). With any other version songs are off.
 
 Plays songs. Each song has up to 6 parts, a tempo and 6 buttons (part, effect on/off,
 effect while held, tap tempo). The controller keeps the pedal's 16 presets in RAM loaded with the

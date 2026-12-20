@@ -48,15 +48,21 @@ const isLofi = model => (model >> 3 & 15) === 15 && (model & 7) === 3;
 // An effect's settings beyond its four knobs: [name, what 0 stands for, how to show it or the choices, hover]. A row of
 // choices stores 0, 1, 2...; a slider whose 0 stands for something else starts at 1.
 const SHAPE = [['Shape', 64, v => v < 43 ? 'Triangle' : v < 85 ? 'Sine' : 'Square', 'The shape of the tremolo\'s movement, from triangle through sine to square']];
-const BODY = [['Body chamber', 64, v => percent(v), 'How big the guitar\'s body sounds']];
+const NEWER = [1, 4, 4];                      // settings with this at the end came with that pedal firmware
+const BODY = [['Body chamber', 64, v => percent(v), 'How big the guitar\'s body sounds'],
+  ['Pick attack', 64, v => Math.round((v - 1) * 200 / 126) + '%', 'How much the pick\'s snap is brought out', NEWER]];
+const REV_MOD = [['Modulation', 0, v => v ? Math.round((v - 1) * 100 / 126) + '%' : 'Usual', 'How much the reverb\'s tail moves', NEWER]];
 const FURTHER = {
+  '1/2': [['Max reduction', 0, v => v ? Math.round((v - 1) * 54 / 126 - 60) + ' dB' : 'No limit', 'The most it turns down: less makes for a smoother decay', NEWER]],
+  '10/2': REV_MOD, '10/5': REV_MOD, '10/6': REV_MOD, '10/7': REV_MOD,
   '7/3': SHAPE, '7/4': SHAPE,
   '7/6': [['Attack', 64, v => percent(v), 'How hard each slice starts and stops: low is smooth, high is sharp']],
   '12/2': [['Curve', 0, ['Violin', 'Straight', 'S-curve'], 'How the note swells in']],
   '12/3': [['Grab', 0, ['Every attack', 'Always, slipping', 'While Freeze is held'], 'When it catches a piece of what you play']],
   '13/3': [['Clock jitter', 0, v => percent(v), 'Unsteadiness of the converter: more grit']],
   '13/4': [['Hiss and crackle', 0, v => percent(v), ''], ['Tape', 0, ['Studio', 'Warm cassette', 'Worn VHS'], 'What the tape and the machine are like']],
-  '13/5': [['What sags', 0, ['Voltage', 'Filter', 'Fuzz and gate'], 'What a hard note pulls down']],
+  '13/5': [['What sags', 0, ['Voltage', 'Filter', 'Fuzz and gate'], 'What a hard note pulls down'],
+    ['Volume collapse', 77, v => Math.round((v - 1) * 100 / 126) + '%', 'How far a hard note drops the volume too', NEWER]],
   '15/1': [['Bigness', 64, v => percent(v), 'The size of the space']],
   '15/2': [['Voicing', 0, ['kCyberCity Neon', 'kRockstar Hall'], '']],
   '15/3': [['Pitch interval', 64, v => { const st = Math.round((v - 64) * 12 / 63); return (st > 0 ? '+' : '') + st + ' st'; }, 'How far the Pitch glitches jump'],
@@ -72,10 +78,12 @@ function further(b, model) {
 }
 function from1(slide) { slide.querySelector('input').min = 1; return slide; }
 function furtherRows(b) {
-  const model = catOf(b, fx(b)[1]) << 3 | fx(b)[1] & 7, at = AT.ext + b * 4, fresh = isNew(model), ok = has14(), lost = [];
-  const rows = further(b, fx(b)[1]).map(([name, usual, show, hover], i) => {
-    if (!ok && !fresh && !ed.st[at + i]) return null;        // an older pedal: only what is set already
-    if (!ok && !fresh) lost.push(name);
+  const model = catOf(b, fx(b)[1]) << 3 | fx(b)[1] & 7, at = AT.ext + b * 4, fresh = isNew(model), ok = has14(), ok4 = pedalAtLeast(...NEWER), lost = [], lost4 = [];
+  const rows = further(b, fx(b)[1]).map(([name, usual, show, hover, since], i) => {
+    if (!(since ? ok4 : ok || fresh)) {                      // an older pedal: only what is set already
+      if (!ed.st[at + i]) return null;
+      (since ? lost4 : lost).push(name);
+    }
     const set = v => { ed.st[at + i] = v; };
     const row = Array.isArray(show) ? choice(name, show.map((t, v) => [v, t, hover]), ed.st[at + i], v => change(() => set(v))) : slider(name, ed.st[at + i] || usual, show, set);
     if (hover) row.title = hover;
@@ -103,6 +111,7 @@ function furtherRows(b) {
   }
   if (!ok && fresh) rows.unshift(h('p', {className: 'warn'}, `The pedal has firmware ${now.pedal}: it leaves this effect out until it gets 1.4.1 or later (OpenRig 1.6).`));
   if (lost.length) rows.push(h('p', {className: 'warn'}, `The pedal has firmware ${now.pedal}: until it gets 1.4.1 or later (OpenRig 1.6) it plays this without ${lost.join(', ')}.`));
+  if (lost4.length) rows.push(h('p', {className: 'warn'}, `The pedal has firmware ${now.pedal}: until it gets 1.4.4 or later it plays this without ${lost4.join(', ')}.`));
   return rows.filter(Boolean);
 }
 const outDb = v => v === 64 ? '0 dB' : signed((v - 64) * (v < 64 ? 18 : 12) / 63, 1) + ' dB';
@@ -578,7 +587,7 @@ function geqSliders(src) {                   // a graphic EQ's bands, upright as
 // The pedal keeps a tap as a share of the block's Time (up to twice that) or, Free, in milliseconds. Here a tap
 // is a note of the song's tempo or a fixed time, and Time is looked after: a quarter, or a half when a tap needs it.
 
-const MTAP_ONE = 8192, MTAP_MAX = 16383, MEMORY = 2000, TAP_GAIN = 0.6;
+const MTAP_ONE = 8192, MTAP_MAX = 16383, MEMORY = 2000, TAP_GAIN = [0.6, 2];    // the loudest tap: usually, and on OpenRig 1.6's louder scale
 const ORIGINAL = [[2048, 127, 35, 123], [4096, 127, 92, 127], [6144, 127, 30, 123], [8192, 127, 97, 127]];   // time, feedback, pan, level
 const DUAL = [[3 / 4, 127, 12, 120], [1, 127, 115, 120], [0, 0, 64, 0], [0, 0, 64, 0]];      // in quarter notes
 const NOTES = [                              // quarters, name, short name, s(traight) d(otted) t(riplet)
@@ -595,7 +604,7 @@ function tapsNow() {                         // after each look at the controlle
   for (const t of tapBoxes) if (t.ms !== delayTime(t.b).ms && !t.busy()) t.paint(!t.box.contains(document.activeElement));
 }
 
-const unitAt = u => ed.st.subarray(AT.mtap + u * 22, AT.mtap + u * 22 + 22);   // block, flags (1 = Free), 4 x {time hi, lo, feedback, pan, level}
+const unitAt = u => ed.st.subarray(AT.mtap + u * 22, AT.mtap + u * 22 + 22);   // block, flags (1 = Free, 2 = the louder scale), 4 x {time hi, lo, feedback, pan, level}
 const unitOf = b => [0, 1].find(u => unitAt(u)[0] === b) ?? -1;
 const clearUnit = u => unitAt(u).set([0x7F, 0, ...[0, 0, 0, 64, 0], ...[0, 0, 0, 64, 0], ...[0, 0, 0, 64, 0], ...[0, 0, 0, 64, 0]]);
 const fourTap = o => o < 14 && !isAmp(o) && !isCab(o) && catOf(o, fx(o)[1]) === 9 && (fx(o)[1] & 7) === 6;
@@ -608,14 +617,14 @@ function readUnit(b) {
     return {time: (hi & 127) << 7 | lo & 127, fb, pan, lvl};
   });
   // at: quarter notes when they follow the tempo, else milliseconds
-  return {own: u >= 0, follow, taps: raw.map(({time, ...t}) => ({at: free ? time * MEMORY / MTAP_MAX : time / MTAP_ONE * (follow ? T.q : T.ms), ...t}))};
+  return {own: u >= 0, follow, loud: !!(a[1] & 2), taps: raw.map(({time, ...t}) => ({at: free ? time * MEMORY / MTAP_MAX : time / MTAP_ONE * (follow ? T.q : T.ms), ...t}))};
 }
 function writeUnit(b, unit) {                // into its own unit, else a free one, else one another block let go of
   let u = unitOf(b);
   if (u < 0) u = [0, 1].find(x => unitAt(x)[0] === 0x7F) ?? [0, 1].find(x => !fourTap(unitAt(x)[0])) ?? 1;
   const div = Math.max(...unit.taps.map(t => t.at)) > 2.001 ? 5 : 1;      // 1/2 or 1/4
   if (unit.follow) ed.st[AT.div + b] = div;
-  unitAt(u).set([b, unit.follow ? 0 : 1, ...unit.taps.flatMap(t => {
+  unitAt(u).set([b, (unit.follow ? 0 : 1) | (unit.loud ? 2 : 0), ...unit.taps.flatMap(t => {
     const time = clamp(Math.round(unit.follow ? t.at / DIVQ[div] * MTAP_ONE : t.at / MEMORY * MTAP_MAX), 0, MTAP_MAX);
     return [time >> 7, time & 127, t.fb, t.pan, t.lvl];
   })]);
@@ -646,7 +655,7 @@ function timeText(ms, T) {
   const n = noteNear(ms, T, 0.5);
   return (n ? n[1] + ' · ' : '') + Math.round(ms) + ' ms' + (ms > MEMORY + 0.5 ? ` (plays at ${MEMORY})` : '');
 }
-const tapLevel = v => v ? (20 * Math.log10(v / 127 * TAP_GAIN)).toFixed(1) + ' dB' : 'off';
+const tapLevel = (v, loud) => v ? (20 * Math.log10(v / 127 * TAP_GAIN[+loud])).toFixed(1) + ' dB' : 'off';
 function panColour(p) {                      // left cyan, centre white, right orange: as in OpenRig
   const [a, c, t] = p <= 64 ? [[75, 200, 235], [230, 232, 236], p / 64] : [[230, 232, 236], [245, 160, 70], (p - 64) / 63];
   return `rgb(${a.map((x, k) => Math.round(x + (c[k] - x) * t)).join()})`;
@@ -711,7 +720,7 @@ function taps(b) {
     top.replaceChildren(
       h('div', {className: 'row wrap'},
         choice('Taps', [[true, 'Follow the song\'s tempo', 'A tap on a 1/8 is a 1/8 at any tempo'], [false, 'Fixed milliseconds', 'The same times whatever the tempo is']], u.follow, follow),
-        btn('Dual delay (2 taps)', () => editUnit(b, x => { x.follow = true; x.taps = DUAL.map(([at, fb, pan, lvl]) => ({at, fb, pan, lvl})); }), '',
+        btn('Dual delay (2 taps)', () => editUnit(b, x => { x.follow = true; x.loud = false; x.taps = DUAL.map(([at, fb, pan, lvl]) => ({at, fb, pan, lvl})); }), '',
           'Two taps: a dotted 1/8 on the left and a 1/4 on the right; taps 3 and 4 off, for less CPU'),
         u.own ? btn('Reset taps', () => change(() => { clearUnit(unitOf(b)); ed.st[AT.div + b] = 1; }), '', 'Back to the pedal\'s own pattern: 1/16, 1/8, dotted 1/8 and 1/4')
           : h('span', {className: 'small'}, 'The pedal\'s own pattern · drag a tap to make it yours')),
@@ -721,7 +730,7 @@ function taps(b) {
     picker.replaceChildren(h('span', {className: 'small'}, 'Edit tap'), ...[0, 1, 2, 3].map(i => {
       const t = u.taps[i], c = panColour(t.pan);
       return h('button', {type: 'button', 'aria-pressed': String(i === sel), style: i === sel ? `background:${c};color:#0c0e11;border-color:${c}` : `color:${c}`,
-        title: `Tap ${i + 1}: ${timeText(tapMs(u, i, T), T)}, ${tapLevel(t.lvl)}, ${pan(t.pan)}`, 'aria-label': `Edit tap ${i + 1}`,
+        title: `Tap ${i + 1}: ${timeText(tapMs(u, i, T), T)}, ${tapLevel(t.lvl, u.loud)}, ${pan(t.pan)}`, 'aria-label': `Edit tap ${i + 1}`,
         onclick: () => { tapSel[b] = i; paint(true); }}, i + 1);
     }));
   }
@@ -739,7 +748,7 @@ function taps(b) {
       snap !== 'off' && h('label', {}, 'Time as a note', select([!n && opt('', 'Between notes'), ...NOTES.map((x, k) => (x === n || notes.includes(x)) && opt(k, x[1]))].filter(Boolean),
         n ? NOTES.indexOf(n) : '', v => { if (v !== '') editUnit(b, x => { x.taps[i].at = atFor(x, noteMs(NOTES[+v], T), T); }); }, `Tap ${i + 1} time as a note`)),
       time,
-      knob('Level', t.lvl, tapLevel, (x, v) => { x.lvl = v; }),
+      knob('Level', t.lvl, v => tapLevel(v, u.loud), (x, v) => { x.lvl = v; }),
       knob('Pan', t.pan, pan, (x, v) => { x.pan = v; }),
       knob('Feedback', t.fb, v => Math.round(v / 1.27) + '% of Feedback', (x, v) => { x.fb = v; }),
       h('p', {className: 'wide'}, 'All four taps read one delay line, and each sends its share of Feedback back into it, so every tap also repeats the others\' echoes. ' +

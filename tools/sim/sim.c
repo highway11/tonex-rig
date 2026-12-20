@@ -114,7 +114,7 @@ void net_on(bool on)
 // 1.3.73's reverb extras and how many Dynamic EQ blocks its reply lists.
 typedef struct { bool filled; orl_state_t st; orl_asset_t a[4]; uint8_t data[4][ORL_ASSET_MAX]; char name[24]; uint8_t x[57];
                  uint8_t eq[14][33];                 // 1.3.77's: 1 = the block has bands of its own, then those
-                 uint8_t v16[73]; } pslot_t;         // 1.4.0's as 0x6B <7> sends them: flags (2), looper, 14 levels, 14 x 4
+                 uint8_t v16[73 + ORL_TRIGGER]; } pslot_t;         // 1.4.0's as 0x6B <7> sends them: flags (2), looper, 14 levels, 14 x 4
 static pslot_t s_flash[16], s_ram[16];
 static orl_state_t s_live;
 static int s_active, s_old = -1, s_writes, s_selects, s_fail_next, s_live_msgs;
@@ -122,10 +122,11 @@ static bool s_fw68;                      // the pedal runs 1.3.68 or later ("fw6
 static bool s_fw73;                      // the pedal runs 1.3.73 or later
 static bool s_fw81;                      // the pedal runs 1.3.81 or later
 static bool s_fw141;                     // the pedal runs 1.4.1
+static bool s_fw145;                     // 1.4.5 ("beat"): the Level Trigger after those settings, and the louder taps
 static bool s_beat_fw;                   // with the beat clock ("beat")
 static int64_t s_fw_one_at;
 static int s_fw_bpm = 1200, s_fw_one;    // its tempo; how often beat one was set, -1 = forgotten
-static uint8_t s_live_v16[73];
+static uint8_t s_live_v16[73 + ORL_TRIGGER];
 static uint8_t s_live_eq[14][32];        // 1.3.81: the bands of each block, as they play
 
 // 1.3.68's extra records: as an empty slot has them, and as a preset made in OpenRig 1.5.11 might.
@@ -195,7 +196,7 @@ static void live_from(const pslot_t *s)  // the slot now playing, as orl_parse_s
     s_live.b[ORL_ST_MOTION] = s_fw68 ? s->x[X_MOTION] : 0;
     s_live.b[ORL_ST_REV_EXT] = s_fw73 ? s->x[X_REV] : 0;
     memcpy(s_live_cuts, s->x + X_CUTS, 12);
-    memcpy(s_live_v16, s->v16, 73);
+    memcpy(s_live_v16, s->v16, sizeof(s_live_v16));
     for (int b = 0; b < 14; b++) memcpy(s_live_eq[b], s->eq[b][0] ? s->eq[b] + 1 : s->st.b + ORL_ST_EQ_EXT, 32);   // eqs_slot_load
 }
 
@@ -210,7 +211,7 @@ static void plug(void)                   // power on: RAM is what flash holds
     static uint32_t epoch;
     s_status.epoch = ++epoch;
     s_status.link = ORL_READY;
-    s_status.ping.fw[0] = 1, s_status.ping.fw[1] = s_fw141 ? 4 : 3, s_status.ping.fw[2] = s_fw141 ? 1 : s_fw81 ? 81 : s_fw73 ? 73 : s_fw68 ? 68 : 60;
+    s_status.ping.fw[0] = 1, s_status.ping.fw[1] = s_fw141 ? 4 : 3, s_status.ping.fw[2] = s_fw145 ? 5 : s_fw141 ? 1 : s_fw81 ? 81 : s_fw73 ? 73 : s_fw68 ? 68 : 60;
     s_status.beat = s_beat_fw;
     s_fw_bpm = 1200, s_fw_one = -1;
     s_status.ping.cpu = 81;
@@ -253,7 +254,8 @@ static size_t pedal(uint8_t cmd, const uint8_t *p, size_t n, uint8_t *r)
         const uint8_t to = p[n == 2 ? 1 : 2];
         uint8_t *v = to == 0x7F ? s_live_v16 : s_ram[to].v16;
         r[4] = 0x53; r[k++] = p[0]; r[k++] = to;
-        if (p[0] == 7) { memcpy(r + k, v, 73); k += 73; break; }
+        if (p[0] == 7) { const size_t l = s_fw145 ? 73 + ORL_TRIGGER : 73; memcpy(r + k, v, l); k += l; break; }
+        if (p[0] == 8) { CHECK(s_fw145, "the Level Trigger sent to older firmware"); memcpy(v + 73, p + 3, ORL_TRIGGER); }
         if (p[0] == 1) memcpy(v, p + 3, 2);
         if (p[0] == 2) memcpy(v + 3, p + 4, 14);
         if (p[0] == 3) memcpy(v + 17 + p[3] * 4, p + 4, 4);
@@ -406,6 +408,7 @@ static size_t pedal(uint8_t cmd, const uint8_t *p, size_t n, uint8_t *r)
         r[4] = 0x4E; memcpy(r + k, s->x + X_CUTS, 12); k += 12;
         break;
     case 0x4B:
+        CHECK(s_fw145 || !(p[3] & 2), "the louder taps sent to older firmware");
         if (p[0] == 0x7F) { memcpy(s_live.b + ORL_ST_MTAP + p[1] * 22, p + 2, 22); s_live_msgs++; return 0; }
         r[4] = 0x64; memcpy(s->st.b + ORL_ST_MTAP + p[1] * 22, p + 2, 22); break;
     case 0x4F:
@@ -607,6 +610,7 @@ static orl_state_t heard(const orl_state_t *want)
 static bool same_sound(const tone_t *t, const orl_state_t *want)
 {
     const orl_state_t now = heard(want);
+    CHECK(!s_fw145 || !(s_live_v16[73] & 1), "a Level Trigger stayed in the slot");
     return tone_key(t, want) == tone_key(t, &now);
 }
 
@@ -645,6 +649,7 @@ static void check_sound(const char *where)
             song_buttons(s, bt);
             for (int k = 0; k < 6; k++) if (bt[k].type == BTN_TOGGLE || bt[k].type == BTN_HOLD) keep |= 1 << bt[k].arg;
             tone_fx_fit(&want, s_fw141);
+            tone_taps_fit(&want, s_fw145);
             tone_eq_fit(&want, eq_own());
             // 1.3.60 shares the cuts between all EQs: with cuts the master EQ steps aside where another one plays
             const bool cuts = s_eq.cut[0] != 0 || s_eq.cut[1] != 127;
@@ -679,7 +684,7 @@ static void load_presets(const char *path)
         for (int b = 0; b < 14; b++) p->v16[3 + b] = (uint8_t)(b % 3 == 0 ? 64 : 50 + b), memset(p->v16 + 17 + b * 4, 20 + b, 4);
     }
     if (f) fclose(f);
-    for (int s = 0; s < 16; s++) if (!s_flash[s].filled) x_neutral(s_flash[s].x), memset(s_flash[s].v16 + 17, 99, 56);
+    for (int s = 0; s < 16; s++) if (!s_flash[s].filled) x_neutral(s_flash[s].x), memset(s_flash[s].v16 + 17, 99, 56), memset(s_flash[s].v16 + 73, 1, ORL_TRIGGER);
 }
 
 // ---- the web page's editor
@@ -716,6 +721,7 @@ static orl_state_t played(const tone_t *t)      // the sound being edited, as th
     song_buttons(s, bt);
     for (int k = 0; k < 6; k++) if (bt[k].type == BTN_TOGGLE || bt[k].type == BTN_HOLD) keep |= 1 << bt[k].arg;
     tone_fx_fit(&want, s_fw141);
+    tone_taps_fit(&want, s_fw145);
     tone_eq_fit(&want, eq_own());
     tone_master_eq(&want, &s_eq, keep, eq_own());
     tone_knobs_out(&want);
@@ -868,8 +874,10 @@ static void new_effects(void)
     memcpy(t.st.b + ORL_ST_EXT_P + 2 * 4, (uint8_t[]){ 30, 2 }, 2);
     t.st.b[ORL_ST_EXT_P + 8 * 4] = 90, t.st.b[ORL_ST_OUT_VOL + 2] = 40;
     t.st.b[ORL_ST_FXX] = ORL_FXX_LOG_MIX;
+    memcpy(t.st.b + ORL_ST_MTAP, (uint8_t[]){ 7, 2, 64, 0, 127, 64, 20, 64, 0, 0, 64, 90 }, 12);      // taps on the louder scale
     CHECK(edit_send(t.id, &t, true) == ESP_OK, "new effects"); run(1500);
     check_edit("new effects", &t);
+    CHECK(s_live.b[ORL_ST_MTAP + 1] == (s_fw145 ? 2 : 0) && s_live.b[ORL_ST_MTAP + 6] == (s_fw145 ? 20 : 67), "taps at %d", s_live.b[ORL_ST_MTAP + 6]);
     for (int k = 0; k < 3; k++) {
         const int b = (int[]){ 2, 8, 11 }[k];
         const uint8_t *now = orl_fx(&s_live, b);
@@ -1385,12 +1393,14 @@ int main(int argc, char **argv)
 {
     const bool second = argc > 1 && !strcmp(argv[1], "again");
     s_beat_fw = argc > 1 && !strcmp(argv[1], "beat");
-    s_fw141 = s_beat_fw || (argc > 1 && !strcmp(argv[1], "fw141"));
+    s_fw145 = s_beat_fw;
+    s_fw141 = s_fw145 || (argc > 1 && !strcmp(argv[1], "fw141"));
     s_fw81 = s_fw141 || (argc > 1 && !strcmp(argv[1], "fw81"));
     s_fw73 = s_fw81 || (argc > 1 && !strcmp(argv[1], "fw73"));
     s_fw68 = s_fw73 || (argc > 1 && !strcmp(argv[1], "fw68"));
-    if (s_fw68) printf("== pedal firmware %s%d\n", s_fw141 ? "1.4." : "1.3.", s_fw141 ? 1 : s_fw81 ? 81 : s_fw73 ? 73 : 68);
+    if (s_fw68) printf("== pedal firmware %s%d\n", s_fw141 ? "1.4." : "1.3.", s_fw145 ? 5 : s_fw141 ? 1 : s_fw81 ? 81 : s_fw73 ? 73 : 68);
     setvbuf(stdout, NULL, _IONBF, 0);
+    timeBeginPeriod(1);                  // else a Sleep(1) can take 15 ms, and the pedal seven times as long as it does
     s_pm = CreateSemaphoreA(0, 1, 1, 0);
     s_eq = MASTER_FLAT;
     load_presets("presets.bin");

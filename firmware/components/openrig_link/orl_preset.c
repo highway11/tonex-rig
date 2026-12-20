@@ -15,10 +15,12 @@ int orl_ext_used(int block, uint8_t model)
 {
     const int m = model & 7;
     switch (orl_category(block, model)) {
+    case 1:  return m == 2;                              // the Expander's Max reduction (1.4.4)
+    case 10: return m == 2 || m >= 5;                    // Spring, the plates and Cloud: their modulation (1.4.4)
     case 7:  return m == 3 || m == 4 || m == 6;          // the tremolos' and the Pattern Slicer's shape
-    case 11: return 1;                                   // the acoustic body's size
+    case 11: return 2;                                   // the acoustic body's size, the pick attack (1.4.4)
     case 12: return m == 2 || m == 3;
-    case 13: return m == 4 ? 2 : m == 3 || m == 5;
+    case 13: return m == 4 || m == 5 ? 2 : m == 3;       // the Voltage Sag's second: 1.4.4
     case 15: return m == 3 ? 2 : m >= 1 && m <= 6;
     default: return 0;
     }
@@ -285,10 +287,12 @@ size_t orl_eq_bands_msg(const orl_state_t *s, uint8_t slot, uint8_t block, uint8
     return n;
 }
 
-bool orl_parse_fxx(const uint8_t *m, size_t len, uint8_t slot, orl_state_t *io)
+bool orl_parse_fxx(const uint8_t *m, size_t len, uint8_t slot, orl_state_t *io, bool *trigger)
 {
     const size_t vols = 10, ext = vols + ORL_BLOCKS;         // F0 7D 4E 32 53 07 <slot> <flags, 2> <looper> ...
-    if (len != ext + ORL_BLOCKS * 4 + 1 || m[4] != ORL_RX_FXX || m[5] != 7 || m[6] != slot) return false;
+    const size_t trig = ext + ORL_BLOCKS * 4;                // 1.4.4 and later: the Level Trigger, bit 0 = on
+    if ((len != trig + 1 && len != trig + ORL_TRIGGER + 1) || m[4] != ORL_RX_FXX || m[5] != 7 || m[6] != slot) return false;
+    *trigger = len > trig + 1 && (m[trig] & 1);
     io->b[ORL_ST_FXX] = m[7] | (m[8] ? 0x40 : 0);            // bits we don't know count as a difference
     io->b[ORL_ST_LOOP_PRE] = m[9];
     memcpy(io->b + ORL_ST_OUT_VOL, m + vols, ORL_BLOCKS);

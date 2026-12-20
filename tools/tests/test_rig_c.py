@@ -901,7 +901,7 @@ def test_settings_of_the_preset_playing(lib, presets):
 def test_firmware_versions(lib):
     fw = lambda *v: lib.orl_fw(bytes(v))
     assert fw(1, 3, 60) == 1 and fw(1, 3, 68) == 2 and fw(1, 3, 73) == fw(1, 3, 75) == 3 and fw(1, 3, 81) == fw(1, 3, 83) == 4
-    assert fw(1, 4, 1) == 5 and fw(1, 4, 0) == fw(1, 4, 2) == fw(1, 4, 81) == fw(1, 3, 1) == 0
+    assert fw(1, 4, 1) == 5 and fw(1, 4, 2) == 6 and fw(1, 4, 4) == fw(1, 4, 5) == 7 and fw(1, 4, 0) == fw(1, 4, 3) == fw(1, 4, 6) == fw(1, 4, 81) == fw(1, 3, 1) == 0
     assert fw(1, 3, 59) == fw(1, 3, 61) == fw(1, 3, 69) == fw(1, 3, 72) == fw(1, 3, 74) == 0
     assert fw(1, 3, 76) == fw(1, 3, 77) == fw(1, 3, 80) == fw(1, 3, 82) == fw(1, 4, 60) == fw(2, 3, 60) == 0
 
@@ -922,6 +922,10 @@ def test_meters_68(lib):
     lib.orl_meters_since(ct.byref(s), 1, out)
     assert list(out) == [10, 20, *range(30, 44), 3, *NO_COMP]
     assert not lib.orl_parse_meters(m73[:-2] + b"\xF7", ct.c_size_t(99), ct.byref(s))
+    m144 = m73[:-1] + b"\x05\xF7"                             # 1.4.4: and the Level Trigger
+    assert len(m144) == 101 and lib.orl_parse_meters(m144, ct.c_size_t(101), ct.byref(s)) and s.n == 3
+    lib.orl_meters_since(ct.byref(s), 2, out)
+    assert list(out) == [10, 20, *range(30, 44), 3, *NO_COMP]
 
 
 # ---- firmware 1.3.73 (OpenRig v1.5.15)
@@ -1025,7 +1029,7 @@ def test_ping_141(lib):
 def test_gate_for_141_settings(lib):
     """0x6B: only a preset's own settings. The footswitch settings (5, 6) go to flash at once."""
     ok = lambda p, level, sounding=1: lib.orl_allowed(c.msg(0x6B, bytes(p)), len(p) + 6, level, ct.c_uint32(sounding))
-    sizes = {1: 5, 2: 18, 3: 8, 4: 4}
+    sizes = {1: 5, 2: 18, 3: 8, 4: 4}                         # 8, the Level Trigger: below
     for sub in range(128):
         for n in range(2, 24):
             for op in (0, 1, 2):
@@ -1046,7 +1050,7 @@ def test_gate_for_141_settings(lib):
 
 def test_141_settings_reach_the_pedal_whole(lib, presets):
     """What the slot held before never stays: after the messages it holds the sound's."""
-    r, sent = random.Random(7), set()
+    r, sent, trig = random.Random(7), set(), ct.c_bool()
     pedal = lambda b, slot: bytes(c.HEADER) + b"\x53\x07" + bytes([slot]) + b + b"\xF7"
     for i in range(500):
         few = lambda n, top=128: [r.randrange(top) if r.random() < (i % 5) / 4 else 0 for _ in range(n)]
@@ -1059,7 +1063,7 @@ def test_141_settings_reach_the_pedal_whole(lib, presets):
         lib.orl_eq_tidy(ct.byref(want))
         assert want.b[695] < 4 and want.b[696] < 2 and 64 not in want.b[697:711]
         reply = pedal(bytes(have), slot)
-        assert len(reply) == 81 and lib.orl_parse_fxx(reply, ct.c_size_t(81), slot, ct.byref(there))
+        assert len(reply) == 81 and lib.orl_parse_fxx(reply, ct.c_size_t(81), slot, ct.byref(there), ct.byref(trig))
         for k in range(17):
             cmd, p = U8(), (U8 * 320)()
             n = lib.orl_fxx_msg(ct.byref(want), ct.byref(there), slot, k, ct.byref(cmd), p)
@@ -1082,12 +1086,32 @@ def test_141_settings_reach_the_pedal_whole(lib, presets):
         level = lambda x: 0 if x == 64 else x
         assert have[:3] == [want.b[695], 0, want.b[696]] and [level(x) for x in have[3:17]] == want.b[697:711] \
             and have[17:] == want.b[711:], i
-        assert lib.orl_parse_fxx(pedal(bytes(have), slot), ct.c_size_t(81), slot, ct.byref(there))
+        assert lib.orl_parse_fxx(pedal(bytes(have), slot), ct.c_size_t(81), slot, ct.byref(there), ct.byref(trig))
         cmd, p = U8(), (U8 * 320)()
         assert not any(lib.orl_fxx_msg(ct.byref(want), ct.byref(there), slot, k, ct.byref(cmd), p) for k in range(17))
-        assert not lib.orl_parse_fxx(reply, ct.c_size_t(81), slot ^ 1, ct.byref(there)) and \
-            not lib.orl_parse_fxx(reply[:-2] + b"\xF7", ct.c_size_t(80), slot, ct.byref(there))
+        assert not lib.orl_parse_fxx(reply, ct.c_size_t(81), slot ^ 1, ct.byref(there), ct.byref(trig)) and \
+            not lib.orl_parse_fxx(reply[:-2] + b"\xF7", ct.c_size_t(80), slot, ct.byref(there), ct.byref(trig))
     assert sent == {1, 2, 3, 4}
+    # 1.4.4 adds the Level Trigger: told apart, and only ever switched off
+    for flags in range(16):
+        long = pedal(bytes(73) + bytes([flags, 0, 5, 0, 40, 0, 10, 30, 0, 127, 0]), 4)
+        assert len(long) == 92 and lib.orl_parse_fxx(long, ct.c_size_t(92), 4, ct.byref(there), ct.byref(trig)) and trig.value == bool(flags & 1)
+    off = lambda slot, *v: c.msg(0x6B, bytes([8, 1, slot, *v]).ljust(14, b"\0"))
+    assert lib.orl_allowed(off(3), 20, 2, ct.c_uint32(1)) and not lib.orl_allowed(off(0), 20, 2, ct.c_uint32(1))
+    assert not any(lib.orl_allowed(off(3, *[0] * i, 1), 20, 2, ct.c_uint32(1)) for i in range(11))
+
+
+def test_louder_taps_on_an_older_pedal(lib, presets):
+    s = State.from_buffer_copy(lib_body(presets[0][0]))
+    loud = [7, 3, *(x for v in (0, 19, 38, 100) for x in (64, 0, 127, 64, v))]
+    plain = [9, 1, *(x for v in (0, 19, 38, 100) for x in (64, 0, 127, 64, v))]
+    s.b[208:252] = loud + plain
+    was = bytes(s.b)
+    lib.tone_taps_fit(ct.byref(s), ct.c_bool(True))
+    assert bytes(s.b) == was
+    lib.tone_taps_fit(ct.byref(s), ct.c_bool(False))
+    assert list(s.b[208:230]) == [7, 1, *(x for v in (0, 63, 127, 127) for x in (64, 0, 127, 64, v))] and list(s.b[230:252]) == plain
+    assert bytes(s.b[:208]) == was[:208] and bytes(s.b[252:]) == was[252:]
 
 
 NEW_FX = [(7, 6), (12, 2), (12, 3), (13, 3), (13, 4), (13, 5), *((15, m) for m in range(1, 7))]

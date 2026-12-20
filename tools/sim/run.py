@@ -73,7 +73,7 @@ def main():
     src += [*sorted((lv / "src").rglob("*.c")), cjson / "cJSON.c"]
     rsp = OUT / "files.rsp"
     rsp.write_text("\n".join(f'"{f.as_posix()}"' for f in src))
-    subprocess.run([sys.executable, "-m", "ziglang", "cc", *flags, "-w", '-DROOT="lib"', f"@{rsp}", "-o", exe], check=True)
+    subprocess.run([sys.executable, "-m", "ziglang", "cc", *flags, "-w", '-DROOT="lib"', f"@{rsp}", "-lwinmm", "-o", exe], check=True)
     with ThreadPoolExecutor() as pool:     # they mostly wait, in real time: side by side, each in its own folder
         ok = all(list(pool.map(lambda d: play(exe, d), runs)))
     for d in runs:

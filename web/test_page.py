@@ -882,7 +882,7 @@ def test_openrig_files(page):
     assert st[695:697] == bytes([3, 1]) and st[697:711] == bytes(13) + bytes([90])
     assert st[711 + 8:711 + 12] == bytes([2, 1, 0, 0]) and st[711 + 40:711 + 44] == bytes([10, 0, 0, 0])
     assert st[711 + 44:711 + 48] == bytes(4)
-    assert st[208:210] == bytes([7, 0]) and [st[214 + i * 5] for i in range(4)] == [127, 100, 127, 0]       # the louder scale isn't played
+    assert st[208:210] == bytes([7, 2]) and [st[214 + i * 5] for i in range(4)] == [38, 30, 127, 0]         # the louder scale
     assert st[230:232] == bytes([9, 1]) and st[236] == 38
     page.get_by_role("button", name="OK").click()
     open_sound(page, "From 1.5")                    # a block type this page can show but doesn't offer
@@ -1203,6 +1203,8 @@ def test_wide_eq(wide):
     pick(page, "Lead Boost")
     tile(page, 5).locator(".face").click()                         # the EQ, a tone stack: its curve over the knobs
     expect(page.locator(".eqbox svg path")).to_have_count(2)
+    while not page.evaluate("seenEq"):                             # the first look at the controller redraws the page once
+        page.wait_for_timeout(50)
     flat = page.evaluate("[100, 1000, 5000].map(response(soundEq(5)))")
     page.get_by_role("slider", name="Treble").fill("127")
     assert page.evaluate("response(soundEq(5))(5000)") > flat[2] + 3        # the curve follows the knob
@@ -1356,6 +1358,36 @@ def test_openrig_16_effects(wide):                                   # pedal fir
     assert kept == heard(page) and kept != before and dots(page) == []
     names = page.evaluate("[6,7].flatMap(k => EFFECTS[7][1].slice(k).map(m => m[1])).concat(EFFECTS[15][1].map(m => m[1]))")
     assert names == ["Pattern Slicer", "Dynamic EQ", "Galactic", "kCyberCity", "Lo-Fi Delay", "Lo-Fi Reverb", "Resonator", "FB Looper"]
+
+
+def test_settings_of_pedal_firmware_144(wide):
+    page = wide
+    dev.S["pedal"] = "1.4.5"
+    pick(page, "Lead Boost")
+    tile(page, 8).locator(".face").click()
+    kind, model = page.get_by_label("Kind of effect"), page.get_by_label("Type", exact=True)
+    for m, name, usual, value, shown, at in ((1 << 3 | 2, "Max reduction", "0", 127, "-6 dB", 0), (10 << 3 | 5, "Modulation", "0", 127, "100%", 0),
+                                             (11 << 3, "Pick attack", "64", 127, "200%", 1), (13 << 3 | 5, "Volume collapse", "77", 1, "0%", 1)):
+        kind.select_option(str(m >> 3))
+        model.select_option(str(m))
+        expect(page.get_by_role("slider", name=name)).to_have_value(usual)
+        slide(page, name, value)
+        expect(page.get_by_text(shown, exact=True).first).to_be_visible()
+        st = heard(page)
+        assert st[19 + 48] == m and st[711 + 32 + at] == value, name
+    page.screenshot(path=OUT / "wide_144.png")
+    dev.S["pedal"] = "1.4.1"                                         # set, and an older pedal comes back
+    page.wait_for_timeout(2000)
+    tile(page, 7).locator(".face").click()
+    tile(page, 8).locator(".face").click()
+    expect(page.get_by_text("until it gets 1.4.4 or later it plays this without Volume collapse.")).to_be_visible()
+    page.evaluate("""() => change(() => { fx(7)[1] = 9 << 3 | 6; unitAt(0).set([7, 2, 64, 0, 127, 64, 64, ...Array(15).fill(0)]); })""")
+    tile(page, 7).locator(".face").click()                           # a 4-tap on the louder scale: +0.1 dB at 64
+    page.get_by_role("button", name="Edit tap 1").click()
+    expect(page.get_by_text("0.1 dB", exact=True)).to_be_visible()
+    slide(page, "Tap 1 level", 127)
+    expect(page.get_by_text("6.0 dB", exact=True)).to_be_visible()
+    assert heard(page)[208:210] == bytes([7, 3])                   # fixed times, the louder scale kept
 
 
 def test_openrig_16_effects_on_an_older_pedal(wide):

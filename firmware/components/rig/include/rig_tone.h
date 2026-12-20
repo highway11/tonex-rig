@@ -90,6 +90,9 @@ void tone_eq_fit(orl_state_t *st, eq_own_t own);
 // What came with pedal firmware 1.4.0, out of a state for an older pedal: the new effects are off there, as a
 // flat EQ (so no button brings anything up in their place), and the further settings are gone. Before tone_eq_fit.
 void tone_fx_fit(orl_state_t *st, bool new_fx);
+// 4-tap taps on the louder scale (pedal firmware 1.4.2, up to 2 instead of 0.6), back onto the old one for an
+// older pedal, as far as it goes.
+void tone_taps_fit(orl_state_t *st, bool loud);
 bool tone_new_fx(int block, uint8_t model);               // an effect that came with 1.4.0
 // Places it, after tone_eq_fit. `keep`: categories (bits) the song's buttons can switch on. Returns that
 // block, or -1 when there is no room and nothing was changed.

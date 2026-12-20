@@ -104,6 +104,7 @@ enum {
 // (Delay ducking and freeze motion are kept since 3.7, each EQ's bands and cuts since 3.17.)
 enum {
     ORL_EXTRA_DYNEQ   = 1,       // a Dynamic EQ block (its bands go back to the pedal's defaults)
+    ORL_EXTRA_TRIGGER = 4,       // 1.4.4's Level Trigger: switched off in what we write
     ORL_EXTRA_NAM_CAL = 2,       // NAM Input Cal or an Output other than Raw
 };
 
@@ -139,7 +140,8 @@ size_t orl_eq_cut_msg(const orl_state_t *s, uint8_t slot, uint8_t block, uint8_t
 // the two states, to a slot or with ORL_PLAYING live. Each is answered with ORL_RX_FXX and the slot at 6.
 #define ORL_RX_FXX   0x53
 #define ORL_FXX_MSGS (3 + ORL_BLOCKS)
-bool orl_parse_fxx(const uint8_t *m, size_t len, uint8_t slot, orl_state_t *io);      // as the pedal has it, not tidy
+// As the pedal has it, not tidy. `trigger`: 1.4.4's Level Trigger is on (0x6B <8>), which we don't keep.
+bool orl_parse_fxx(const uint8_t *m, size_t len, uint8_t slot, orl_state_t *io, bool *trigger);
 size_t orl_fxx_msg(const orl_state_t *s, const orl_state_t *was, uint8_t slot, int i, uint8_t *cmd, uint8_t *payload);
 
 // Captures and IRs. kind: 0 amp 1, 1 amp 2, 2 cab 1, 3 cab 2.

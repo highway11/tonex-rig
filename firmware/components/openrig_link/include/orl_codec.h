@@ -11,6 +11,7 @@
 #define ORL_SLOTS          16    // the ones we use: 1.4.1 has 150 presets, the first 16 as before
 #define ORL_ELSEWHERE      (1u << ORL_SLOTS)   // in a mask of slots: a preset we don't use is playing
 #define ORL_BLOCKS         14
+#define ORL_TRIGGER        11    // bytes of the Level Trigger's settings (1.4.4)
 #define ORL_NAME_MAX       24
 
 enum {                           // replies
@@ -49,7 +50,7 @@ size_t orl_unpack7(const uint8_t *in, size_t n, uint8_t *out);
 // to us. 1.3.77 and later give each graphic or parametric EQ block bands of its own (checked: 1.3.81 and
 // 1.3.83). 1.4.0 and later have more effects, and an output level, up to four more settings per block and
 // three switches for each preset, which no other message carries or resets (checked: 1.4.1).
-typedef enum { ORL_FW_UNKNOWN = 0, ORL_FW_60, ORL_FW_68, ORL_FW_73, ORL_FW_81, ORL_FW_141 } orl_fw_t;   // in order: compare with >=
+typedef enum { ORL_FW_UNKNOWN = 0, ORL_FW_60, ORL_FW_68, ORL_FW_73, ORL_FW_81, ORL_FW_141, ORL_FW_142, ORL_FW_145 } orl_fw_t;   // in order: compare with >=
 orl_fw_t orl_fw(const uint8_t fw[3]);
 
 typedef struct {
