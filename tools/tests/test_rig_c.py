@@ -547,6 +547,9 @@ def test_pedal_settings_and_tuner(lib):
     p = (U8 * 3)()
     m = h + b"\x77\x0e\x17" + bytes(range(60, 83)) + b"\xf7"
     assert lib.orl_parse_params(m, len(m), p) and list(p) == [1, 64, 1]
+    p[0] = p[1] = 0
+    m = h + b"\x77\x0e\x21" + bytes(range(60, 93)) + b"\xf7"   # 1.4.7 on: two more (Knob Pickup, Input Pad)
+    assert lib.orl_parse_params(m, len(m), p) and list(p) == [1, 64, 1]
     m = h + b"\x5d\x12\x21\xf7"
     assert lib.orl_parse_params(m, len(m), p) and list(p) == [1, 33, 1]
     m = h + b"\x77\x0e\x17\x01\xf7"
@@ -901,7 +904,7 @@ def test_settings_of_the_preset_playing(lib, presets):
 def test_firmware_versions(lib):
     fw = lambda *v: lib.orl_fw(bytes(v))
     assert fw(1, 3, 60) == 1 and fw(1, 3, 68) == 2 and fw(1, 3, 73) == fw(1, 3, 75) == 3 and fw(1, 3, 81) == fw(1, 3, 83) == 4
-    assert fw(1, 4, 1) == 5 and fw(1, 4, 2) == 6 and fw(1, 4, 4) == fw(1, 4, 5) == 7 and fw(1, 4, 0) == fw(1, 4, 3) == fw(1, 4, 6) == fw(1, 4, 81) == fw(1, 3, 1) == 0
+    assert fw(1, 4, 1) == 5 and fw(1, 4, 2) == 6 and fw(1, 4, 4) == fw(1, 4, 5) == fw(1, 4, 7) == fw(1, 4, 8) == fw(1, 4, 9) == 7 and fw(1, 4, 0) == fw(1, 4, 3) == fw(1, 4, 6) == fw(1, 4, 10) == fw(1, 4, 81) == fw(1, 3, 1) == 0
     assert fw(1, 3, 59) == fw(1, 3, 61) == fw(1, 3, 69) == fw(1, 3, 72) == fw(1, 3, 74) == 0
     assert fw(1, 3, 76) == fw(1, 3, 77) == fw(1, 3, 80) == fw(1, 3, 82) == fw(1, 4, 60) == fw(2, 3, 60) == 0
 

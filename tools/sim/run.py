@@ -33,7 +33,7 @@ def presets():
 
 
 # Folder: the runs in it, one after the other. "again" is a restart with the library the first one left.
-RUNS = {"fw60": [[], ["again"]], "fw68": [["fw68"]], "fw73": [["fw73"]], "fw81": [["fw81"]], "fw141": [["fw141"]], "beat": [["beat"]]}   # pedal firmware 1.3.60, ...
+RUNS = {"fw60": [[], ["again"]], "fw68": [["fw68"]], "fw73": [["fw73"]], "fw81": [["fw81"]], "fw141": [["fw141"]], "beat": [["beat"]], "fw149": [["fw149"]]}   # pedal firmware 1.3.60, ...
 
 
 def play(exe, d):

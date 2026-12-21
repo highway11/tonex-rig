@@ -116,7 +116,7 @@ The songs and sounds shown are examples.
 |---|---|
 | [Waveshare ESP32-S3-Touch-LCD-4.3B](https://www.waveshare.com/esp32-s3-touch-lcd-4.3b.htm) | 800x480 touchscreen, 16 MB flash, 8 MB PSRAM |
 | SX1509 footswitch board, 8 switches | PREV / NEXT plus 6 song switches. The order is learned on the controller |
-| IK Multimedia ToneX One | Running OpenRig: pedal firmware 1.3.60 (OpenRig v1.4.96), 1.3.68 (v1.5.11), 1.3.73 (v1.5.15), 1.3.75 (v1.5.16), 1.3.81 (v1.5.20-rc.1), 1.3.83 (v1.5.20), 1.4.1 (v1.6.0-rc.2), 1.4.2 (v1.6.0-rc.4), 1.4.4 (v1.6.0-rc.6) or 1.4.5 (v1.6.0-rc.8). 1.3.81 and 1.4.1 have run on a real pedal from RAM only, and 1.3.75, 1.3.83, 1.4.2, 1.4.4 and 1.4.5 haven't been tried on one |
+| IK Multimedia ToneX One | Running OpenRig: pedal firmware 1.3.60 (OpenRig v1.4.96), 1.3.68 (v1.5.11), 1.3.73 (v1.5.15), 1.3.75 (v1.5.16), 1.3.81 (v1.5.20-rc.1), 1.3.83 (v1.5.20), 1.4.1 (v1.6.0-rc.2), 1.4.2 (v1.6.0-rc.4), 1.4.4 (v1.6.0-rc.6), 1.4.5 (v1.6.0-rc.8), 1.4.7 (v1.6.0-rc.10), 1.4.8 (v1.6.0-rc.11) or 1.4.9 (v1.6.0-rc.12). 1.3.81, 1.4.1, 1.4.2, 1.4.4 and 1.4.5 have run on a real pedal from RAM only, and 1.3.75, 1.3.83, 1.4.7, 1.4.8 and 1.4.9 haven't been tried on one |
 
 The board has a single USB-C port. It connects to the pedal on stage and to a PC for the first
 install. Power it from 9 V at the screw terminals.

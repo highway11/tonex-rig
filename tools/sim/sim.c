@@ -123,7 +123,8 @@ static bool s_fw73;                      // the pedal runs 1.3.73 or later
 static bool s_fw81;                      // the pedal runs 1.3.81 or later
 static bool s_fw141;                     // the pedal runs 1.4.1
 static bool s_fw145;                     // 1.4.5 ("beat"): the Level Trigger after those settings, and the louder taps
-static bool s_beat_fw;                   // with the beat clock ("beat")
+static bool s_beat_fw;                   // with the beat clock ("beat", or "fw149")
+static bool s_fw149;                     // 1.4.9 (OpenRig v1.6.0-rc.12): the same as 1.4.5 for us
 static int64_t s_fw_one_at;
 static int s_fw_bpm = 1200, s_fw_one;    // its tempo; how often beat one was set, -1 = forgotten
 static uint8_t s_live_v16[73 + ORL_TRIGGER];
@@ -211,7 +212,7 @@ static void plug(void)                   // power on: RAM is what flash holds
     static uint32_t epoch;
     s_status.epoch = ++epoch;
     s_status.link = ORL_READY;
-    s_status.ping.fw[0] = 1, s_status.ping.fw[1] = s_fw141 ? 4 : 3, s_status.ping.fw[2] = s_fw145 ? 5 : s_fw141 ? 1 : s_fw81 ? 81 : s_fw73 ? 73 : s_fw68 ? 68 : 60;
+    s_status.ping.fw[0] = 1, s_status.ping.fw[1] = s_fw141 ? 4 : 3, s_status.ping.fw[2] = s_fw149 ? 9 : s_fw145 ? 5 : s_fw141 ? 1 : s_fw81 ? 81 : s_fw73 ? 73 : s_fw68 ? 68 : 60;
     s_status.beat = s_beat_fw;
     s_fw_bpm = 1200, s_fw_one = -1;
     s_status.ping.cpu = 81;
@@ -546,7 +547,7 @@ static void shot(const char *name)
 {
     run(120);
     char p[64];
-    sprintf(p, "shots/%s%s.ppm", s_beat_fw ? "beat_" : s_fw141 ? "fw141_" : s_fw81 ? "fw81_" : s_fw73 ? "fw73_" : s_fw68 ? "fw68_" : "", name);
+    sprintf(p, "shots/%s%s.ppm", s_fw149 ? "fw149_" : s_beat_fw ? "beat_" : s_fw141 ? "fw141_" : s_fw81 ? "fw81_" : s_fw73 ? "fw73_" : s_fw68 ? "fw68_" : "", name);
     FILE *f = fopen(p, "wb");
     fprintf(f, "P6 %d %d 255\n", LCD_W, LCD_H);
     for (int i = 0; i < LCD_W * LCD_H; i++) {
@@ -1392,13 +1393,14 @@ static int s_part_box(int part)          // the button of a part of the song tha
 int main(int argc, char **argv)
 {
     const bool second = argc > 1 && !strcmp(argv[1], "again");
-    s_beat_fw = argc > 1 && !strcmp(argv[1], "beat");
+    s_fw149 = argc > 1 && !strcmp(argv[1], "fw149");
+    s_beat_fw = s_fw149 || (argc > 1 && !strcmp(argv[1], "beat"));
     s_fw145 = s_beat_fw;
     s_fw141 = s_fw145 || (argc > 1 && !strcmp(argv[1], "fw141"));
     s_fw81 = s_fw141 || (argc > 1 && !strcmp(argv[1], "fw81"));
     s_fw73 = s_fw81 || (argc > 1 && !strcmp(argv[1], "fw73"));
     s_fw68 = s_fw73 || (argc > 1 && !strcmp(argv[1], "fw68"));
-    if (s_fw68) printf("== pedal firmware %s%d\n", s_fw141 ? "1.4." : "1.3.", s_fw145 ? 5 : s_fw141 ? 1 : s_fw81 ? 81 : s_fw73 ? 73 : 68);
+    if (s_fw68) printf("== pedal firmware %s%d\n", s_fw141 ? "1.4." : "1.3.", s_fw149 ? 9 : s_fw145 ? 5 : s_fw141 ? 1 : s_fw81 ? 81 : s_fw73 ? 73 : 68);
     setvbuf(stdout, NULL, _IONBF, 0);
     timeBeginPeriod(1);                  // else a Sleep(1) can take 15 ms, and the pedal seven times as long as it does
     s_pm = CreateSemaphoreA(0, 1, 1, 0);

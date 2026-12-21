@@ -269,6 +269,19 @@ the louder scale are converted when they are added.
 **Vetting on the pedal:** 3.20 on the controller first. Then 1.4.1 in RAM from More > Pedal test firmware
 (`tools/pedal_bundle.py`). A permanent install only after that.
 
+## OpenRig v1.6.0-rc.10 (1.4.7), rc.11 (1.4.8) and rc.12 (1.4.9), checked 2026-12-20
+
+From the source (rc.8 d23c05a to rc.12 a9643e5). 3.26 says "songs are off" on all three; 3.27 takes them as it takes 1.4.5.
+
+| Change | 3.27 |
+|---|---|
+| 1.4.7: the beat clock from #141, safe at any audio block size, the same `0x4F 04` and feature bit 7 | Beat 1 works as with the fork's builds |
+| 1.4.7: Knob Pickup (45) and Input Pad (46), both off by default. The answer to `0x77` has 33 values instead of 31 | Not used; the parser goes by the count it gets |
+| 1.4.8: a delay's further setting 0 is its own Kill Dry (0 = the preset's, 1 = off, 2 = on). A Spring reverb's further setting 1 is its Drip (0 = 75% as before) | Kept when copying, as all four further settings are. Delays never used setting 0 before, so what we have is 0 = as before. Not in the sound editor yet |
+| 1.4.8: a new Spring reverb, heard without changing anything | Listen to sounds with one |
+| 1.4.8: changing a block's type with `0x37` clears its further settings when the kind of effect changes | We don't send `0x37` or `0x18` |
+| 1.4.9: the fix for #143 (the 3 ms ring on the ToneX One again, and the preset switch work without the 4-block wait) | The same as our AB test build, which fixed the stutter on the rig |
+
 ## OpenRig v1.6.0-rc.4 (1.4.2), rc.6 (1.4.4) and rc.8 (1.4.5), checked 2026-12-20
 
 From the source, and with the controller's code on the PC against a simulated 1.4.5. Not on the pedal yet. 3.25 and older
