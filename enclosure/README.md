@@ -5,7 +5,7 @@ that holds a Behringer MA400 in-ear mixer. It prints in sections
 that fit a 180 x 180 mm bed. **This is a first version: nothing has been printed or test-fitted yet.**
 
 Measure the real parts first. The sizes at the top of `rig-enclosure.scad` come partly from shop listings:
-footswitch thread and depth (24 mm under the panel, measured), ToneX One (40 x 94 x 33 body), input jack, 9 V socket, XLR sockets, transformers. Change them there
+footswitch thread and depth (24 mm under the panel, measured), ToneX One (38 x 94 x 33 body, width measured), input jack, 9 V socket, XLR sockets, transformers. Change them there
 in [OpenSCAD](https://openscad.org) (free) and export again if they differ.
 
 | File in `stl/` | Print | How |
