@@ -60,6 +60,7 @@ esp_err_t orl_live_div(uint8_t block, uint8_t div);      // the note value a blo
 // For the whole pedal, not a preset. None of these are written to the pedal's flash.
 esp_err_t orl_split(const uint8_t split[9]);       // of the sound playing, as in orl_state_t
 esp_err_t orl_volume(uint8_t value);
+esp_err_t orl_trails(bool on);        // delays and reverbs ring on through a preset change (OpenRig's Trails); RAM only
 esp_err_t orl_tuner(bool on);         // the pedal mutes itself meanwhile, unless set otherwise in OpenRig
 
 // Restarts the pedal: to_loader into its boot ROM loader (orl_usb_loader_run then starts a firmware in

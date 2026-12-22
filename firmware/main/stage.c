@@ -58,6 +58,7 @@ static tempo_tap_t s_tap;
 static int64_t s_beat;                   // a moment a beat fell on
 static int64_t s_load_after;
 static bool s_clocked;                   // the pedal has the beat clock (orl_beat)
+static int8_t s_trails = -1;             // what we last set the pedal's Trails to, -1 = not since connecting
 static int s_pedal_bpm = -1;             // the tempo it was told, x10; -1 = none yet
 static bool s_one;                       // and where beat one is
 static beat_taps_t s_ones;               // the presses of Beat 1
@@ -311,6 +312,8 @@ static void play(int part)
     uint64_t key = tone_key(t, &st);
     int slot = win_find(s_slot, key);
     if (slot < 0) slot = win_find_base(s_slot, tone_base(t, &st));       // the rest can be changed live
+    const bool trails = !s->part[part].cut;  // read by the pedal during the change, so set it first
+    if (s_writable && slot >= 0 && s_trails != trails && orl_trails(trails) == ESP_OK) s_trails = trails;
     if (!s_writable || slot < 0 || orl_select(slot) != ESP_OK) {
         s_pending = true;
         s_pending_key = key;
@@ -1528,6 +1531,7 @@ static esp_err_t look_at_pedal(void)
     s_new_fx = orl_fw(fw) >= ORL_FW_141;
     s_loud_taps = orl_fw(fw) >= ORL_FW_142;
     s_clocked = st.beat;
+    s_trails = -1;
     s_pedal_bpm = -1;
     s_one = false;
     s_ones.n = 0;

@@ -498,6 +498,7 @@ static bool parse_song(const cJSON *j, song_t *s)
         part_t *p = &s->part[s->parts++];
         str(i, "name", p->name, sizeof(p->name));
         p->role = num(i, "role", ROLES - 1);
+        p->cut = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(i, "cut"));
         p->tone = num(i, "tone", UINT16_MAX);
         uint8_t v[4], n = 0;
         const cJSON *x;
@@ -597,6 +598,7 @@ char *store_songs_json(void)
             cJSON_AddStringToObject(p, "name", s->part[k].name);
             cJSON_AddNumberToObject(p, "role", s->part[k].role);
             if (s->part[k].tone) cJSON_AddNumberToObject(p, "tone", s->part[k].tone);
+            if (s->part[k].cut) cJSON_AddTrueToObject(p, "cut");
             if (s->part[k].tweaks == 0) continue;
             cJSON *l = cJSON_AddArrayToObject(p, "tweaks");
             for (int n = 0; n < s->part[k].tweaks; n++) {

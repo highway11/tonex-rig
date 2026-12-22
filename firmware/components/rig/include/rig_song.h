@@ -31,6 +31,7 @@ typedef struct { uint8_t type, arg; } btn_t;
 typedef struct {
     char     name[PART_NAME_MAX];
     uint8_t  role;
+    bool     cut;                // switching to it cuts the delay and reverb tails of what played before
     uint16_t tone;               // 0 = use the tone chosen for the role, or TONE_NONE
     uint8_t  tweaks;
     tweak_t  tweak[TWEAKS_MAX];

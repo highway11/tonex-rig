@@ -366,6 +366,7 @@ esp_err_t orl_volume(uint8_t value)
 }
 
 esp_err_t orl_tuner(bool on) { return live(0x26, (const uint8_t[]){ ORL_P_TUNER, on ? 127 : 0 }, 2); }
+esp_err_t orl_trails(bool on) { return live(0x26, (const uint8_t[]){ ORL_P_TRAILS, on ? 127 : 0 }, 2); }
 
 uint32_t orl_sounding(void)
 {

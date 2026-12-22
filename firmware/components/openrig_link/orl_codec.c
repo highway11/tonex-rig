@@ -84,7 +84,7 @@ bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint32_t sound
     // Changes to the sound being played
     if (ONE_OF(cmd, 0x18, 0x27, 0x30, 0x31)) return level >= ORL_LIVE;
     if (cmd == 0x38) return level >= ORL_LIVE && n == 9;                               // split, without the lanes
-    if (cmd == 0x26) return level >= ORL_LIVE && n == 2 && ONE_OF(p[0], 18, 23, 30);   // others persist
+    if (cmd == 0x26) return level >= ORL_LIVE && n == 2 && ONE_OF(p[0], 18, 23, 29, 30);   // others persist (29, Trails: RAM only)
     // EQ bands and cuts, delay and reverb settings, 4-tap taps of the preset playing (0x7F): RAM only
     // (dsp_set_eq_ext, dsp_set_fx_tone, dsp_set_mtap with -1 in OpenRig's dsp.c), gone at the next change
     // (0x3F has 9 bytes since 3.9: the 9th, the Shimmer Plate's interval, is ignored before 1.3.71)

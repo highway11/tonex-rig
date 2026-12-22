@@ -49,7 +49,7 @@ int main(void)
     }
     for (int a = 0; a < 128; a++) {
         CHECK(OK(ORL_SLOT, 1, 0x36, (uint8_t)a, 100) == (a == 5));
-        CHECK(OK(ORL_LIVE, 1, 0x26, (uint8_t)a, 64) == (a == 18 || a == 23 || a == 30));
+        CHECK(OK(ORL_LIVE, 1, 0x26, (uint8_t)a, 64) == (a == 18 || a == 23 || a == 29 || a == 30));   // 29: Trails, RAM only
         CHECK(OK(ORL_SLOT, 1, 0x12, (uint8_t)a) == (a > 0x40 && a < 0x50));
         CHECK(OK(ORL_SLOT, 1, 0x3F, (uint8_t)a, 0, 127, 0, 127, 0) == (a > 0 && a < 16));
         uint8_t div[16] = { (uint8_t)a, 5 };

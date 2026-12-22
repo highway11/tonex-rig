@@ -26,7 +26,7 @@ enum {                           // replies
     ORL_RX_SPECTRUM = 0x7A,      // 25 times a second for 3 s after each 0x53 <block> (1.3.54)
 };
 
-enum { ORL_P_VOLUME = 18, ORL_P_ONE_VOLUME = 23, ORL_P_TUNER = 30 };    // pedal settings we use
+enum { ORL_P_VOLUME = 18, ORL_P_ONE_VOLUME = 23, ORL_P_TRAILS = 29, ORL_P_TUNER = 30 };    // pedal settings we use
 
 // ORL_RESTART: only the pedal's two restarts, "into its boot ROM loader" (to start a firmware in RAM,
 // orl_bundle.h) and "into the firmware installed in its flash". Neither writes flash.

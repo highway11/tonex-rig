@@ -64,6 +64,12 @@ list under **Sounds**) leaves every part that played it without one. **Sounds > 
 that for many parts at once, without deleting a sound. On a wide screen, drag the sounds on the left to sort them;
 the touchscreen lists them in the same order.
 
+**Cut the delay and reverb tails when switching here** (on a part): normally the echoes and reverb of what played
+before ring on into the new part (OpenRig's Trails), and meanwhile the pedal runs both. After a sound with long
+tails, a heavy one can then go over 100% CPU and stutter until they die away. With this on, the old tails stop at
+the change. The controller sets the pedal's Trails before each change, in RAM only: off for these parts, on for the
+others. While such a part plays, turning a delay off also cuts its echoes.
+
 **Sounds > Add files** (or drop files on the page) takes amp captures (`.nam`, A2 only), cab recordings
 (`.wav`) and OpenRig's exports (`.txpreset`, `.txsetlist`, `.txbackup`). The page converts them, says why
 a file can't be used, and lists what is stored, with rename and delete. They stay on the controller and

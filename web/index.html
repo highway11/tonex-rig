@@ -405,7 +405,11 @@ function viewPart(s, p, i, pos) {
     h('div', {className: 'row'}, h('div', {className: 'grow'}, sound),
       btn('Edit', () => openEditor(partSound(p), {song: s.id, part: i, back: view.back}), '', 'Edit the sound of ' + p.name, !partSound(p))),
     p.tweaks && h('div', {className: 'row'}, h('span', {className: 'small grow'}, 'Has settings of its own'),
-      btn('Drop them', () => { delete p.tweaks; edited(); })));
+      btn('Drop them', () => { delete p.tweaks; edited(); })),
+    h('label', {className: 'check', title: 'For a heavy sound after one with long echoes or reverb: what played before stops at once, so the pedal doesn\'t run both'},
+      h('input', {type: 'checkbox', checked: !!p.cut, 'aria-label': 'Cut tails when switching to ' + p.name,
+        onchange: e => { if (e.target.checked) p.cut = true; else delete p.cut; edited(); }}),
+      h('span', {className: 'small'}, 'Cut the delay and reverb tails when switching here')));
 }
 
 // How long after Beat 1 tremolos start, in every song. Sent at once, the newest one at a time.

@@ -118,6 +118,7 @@ typedef struct { bool filled; orl_state_t st; orl_asset_t a[4]; uint8_t data[4][
 static pslot_t s_flash[16], s_ram[16];
 static orl_state_t s_live;
 static int s_active, s_old = -1, s_writes, s_selects, s_fail_next, s_live_msgs;
+static int s_trails = 1, s_trails_sel = -1;   // the pedal's Trails (on by default), and what it was at the last change
 static bool s_fw68;                      // the pedal runs 1.3.68 or later ("fw68", "fw73", "fw81" or "fw141" on the command line)
 static bool s_fw73;                      // the pedal runs 1.3.73 or later
 static bool s_fw81;                      // the pedal runs 1.3.81 or later
@@ -430,10 +431,12 @@ static size_t pedal(uint8_t cmd, const uint8_t *p, size_t n, uint8_t *r)
         if (!s->filled) return 0;
         s_old = s_active; s_old_until = esp_timer_get_time() + 500000;
         s_active = p[0]; live_from(s); tone_knobs_in(&s_live); synced(); s_selects++;         // as the pedal does
+        s_trails_sel = s_trails;
         return 0;
     case 0x26:
         if (p[0] == 18) s_status.params.volume = p[1];
         else if (p[0] == 30) s_status.tuner = (orl_tuner_t){ .on = p[1] >= 64 };
+        else if (p[0] == 29) s_trails = p[1] >= 64;
         else CHECK(0, "pedal setting %d", p[0]);
         return 0;
     case 0x31: orl_fx(&s_live, p[0])[0] = p[1]; return 0;
@@ -504,6 +507,7 @@ esp_err_t orl_beat(uint8_t what, uint16_t bpm) { return talk(ORL_LIVE, 0x4F, (ui
 esp_err_t orl_live_div(uint8_t b, uint8_t d) { return talk(ORL_LIVE, 0x4F, (uint8_t[]){ 2, 0x7F, b, d }, 4, NULL, NULL); }
 esp_err_t orl_volume(uint8_t v) { return talk(ORL_LIVE, 0x26, (uint8_t[]){ 18, v }, 2, NULL, NULL); }
 esp_err_t orl_tuner(bool on) { return talk(ORL_LIVE, 0x26, (uint8_t[]){ 30, on ? 127 : 0 }, 2, NULL, NULL); }
+esp_err_t orl_trails(bool on) { return talk(ORL_LIVE, 0x26, (uint8_t[]){ 29, on ? 127 : 0 }, 2, NULL, NULL); }
 
 // ---- screen
 
@@ -1034,6 +1038,40 @@ static void beat_clock(void)
     stage_unlock();
     run(1500);
     check_sound("after beat one");
+}
+
+static int s_part_box(int part);
+
+// A part that cuts the tails: the pedal's Trails off for the change to it, on again for the next
+static void cut_tails(void)
+{
+    printf("== cut tails\n");
+    stage_goto(0, 4); run(3000);
+    press(s_part_box(0)); run(1500);
+    CHECK(s_trails == 1 && s_trails_sel == 1, "tails ring on as before: %d %d", s_trails, s_trails_sel);
+    stage_lock();
+    song_t *s = stage_song();
+    const song_t was = *s;
+    CHECK(s->parts > 1, "two parts");
+    s->part[1].cut = true;
+    stage_edited();
+    stage_unlock();
+    run(300);
+    char *js = store_songs_json();
+    CHECK(js && strstr(js, "\"cut\":true"), "kept in the file");
+    free(js);
+    int sel = s_selects;
+    press(s_part_box(1)); run(1500);
+    CHECK(s_selects > sel && s_trails_sel == 0, "cut at the change: %d", s_trails_sel);
+    sel = s_selects;
+    press(s_part_box(0)); run(1500);
+    CHECK(s_selects > sel && s_trails_sel == 1, "ringing again: %d", s_trails_sel);
+    stage_lock();
+    *stage_song() = was;
+    stage_edited();
+    stage_unlock();
+    run(1500);
+    check_sound("after cut tails");
 }
 
 // The tempo a sound is usually played at: kept with it, heard only while it is edited by itself
@@ -1771,6 +1809,7 @@ int main(int argc, char **argv)
         int set, pos;
         stage_where(&set, &pos);
         beat_clock();
+        cut_tails();
         stage_goto(set, pos); run(3000);
     }
 

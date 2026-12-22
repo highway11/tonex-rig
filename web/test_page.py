@@ -135,6 +135,12 @@ def test_edit_song(page):
     saved(page)
     s = song("Are You Gonna Be My Girl")
     assert next(t["name"] for t in dev.S["tones"] if t["id"] == s["parts"][0]["tone"]) == "Lead Boost"
+    page.get_by_label("Cut tails when switching to Solo - cafe").check()        # 3.29
+    saved(page)
+    assert [p.get("cut") for p in song("Are You Gonna Be My Girl")["parts"]] == [None, True]
+    page.get_by_label("Cut tails when switching to Solo - cafe").uncheck()
+    saved(page)
+    assert all("cut" not in p for p in song("Are You Gonna Be My Girl")["parts"])
 
 
 def test_new_duplicate_delete(page):
