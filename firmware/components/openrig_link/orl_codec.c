@@ -125,7 +125,7 @@ bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint32_t sound
 orl_fw_t orl_fw(const uint8_t fw[3])
 {
     if (fw[0] == 1 && fw[1] == 4) {
-        return fw[2] == 1 ? ORL_FW_141 : fw[2] == 2 ? ORL_FW_142 : fw[2] == 4 || fw[2] == 5 || (fw[2] >= 7 && fw[2] <= 9) ? ORL_FW_145 : ORL_FW_UNKNOWN;
+        return fw[2] == 1 ? ORL_FW_141 : fw[2] == 2 ? ORL_FW_142 : fw[2] == 4 || fw[2] == 5 || (fw[2] >= 7 && fw[2] <= 9) || fw[2] == 11 || fw[2] == 12 || fw[2] == 14 ? ORL_FW_145 : ORL_FW_UNKNOWN;
     }
     if (fw[0] != 1 || fw[1] != 3) return ORL_FW_UNKNOWN;
     switch (fw[2]) {
