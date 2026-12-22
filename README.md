@@ -149,6 +149,7 @@ ESP-IDF 6.0.2. See [firmware/README.md](firmware/README.md) for building, flashi
 | [`web/`](web) | The web page, built into the firmware. `web/dev.py` serves it against a fake controller |
 | [`tools/probe/`](tools/probe) | PC-side Python tools for testing against the real pedal over USB |
 | [`tools/pedal_bundle.py`](tools/pedal_bundle.py) | Packs an OpenRig firmware build into a `.orb` file the controller can start on the pedal |
+| [`tools/export_openrig.py`](tools/export_openrig.py) | Song parts or sounds of a controller backup as OpenRig preset files (`.txpreset`, captures included), as the pedal plays them |
 | [`tools/sim/`](tools/sim), [`tools/tests/`](tools/tests) | The firmware's logic against a simulated pedal, on the PC |
 | [`library/example/`](library/example) | The starting library a public build gets |
 | [`docs/pedal-findings.md`](docs/pedal-findings.md) | Measurements and rules about how the pedal behaves |
