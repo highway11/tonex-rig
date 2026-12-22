@@ -117,7 +117,8 @@ module shell() difference() {
   for (x=xlr_x) { slot_back(x, xlr_z, xlr_hole);
     for (s=[-1,1], t=[-1,1]) slot_back(x + s*xlr_screws[0]/2, xlr_z + t*xlr_screws[1]/2, 3.3); }  // both diagonals, use two
   slot_back(dc_x, low_z, dc_hole);
-  at(dc_x, 2, low_z) rotate([90,0,0]) cylinder(d=15, h=3);   // wall 2 mm thick here, so the nut gets plenty of thread  slot_back(jack_x, low_z, jack_hole);  slot_back(lift_x, low_z, lift_hole);
+  at(dc_x, 2, low_z) rotate([90,0,0]) cylinder(d=15, h=3);   // wall 2 mm thick here, so the nut gets plenty of thread
+  slot_back(jack_x, low_z, jack_hole);  slot_back(lift_x, low_z, lift_hole);
   // left side: tray bolts and the monitor cable to the MA400
   for (y=tray_bolts) at(-1, y, tray_bolt_z) rotate([0,90,0]) cylinder(d=insert_hole, h=wall+7);
   at(-1, mon_yb, mon_z) rotate([0,90,0]) cylinder(d=mon_hole, h=wall+2);
@@ -208,7 +209,7 @@ if (part=="assembly") { color("#2a333b") shell(); color("#8a949c") base_plate();
 // stand-ins for the real parts, used to check that everything clears
 if (part=="parts") {
   at(scx, gy+glass[1]/2, zl-.75) cube([glass[0], glass[1], 1.4], center=true);
-  at(scx, gy+glass[1]/2+.3, zl-5.5) cube([104, 67, 8], center=true);
+  at(scx, gy+glass[1]/2+.3, zl-5.5) cube([107, 69, 8], center=true);
   translate([scx-33, D-gy-glass[1], zl-18]) cube([63, 16, 10]);                 // terminals
   for (x=sx, y=[row, D-row]) at(x, y, zl-switch_depth) cylinder(d=18, h=switch_depth-.1);            // footswitches
   at(tx-tonex_w/2, ty+tonex_d, base+.1) cube([tonex_w, tonex_d, tonex_h]);
