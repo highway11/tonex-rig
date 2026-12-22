@@ -1,4 +1,4 @@
-"""A controller backup (More > Back up) made on the PC, from library/example: its sounds as the controller's
+"""A controller backup (More > Save a backup) made on the PC, from library/example: its sounds as the controller's
 sound files, for tests of tools/export_openrig.py."""
 import base64
 import json

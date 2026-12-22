@@ -127,7 +127,7 @@ def read_tone(data, lib):
 def read_backup(path, lib):
     j = json.loads(Path(path).read_text(encoding="utf-8"))
     if j.get("app") != "tonex-rig" or j.get("v") != 1 or "songs.json" not in j.get("files", {}):
-        raise Unfit(f"{path} isn't a backup of the controller (More > Back up, on its web page)")
+        raise Unfit(f"{path} isn't a backup of the controller (More > Save a backup, on its web page)")
     files = {k: base64.b64decode(v) for k, v in j["files"].items()}
     tones = {}
     for name, data in files.items():
