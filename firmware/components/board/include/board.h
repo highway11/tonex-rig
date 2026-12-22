@@ -9,7 +9,7 @@
 
 #define LCD_W 800
 #define LCD_H 480
-#define LCD_UPSIDE_DOWN 1      // how it's mounted; turns picture and touch by 180 degrees
+#define LCD_UPSIDE_DOWN 0      // 1 if mounted upside down: turns picture and touch by 180 degrees
 
 // I2C, screen, touch and LVGL. After this, touch LVGL only between board_lvgl_lock/unlock.
 esp_err_t board_init(void);
