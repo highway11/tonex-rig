@@ -269,6 +269,28 @@ the louder scale are converted when they are added.
 **Vetting on the pedal:** 3.20 on the controller first. Then 1.4.1 in RAM from More > Pedal test firmware
 (`tools/pedal_bundle.py`). A permanent install only after that.
 
+## OpenRig v1.6.0-rc.14 (1.4.11), rc.15 (1.4.12) and rc.17 (1.4.14), checked 2026-12-22
+
+From the source (rc.12 to rc.17 44a9f67; rc.13 and rc.16 were never in git). Nothing the controller sends or reads
+changed, so 3.30 takes all three as it takes 1.4.5.
+
+- rc.14 and rc.15: a faster NAM engine (upstream says 6 to 9% less CPU on the ToneX One), still 48-sample blocks.
+- rc.17: the ToneX One goes to 12-sample blocks at 192 kHz (`DSP_BLOCK_SIZE=12`, `CODEC_OSR=4`). The audio cushion is
+  36 frames (0.75 ms) instead of 144 (3 ms), and the switch work runs in much smaller slices, only while enough audio is
+  buffered. Upstream measured it on the full-size pedal only. A 48-sample build of rc.17 fails its own check
+  (DTCM stack headroom 8540 B < 12288 B), so it can't simply be built the old way.
+
+On the rig, CPU as the pedal shows it:
+
+| Sound | 1.4.12 | 1.4.14 |
+|---|---|---|
+| Two amps, slapback, room | 78% | 88% |
+| Harmonizer, tape delay, Cloud | 56% | 64 to 79%, jumping |
+| Tremolo | 79% | 87% |
+
+1.4.12 plays and switches cleanly, about 10 points below what 1.4.9 showed on the same sounds (86 to 90%). 1.4.14
+stutters and drops out, and part changes leave silent gaps. Reported upstream.
+
 ## OpenRig v1.6.0-rc.10 (1.4.7), rc.11 (1.4.8) and rc.12 (1.4.9), checked 2026-12-20
 
 From the source (rc.8 d23c05a to rc.12 a9643e5). 3.26 says "songs are off" on all three; 3.27 takes them as it takes 1.4.5.
