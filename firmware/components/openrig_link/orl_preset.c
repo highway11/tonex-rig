@@ -18,6 +18,7 @@ int orl_ext_used(int block, uint8_t model)
     case 1:  return m == 2;                              // the Expander's Max reduction (1.4.4)
     case 10: return m == 2 || m >= 5;                    // Spring, the plates and Cloud: their modulation (1.4.4)
     case 7:  return m == 3 || m == 4 || m == 6;          // the tremolos' and the Pattern Slicer's shape
+    case 8:  return m == 6 ? 3 : 0;                      // the Harmonizer's second voice: interval, balance, spread
     case 11: return 2;                                   // the acoustic body's size, the pick attack (1.4.4)
     case 12: return m == 2 || m == 3;
     case 13: return m == 4 || m == 5 ? 2 : m == 3;       // the Voltage Sag's second: 1.4.4

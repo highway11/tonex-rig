@@ -269,6 +269,17 @@ the louder scale are converted when they are added.
 **Vetting on the pedal:** 3.20 on the controller first. Then 1.4.1 in RAM from More > Pedal test firmware
 (`tools/pedal_bundle.py`). A permanent install only after that.
 
+## The Harmonizer's second voice (our test build), 2026-12-22
+
+Two Harmonizer blocks in a row don't make a three-part harmony: the second one shifts the first one's output too. Our
+branch `harmony-voice2-pr164` (local, on OpenRig's PR #164 at 3c8cbc1) gives the Harmonizer a second voice from the same
+tracked note. It is kept in the block's further settings (`fx_ext_p`, 0 = off as before): interval 1 to 8
+(-6th ... +6th), balance (0 or 64 = both full), spread. Official firmware ignores them and plays voice 1. The controller
+has them from 3.31 on. The test build reports 1.4.14, so the controller can't tell it from the official one.
+
+On the PC: in A major a 3rd up and a 4th down give exactly those two notes. With the second voice off the output is bit for
+bit the old one (compared on v1.6.0 and 1.4.12, before the move to #164). On the rig, with controller 3.31, the harmony works well. Its CPU cost isn't measured.
+
 ## OpenRig v1.6.0-rc.14 (1.4.11), rc.15 (1.4.12) and rc.17 (1.4.14), checked 2026-12-22
 
 From the source (rc.12 to rc.17 44a9f67; rc.13 and rc.16 were never in git). Nothing the controller sends or reads

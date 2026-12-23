@@ -1233,6 +1233,16 @@ def test_the_master_eq_takes_nothing_from_the_block_it_uses(lib, presets):
     assert b >= 0 and s.b[697 + b] == 0 and not any(s.b[711 + b * 4:715 + b * 4])
 
 
+def test_harmonizer_keeps_its_second_voice(lib, presets):
+    x = State.from_buffer_copy(lib_body(presets[0][0]))
+    at = 711 + 8 * 4
+    for model, kept in ((8 << 3 | 6, [3, 90, 40, 0]), (8 << 3 | 5, [0] * 4)):      # Drop Tune has none
+        x.b[19 + 8 * 6] = model
+        x.b[at:at + 4] = (ct.c_uint8 * 4)(3, 90, 40, 9)
+        lib.orl_eq_tidy(ct.byref(x))
+        assert list(x.b[at:at + 4]) == kept, model
+
+
 def test_sounds_without_141_settings_keep_their_key(lib, presets):
     t = Tone()
     s = State.from_buffer_copy(lib_body(presets[0][0]))

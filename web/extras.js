@@ -57,6 +57,10 @@ const FURTHER = {
   '10/2': REV_MOD, '10/5': REV_MOD, '10/6': REV_MOD, '10/7': REV_MOD,
   '7/3': SHAPE, '7/4': SHAPE,
   '7/6': [['Attack', 64, v => percent(v), 'How hard each slice starts and stops: low is smooth, high is sharp']],
+  '8/6': [['Voice 2', 0, ['Off', ...HARMONY], 'A second harmony in the same key and scale. Both voices follow the guitar itself, not each other'],
+    ['Balance', 64, v => v === 64 ? 'equal' : v < 64 ? 'voice 2 at ' + Math.round((v - 1) * 100 / 63) + '%' : 'voice 1 at ' + Math.round((127 - v) * 100 / 63) + '%',
+      'The two voices against each other: both at full level in the middle'],
+    ['Spread', 0, v => percent(v), '0% keeps both voices in the centre, 100% puts voice 1 left and voice 2 right']],
   '12/2': [['Curve', 0, ['Violin', 'Straight', 'S-curve'], 'How the note swells in']],
   '12/3': [['Grab', 0, ['Every attack', 'Always, slipping', 'While Freeze is held'], 'When it catches a piece of what you play']],
   '13/3': [['Clock jitter', 0, v => percent(v), 'Unsteadiness of the converter: more grit']],
@@ -71,6 +75,7 @@ const FURTHER = {
   '15/5': [['Chord', 0, ['Fifths', 'Major', 'Minor', 'Sus4', 'Octaves', 'Whole tones'], 'What the strings are tuned to, from the root note']],
   '15/6': [['Loop', 0, ['Warm tape', 'Inverted, hollow', 'Resonant chaos'], 'What the sound goes through on each pass']],
 };
+const HARMONIZER = 8 << 3 | 6;
 function further(b, model) {
   if (isAmp(b) || isCab(b)) return [];
   const cat = catOf(b, model);
@@ -79,7 +84,9 @@ function further(b, model) {
 function from1(slide) { slide.querySelector('input').min = 1; return slide; }
 function furtherRows(b) {
   const model = catOf(b, fx(b)[1]) << 3 | fx(b)[1] & 7, at = AT.ext + b * 4, fresh = isNew(model), ok = has14(), ok4 = pedalAtLeast(...NEWER), lost = [], lost4 = [];
+  const oneVoice = model === HARMONIZER && !ed.st[at];
   const rows = further(b, fx(b)[1]).map(([name, usual, show, hover, since], i) => {
+    if (oneVoice && i) return null;                          // Balance and Spread: only with a second voice
     if (!(since ? ok4 : ok || fresh)) {                      // an older pedal: only what is set already
       if (!ed.st[at + i]) return null;
       (since ? lost4 : lost).push(name);
@@ -89,6 +96,7 @@ function furtherRows(b) {
     if (hover) row.title = hover;
     return usual ? from1(row) : row;
   });
+  if (model === HARMONIZER && !oneVoice) rows.push(h('p', {}, 'Voice 2 needs pedal firmware that has it (a test build for now). Any other plays voice 1 alone.'));
   const cat = model >> 3, m = model & 7;
   const flag = (bit, name, hover) => {
     if (!ok && !(ed.st[AT.fxx] & bit)) return;

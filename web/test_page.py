@@ -1396,6 +1396,35 @@ def test_settings_of_pedal_firmware_144(wide):
     assert heard(page)[208:210] == bytes([7, 3])                   # fixed times, the louder scale kept
 
 
+def test_harmonizer_second_voice(wide):
+    page = wide
+    dev.S["pedal"] = "1.4.12"
+    pick(page, "Lead Boost")
+    tile(page, 8).locator(".face").click()
+    page.get_by_label("Kind of effect").select_option("8")
+    page.get_by_label("Type", exact=True).select_option(str(8 << 3 | 6))
+    voice2 = page.get_by_role("group", name="Voice 2", exact=True)
+    expect(voice2.get_by_role("button", name="Off")).to_have_attribute("aria-pressed", "true")
+    expect(page.get_by_role("slider", name="Balance")).to_have_count(0)
+    voice2.get_by_role("button", name="-4th").click()
+    expect(page.get_by_role("slider", name="Balance")).to_have_value("64")
+    expect(page.get_by_text("equal", exact=True)).to_be_visible()
+    expect(page.get_by_text("Voice 2 needs pedal firmware that has it")).to_be_visible()
+    assert list(heard(page)[711 + 32:715 + 32]) == [3, 0, 0, 0]
+    slide(page, "Balance", 1)
+    expect(page.get_by_text("voice 2 at 0%", exact=True)).to_be_visible()
+    slide(page, "Spread", 127)
+    st = heard(page)
+    assert st[19 + 48] == 8 << 3 | 6 and list(st[711 + 32:715 + 32]) == [3, 1, 127, 0]
+    page.screenshot(path=OUT / "wide_harmony2.png")
+    page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.get_by_text("Saved", exact=True).first).to_be_visible()
+    page.wait_for_timeout(300)
+    assert list(st_of("Lead Boost")[711 + 32:715 + 32]) == [3, 1, 127, 0]
+    page.get_by_label("Type", exact=True).select_option(str(8 << 3 | 5))      # another effect: gone
+    assert list(heard(page)[711 + 32:715 + 32]) == [0, 0, 0, 0]
+
+
 def test_openrig_16_effects_on_an_older_pedal(wide):
     page = wide                                                      # 1.3.73
     pick(page, "Lead Boost")
