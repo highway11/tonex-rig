@@ -49,7 +49,7 @@ function pitch(sub, i, v) {                  // fx.c pitch_block, shown as the O
   if (sub === 3 && i === 0) return '±' + Math.round(5 + v * 30 / 127) + ' cents';
   if (sub === 4 && i === 0) return signed((v - 64) * 12 / (v < 64 ? 64 : 63), 1) + ' st';
   if (sub === 5 && i === 0) return DROP[step(v, 12)];
-  if (sub === 5 && i === 1) return Math.round((512 + v * 1024 / 127) / 48) + ' ms';
+  if (sub === 5 && i === 1) return percent(v);   // not ms: the pedal's old and new Drop Tune count them differently
   if (sub === 6) return i === 0 ? KEYS[step(v, 11)] : i === 1 ? SCALES[step(v, 5)] : i === 2 ? HARMONY[step(v, 7)]
     : step(v, 100) === 50 ? '50% (dual)' : step(v, 100) + '%';
   if (sub === 7 && i === 0) {

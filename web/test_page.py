@@ -406,7 +406,7 @@ def test_pitch_units(page):                        # as the OpenRig app shows th
     shows(4, "Pitch", 0, "-12.0 st")
     shows(5, "Drop", 11, "-1 (Eb)")
     shows(5, "Drop", 127, "-12 (-1 oct)")
-    shows(5, "Tracking", 32, "16 ms")
+    shows(5, "Tracking", 32, "25%")
     shows(3, "Detune", 34, "±13 cents")
     shows(6, "Key", 127, "B")
     shows(6, "Scale", 0, "Major")
