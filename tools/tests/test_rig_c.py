@@ -904,7 +904,7 @@ def test_settings_of_the_preset_playing(lib, presets):
 def test_firmware_versions(lib):
     fw = lambda *v: lib.orl_fw(bytes(v))
     assert fw(1, 3, 60) == 1 and fw(1, 3, 68) == 2 and fw(1, 3, 73) == fw(1, 3, 75) == 3 and fw(1, 3, 81) == fw(1, 3, 83) == 4
-    assert fw(1, 4, 1) == 5 and fw(1, 4, 2) == 6 and fw(1, 4, 4) == fw(1, 4, 5) == fw(1, 4, 7) == fw(1, 4, 8) == fw(1, 4, 9) == fw(1, 4, 11) == fw(1, 4, 12) == fw(1, 4, 14) == 7 and fw(1, 4, 0) == fw(1, 4, 3) == fw(1, 4, 6) == fw(1, 4, 10) == fw(1, 4, 13) == fw(1, 4, 15) == fw(1, 4, 81) == fw(1, 3, 1) == 0
+    assert fw(1, 4, 1) == 5 and fw(1, 4, 2) == 6 and fw(1, 4, 4) == fw(1, 4, 5) == fw(1, 4, 7) == fw(1, 4, 8) == fw(1, 4, 9) == fw(1, 4, 11) == fw(1, 4, 12) == fw(1, 4, 14) == fw(1, 4, 16) == fw(1, 4, 17) == 7 and fw(1, 4, 0) == fw(1, 4, 3) == fw(1, 4, 6) == fw(1, 4, 10) == fw(1, 4, 13) == fw(1, 4, 15) == fw(1, 4, 18) == fw(1, 4, 81) == fw(1, 3, 1) == 0
     assert fw(1, 3, 59) == fw(1, 3, 61) == fw(1, 3, 69) == fw(1, 3, 72) == fw(1, 3, 74) == 0
     assert fw(1, 3, 76) == fw(1, 3, 77) == fw(1, 3, 80) == fw(1, 3, 82) == fw(1, 4, 60) == fw(2, 3, 60) == 0
 

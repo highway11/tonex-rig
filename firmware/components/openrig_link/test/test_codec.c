@@ -173,6 +173,7 @@ int main(void)
     CHECK(orl_fw((uint8_t[]){ 1, 4, 9 }) == ORL_FW_145 && orl_fw((uint8_t[]){ 1, 4, 7 }) == ORL_FW_145);
     CHECK(orl_fw((uint8_t[]){ 1, 4, 6 }) == ORL_FW_UNKNOWN && orl_fw((uint8_t[]){ 1, 4, 10 }) == ORL_FW_UNKNOWN);
     CHECK(orl_fw((uint8_t[]){ 1, 4, 11 }) == ORL_FW_145 && orl_fw((uint8_t[]){ 1, 4, 14 }) == ORL_FW_145 && orl_fw((uint8_t[]){ 1, 4, 13 }) == ORL_FW_UNKNOWN);
+    CHECK(orl_fw((uint8_t[]){ 1, 4, 16 }) == ORL_FW_145 && orl_fw((uint8_t[]){ 1, 4, 17 }) == ORL_FW_145 && orl_fw((uint8_t[]){ 1, 4, 15 }) == ORL_FW_UNKNOWN && orl_fw((uint8_t[]){ 1, 4, 18 }) == ORL_FW_UNKNOWN);
 
     // 1.3.77: one EQ block's bands, live or to a silent slot; only an effect block's
     for (int a = 0; a < 128; a++) {

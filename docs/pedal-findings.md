@@ -269,6 +269,25 @@ the louder scale are converted when they are added.
 **Vetting on the pedal:** 3.20 on the controller first. Then 1.4.1 in RAM from More > Pedal test firmware
 (`tools/pedal_bundle.py`). A permanent install only after that.
 
+## OpenRig v1.6.2 (1.4.16) and v1.6.3-rc.1 (1.4.17), checked 2026-12-24
+
+From the source (rc.17 44a9f67 to v1.6.2 5c9f202 and v1.6.3-rc.1 7f8e147). Not on the pedal yet. Nothing the controller
+sends or reads changed, so 3.33 takes both as it takes 1.4.5. 1.4.15 was never published: songs stay off with it.
+
+- **Part changes (#157):** upstream wrote its own fix; PR #164 is not in it. Two presets with the same capture
+  (recognised by its weights, so our copies in different slots count) keep the amp playing and change only what differs.
+  With different captures the new one warms up first, then they cross over in 10 ms. With Trails off (our Cut tails) and a
+  delay or reverb in either sound, it is still a fade with a dip of about 10 ms. The ToneX One keeps 12-sample blocks and
+  the 36-frame cushion of 1.4.14. The maintainer reports no gaps with our three presets on their own pedal.
+- **Drop Tune:** our rewrite (#169) is in. The Harmonizer's second voice (#168) is not: 1.4.16 plays voice 1 alone.
+- **Knobs glide** to a new value in about 20 ms, also for values sent over SysEx, so the controller can sweep one from an
+  expression pedal without zipper noise. Delay Time crosses over instead.
+- **The pedal's own MIDI map** can move an effect's other sliders (action 28), and one controller several of them. The map
+  is changed with `0x36`, which `orl_allowed` refuses; the controller can send the values itself.
+- `0x6B` sub 9, the footswitch options, is written to flash when set: refused by `orl_allowed`.
+- New delay, Twin Echo: model byte 11 (a number of the Gate). The editor doesn't offer it. Older firmware plays it as a Gate.
+- 1.4.17 changes only the Input Pad, which the controller doesn't use.
+
 ## The Harmonizer's second voice (our test build), 2026-12-22
 
 Two Harmonizer blocks in a row don't make a three-part harmony: the second one shifts the first one's output too. Our
