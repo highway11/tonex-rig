@@ -353,7 +353,7 @@ async function openFiles(files) {
 
 function chosenRow(it) {
   if (it.bad) return h('li', {className: 'block off'}, h('b', {}, it.name), h('p', {className: 'warn'}, it.bad));
-  const clash = it.sound && tones.some(t => t.name === it.name);
+  const clash = it.sound && sounds().some(t => t.name === it.name);
   const notes = [!it.sound && (it.c.amp ? 'Amp capture' : 'Cab recording'), it.c?.note, it.lost, it.here && `You have this one already: "${it.here}"`,
     clash && 'Replaces your sound with this name'].filter(Boolean).join('. ');
   const tick = h('input', {type: 'checkbox', checked: it.on, 'aria-label': 'Add ' + it.name, onchange: () => { it.on = tick.checked; render(); }});

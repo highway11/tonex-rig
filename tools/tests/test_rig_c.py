@@ -40,7 +40,7 @@ class ToneAsset(ct.Structure):
 
 
 class Tone(ct.Structure):
-    _fields_ = [("id", ct.c_uint16), ("name", ct.c_char * 24), ("st", State), ("bpm_x10", ct.c_uint16), ("exp", U8 * 2), ("asset", ToneAsset * 4)]
+    _fields_ = [("id", ct.c_uint16), ("name", ct.c_char * 24), ("st", State), ("bpm_x10", ct.c_uint16), ("exp", U8 * 2), ("amp", U8), ("asset", ToneAsset * 4)]
 
 
 class Master(ct.Structure):
@@ -1412,7 +1412,8 @@ def test_expression_pedals(lib):
 
 
 class Fav(ct.Structure):
-    _fields_ = [("name", ct.c_char * 24), ("model", U8), ("p", U8 * 4), ("ext", U8 * 4), ("before", ct.c_bool)]
+    _fields_ = [("name", ct.c_char * 24), ("model", U8), ("p", U8 * 4), ("ext", U8 * 4), ("before", ct.c_bool),
+                ("vol", U8), ("div", U8), ("own", U8 * 35), ("id", ct.c_uint16)]
 
 
 def fav(cat, sub, before=False, ext=(0, 0, 0, 0)):
@@ -1473,6 +1474,62 @@ def test_jam_put_places_an_effect(lib, presets):
         mine = rank[cats(s, block)]
         after = [rank.get(cats(s, b), 99) for b in lane[lane.index(block) + 1:]]
         assert all(x > mine for x in after)                      # behind everything that belongs in front of it
+
+
+def test_favorite_with_what_it_has_of_its_own(lib, presets):
+    r = random.Random(39)
+    lib.fav_ok.restype = lib.tone_amps_only.restype = lib.tone_ok.restype = ct.c_bool
+    cut_of = lambda s, b: [s.b[195], s.b[196], s.b[206] >> 2 & 15] if b == 5 else [s.b[275 + b * 35 + 32], s.b[275 + b * 35 + 33], s.b[275 + b * 35 + 34] & 15]
+    units = lambda s: {s.b[208 + u * 22]: list(s.b[209 + u * 22:230 + u * 22]) for u in (0, 1)}
+    for b in HOLDS:
+        s = State(tuple(tidy(lib_body(presets[0][0]))))
+        s.b[206] |= 3
+        flags, before = s.b[206] & 3, list(s.b[102:116])
+        f = fav(4, 6)                                            # an EQ: bands and cuts
+        bands = [r.randrange(128) for _ in range(31)] + [0x44]
+        f.id, f.vol, f.div, f.own = 7, 90, 0, (U8 * 35)(*bands, 30, 100, 0x40 | 9)
+        assert lib.fav_ok(ct.byref(f)) and lib.fav_own(ct.byref(f)) == 35
+        lib.jam_put(ct.byref(s), b, ct.byref(f), True)
+        assert list(s.b[275 + b * 35:307 + b * 35]) == bands and cut_of(s, b) == [30, 100, 9] and s.b[697 + b] == 90
+        assert s.b[206] & 3 == flags                             # Kill Dry and the gate's key are in the same byte as block 5's slopes
+        lib.jam_empty(ct.byref(s), b)
+        assert cut_of(s, b)[2] == 0 and cut_of(s, b)[:2] == ([0, 127] if b == 5 else [0, 0]) and not any(s.b[275 + b * 35:307 + b * 35])
+        assert s.b[206] & 3 == flags and s.b[697 + b] == 0 and lib.tone_ok(ct.byref(s)) and before
+
+    s = State(tuple(lib_body(presets[0][0])))
+    for b in HOLDS:
+        lib.jam_empty(ct.byref(s), b)
+    assert lib.tone_amps_only(ct.byref(s))
+    s.b[208], s.b[230] = 0x7F, 0x7F
+    taps = lambda n: (U8 * 35)(0, *[n] * 20)
+    a, b2, plain = fav(9, 6), fav(9, 6), fav(9, 6)               # 4-taps: two with taps of their own, one without
+    a.own, b2.own = taps(11), taps(22)
+    a.div = 1
+    assert lib.fav_own(ct.byref(a)) == 21
+    lib.jam_put(ct.byref(s), 7, ct.byref(a), True)
+    lib.jam_put(ct.byref(s), 8, ct.byref(b2), True)
+    assert units(s) == {7: [0] + [11] * 20, 8: [0] + [22] * 20} and s.b[252 + 7] == 1
+    assert not lib.tone_amps_only(ct.byref(s))
+    lib.jam_put(ct.byref(s), 7, ct.byref(b2), True)              # another one in the same block
+    assert units(s) == {7: [0] + [22] * 20, 8: [0] + [22] * 20}
+    lib.jam_put(ct.byref(s), 8, ct.byref(plain), True)
+    assert units(s) == {7: [0] + [22] * 20, 0x7F: [0] + [0, 0, 0, 64, 0] * 4}
+    lib.jam_put(ct.byref(s), 7, ct.byref(fav(3, 1)), True)       # no 4-tap any more: its taps go too
+    assert 7 not in units(s) and lib.tone_ok(ct.byref(s))
+
+    good = fav(3, 2)
+    good.id = 1
+    assert lib.fav_ok(ct.byref(good))
+    for name, v in (("id", 0), ("name", b""), ("model", 1 << 3), ("model", 2), ("model", 3 << 3 | 7), ("model", 200), ("div", 7), ("vol", 128)):
+        bad = Fav.from_buffer_copy(good)
+        setattr(bad, name, v)
+        if (name, v) == ("model", 3 << 3 | 7) and lib.fav_ok(ct.byref(bad)):
+            continue                                             # the pedal has an eighth drive
+        assert not lib.fav_ok(ct.byref(bad)), (name, v)
+    good.p[2] = 128
+    assert not lib.fav_ok(ct.byref(good))
+    good.p[2], good.model = 0, 11                                # the Twin Echo
+    assert lib.fav_ok(ct.byref(good))
 
 
 def test_jam_pick(lib, presets):

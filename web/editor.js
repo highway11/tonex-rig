@@ -135,12 +135,16 @@ function undo() {
   redraw();
 }
 
+function noRoom(b, model) {                  // for one more of these, in block b
+  const cat = kindIn(model), [most, counts] = limitOf(cat, subOf(model));
+  if (effectBlocks(cat).filter(o => o !== b && counts(subOf(fx(o)[1]))).length < most) return false;
+  toast(`The pedal can't run more than ${most} of those in one sound`);
+  redraw();
+  return true;
+}
 function setType(b, model) {                 // an effect block; `model` with its category
-  const cat = kindIn(model), was = catOf(b, fx(b)[1]), [most, counts] = limitOf(cat, subOf(model));
-  if (effectBlocks(cat).filter(o => o !== b && counts(subOf(fx(o)[1]))).length >= most) {
-    toast(`The pedal can't run more than ${most} of those in one sound`);
-    return redraw();
-  }
+  const cat = kindIn(model), was = catOf(b, fx(b)[1]);
+  if (noRoom(b, model)) return;
   change(() => {
     fx(b).set([1, model, ...EFFECTS[cat][1][subOf(model)][2].map(p => p[1])]);
     if (cat !== was || cat === 15) ed.st[AT.div + b] = 0;
@@ -206,18 +210,20 @@ function typePicker(b) {
     empty(b) ? '' : model ? 'm' + model : 'c' + ed.a[k], v => setSource(b, v), 'Type');
   }
   const cat = catOf(b, model), now = typeOf(cat, subOf(model));
-  const kinds = select(CATS.map(c => opt(c, EFFECTS[c][0])), cat, v => setType(b, v << 3 | (+v === 15 ? 1 : 0)), 'Kind of effect');
+  const kinds = select([...ed.amp ? [opt(0, 'Nothing')] : [], ...CATS.filter(c => !ed.amp || TONE_CATS.includes(c)).map(c => opt(c, EFFECTS[c][0]))], cat,
+    v => +v ? setType(b, v << 3 | (+v === 15 ? 1 : 0)) : change(() => blank(ed.st, b)), 'Kind of effect');
   const models = select(EFFECTS[cat][1].map((m, i) => [typeOf(cat, i), m[0]]).filter(([v]) => v !== DYNEQ || now === DYNEQ)
     .map(([v, name]) => opt(v, name + (isNew(v) && !has14() ? ' (needs OpenRig 1.6)' : v === TWIN && !hasTwin() ? ' (needs OpenRig 1.6.2)' : ''))),
     now, v => setType(b, +v), 'Type');
-  return h('div', {className: 'row'}, h('div', {className: 'grow'}, kinds), h('div', {className: 'grow'}, models));
+  return [h('div', {className: 'row'}, h('div', {className: 'grow'}, kinds), h('div', {className: 'grow'}, models)), ...favRow(b)];
 }
 
 function settings(b) {
-  const cat = catOf(b, fx(b)[1]), sync = ed.st[AT.div + b], out = [typePicker(b)];
+  const cat = catOf(b, fx(b)[1]), sync = ed.st[AT.div + b], out = [typePicker(b)].flat();
   const echo = !isAmp(b) && !isCab(b) && (cat === 9 || isLofi(fx(b)[1])), timed = echo || cat === 6 || cat === 7, s = song(now.song);
   const bySong = echo && s && s.delay, tapped = fourTap(b);             // a 4-tap's times are in its timeline
   if (isAmp(b) || isCab(b)) out.push(h('div', {className: 'row'}, btn(isAmp(b) ? 'Load a capture (.nam)' : 'Load a cab recording (.wav)', () => loadInto(b))));
+  if (isAmp(b) && !ed.amp) out.push(ampRow());
   if (empty(b)) return out;
   if (timed && !tapped) {
     out.push(h('label', {}, echo ? 'Delay time' : 'Speed', select(SYNC.map((t, i) => opt(i, i ? t + ' of the song\'s tempo' : t)), sync,
@@ -246,13 +252,13 @@ function chain() {
   const list = h('ul', {className: 'list'}), two = split()[0];
   for (const lane of two ? [0, 1, 2, 3] : [-1]) {
     if (two) list.append(h('li', {className: 'break', 'data-lane': lane}, LANES[lane]));
-    list.append(...order().filter(b => lane < 0 || ed.st[AT.lane + b] === lane).map(blockRow));
+    list.append(...order().filter(b => lane < 0 || ed.st[AT.lane + b] === lane).filter(b => !hidden(b)).map(blockRow));
   }
   dragging(list, () => {                     // the rows are in their new places already
     const rows = [...list.children].map(li => li.dataset);
     change(() => {
       let lane = 0;
-      ed.st.set(rows.filter(d => d.block).map(d => +d.block), AT.order);
+      ed.st.set(withHidden(rows.filter(d => d.block).map(d => +d.block)), AT.order);
       for (const d of rows) { if (d.lane) lane = +d.lane; else if (two) ed.st[AT.lane + +d.block] = lane; }
     });
   });
@@ -290,7 +296,7 @@ function bar() {                             // updated without redrawing the sl
       btn('Undo', undo, '', 'Undo', !ed.undo.length),
       desk() && btn('Discard changes', () => change(() => { ed.st = libLayout(unhex(ed.saved.st)); ed.a = [...ed.saved.a]; ed.bpm = ed.saved.bpm; ed.exp = expOf(ed.saved); ed.own = false; }), '', 'Discard changes', !dirty)].filter(Boolean);
   const saves = [btn(n > 1 ? `Save for all ${n} parts` : 'Save', () => keep(), 'go grow', 'Save', !dirty),
-      btn(ed.from ? 'Save for this part only' : 'Save as a new sound', keepNew, 'grow')];
+      btn(ed.from ? 'Save for this part only' : ed.amp ? 'Save as a new amp preset' : 'Save as a new sound', keepNew, 'grow')];
   if (desk()) barBox.replaceChildren(...listen, ...saves);
   else barBox.replaceChildren(h('div', {className: 'row'}, listen), h('div', {className: 'row'}, saves));
   markSide();
@@ -401,7 +407,7 @@ function viewEditor() {
   return [
     h('div', {className: 'row'}, btn('←', () => show(from ? {tab: 'songs', id: from.song, back: from.back} : {tab: 'sounds'}), 'icon', 'Back'),
       h('div', {className: 'grow'}, h('h1', {}, t ? t.name : '?'), from && h('span', {className: 'small'}, `${song(from.song)?.parts[from.part]?.name}, ${song(from.song)?.name}`))),
-    tempoRow(), pedalRow(),
+    ...ed.amp ? [ampHelp(), addRow()] : [tempoRow(), pedalRow()],
     ed.own && h('p', {}, 'Includes the settings this part had of its own.'),
     chain(), h('h2', {}, 'Paths'), paths(), barBox];
 }
@@ -423,7 +429,9 @@ async function openEditor(id, from) {        // from: {song, part, back} = opene
   const saved = fixLayout({st: d.st, a: d.a, bpm: d.bpm || 0, exp: expOf(d)}), mine = draftOf(id, saved), start = fixLayout(mine?.s || d.draft) || saved, was = editing();
   const again = mine?.from && from && mine.from.song === from.song && mine.from.part === from.part;
   from ||= mine?.from;
-  ed = {id, from, saved, st: libLayout(unhex(start.st)), a: [...start.a], bpm: start.bpm || 0, exp: expOf(start), undo: mine ? mine.undo : d.draft && !same(d.draft, saved) ? [saved] : [], hear: true, open: -1, own: mine?.own};
+  if (tone(id)?.amp) from = undefined;
+  sideAmps = !!tone(id)?.amp;
+  ed = {id, from, saved, amp: sideAmps, favs: {}, st: libLayout(unhex(start.st)), a: [...start.a], bpm: start.bpm || 0, exp: expOf(start), undo: mine ? mine.undo : d.draft && !same(d.draft, saved) ? [saved] : [], hear: true, open: -1, own: mine?.own};
   const p = from && song(from.song).parts[from.part];
   if (p?.tweaks && (mine ? !again && from !== mine.from : !d.draft)) {
     const before = snapshot();
@@ -474,7 +482,7 @@ async function keep(name) {
 function keepNew() {
   const p = ed.from && song(ed.from.song), was = tone(ed.id).name;
   const first = p ? `${p.name} ${p.parts[ed.from.part].name}` : was + ' 2';
-  const name = prompt('Name of the new sound', first.slice(0, MAX.part).trim());
+  const name = prompt(ed.amp ? 'Name of the new amp preset' : 'Name of the new sound', first.slice(0, MAX.part).trim());
   if (name && plain(name).trim()) keep(plain(name).trim().slice(0, MAX.part));
 }
 

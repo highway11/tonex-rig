@@ -296,6 +296,15 @@ bool tone_ok(const orl_state_t *st)
         && freeze <= 1 && grabber <= 2 && n[FX_FEEDBACK] <= 1 && n[FX_ACOUSTIC] <= 1 && rotary <= 2;
 }
 
+bool tone_amps_only(const orl_state_t *st)
+{
+    for (int b = 0; b < ORL_BLOCKS; b++) {
+        const uint8_t cat = tone_category(b, orl_fx_c(st, b)[1]);
+        if (cat > 1 && cat != FX_EQ) return false;       // 0: amps and cabs, 1: the gate
+    }
+    return true;
+}
+
 uint64_t tone_hash(uint64_t h, const void *d, size_t n)
 {
     const uint8_t *p = d;

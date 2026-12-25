@@ -3,6 +3,7 @@
 #pragma once
 
 #include "esp_err.h"
+#include "rig_jam.h"
 #include "rig_song.h"
 #include "rig_tone.h"
 
@@ -10,6 +11,7 @@
 #define MAX_SETS  30
 #define MAX_TONES 200
 #define MAX_CAPTURES 250
+#define MAX_FAVS  60
 
 typedef struct {                 // a capture or IR added from the web page: it stays without a tone that uses it
     tone_asset_t x;
@@ -21,7 +23,8 @@ typedef struct {
     setlist_t *set;
     tone_t    *tone;
     capture_t *capture;
-    int        songs, sets, tones, captures;
+    fav_t     *fav;              // favourite effects, as the player sorted them
+    int        songs, sets, tones, captures, favs;
     uint16_t   role[ROLES];      // tone for parts that follow their role
     uint16_t   order[MAX_TONES]; // tone ids as the player sorted them; 0 = nothing. Tones not in it come last
 } library_t;

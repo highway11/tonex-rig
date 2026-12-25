@@ -87,7 +87,7 @@ void stage_limiter_set(bool on, uint8_t ceiling);
 
 // ---- for the web page
 // The whole library apart from the tones' contents. `rev` goes up with every change made anywhere.
-char *stage_library(void);                       // {"rev":..,"tones":[{id,name}],"lib":{songs.json}}; free() it
+char *stage_library(void);                       // {"rev":..,"tones":[{id,name,a,amp}],"lib":{songs.json}}; free() it
 // ESP_ERR_INVALID_VERSION: it was changed elsewhere since `rev`. ESP_ERR_INVALID_ARG: unusable.
 esp_err_t stage_library_set(const char *json, uint32_t *rev);
 char *stage_now(void);                           // what is playing, as JSON; free() it
@@ -104,7 +104,7 @@ esp_err_t stage_edit_keep(const char *name, uint16_t *id);   // NULL = overwrite
 void stage_edit_end(void);                       // drops what wasn't kept
 
 bool stage_saved(void);                          // nothing waits to be written
-// A sound made elsewhere: { name, st, a }. Replaces the one with that name, or is a new one.
+// A sound made elsewhere: { name, st, a }, or an amp preset: + "amp": 1. Replaces the one with that name, or is a new one.
 esp_err_t stage_tone_put(const char *json, uint16_t *id);
 esp_err_t stage_tone_rename(uint16_t id, const char *name);
 esp_err_t stage_tone_delete(uint16_t id);        // parts that played it have no sound then (TONE_NONE)

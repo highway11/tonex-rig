@@ -193,10 +193,11 @@ typedef struct {
     uint8_t      st[ORL_ST_FXX];
     uint16_t     bpm_x10;
     uint8_t      exp[EXP_PEDALS];
+    uint8_t      amp;
     tone_asset_t asset[ORL_KINDS];
 } tone_v2_t;
 // The tempo and the pedals sit in what was padding: the files are as long as before 3.19, and older versions read them
-// too. The oldest form has no room for the pedals.
+// too (an amp preset is an ordinary sound to those before 3.39). The oldest form has room for the tempo only.
 _Static_assert(offsetof(tone_v1_t, asset) == 304 && offsetof(tone_v2_t, asset) == 728 && offsetof(tone_t, asset) == 800,
                "the sound files' layout");
 
@@ -225,13 +226,14 @@ esp_err_t store_write_tone(const tone_t *t, uint8_t *const data[ORL_KINDS])
     // In the oldest form that loses nothing, so older versions of the controller can read it too.
     tone_v1_t v1;
     tone_v2_t v2;
-    if (only(t, ORL_STATE_LEN) && !t->exp[0] && !t->exp[1]) {
+    if (only(t, ORL_STATE_LEN) && !t->exp[0] && !t->exp[1] && !t->amp) {
         COPY_TONE(&v1, v1.st, t, t->st.b);
         return write_checked(path, TONE_V1, &v1, sizeof(v1));
     }
     if (only(t, ORL_ST_FXX)) {
         COPY_TONE(&v2, v2.st, t, t->st.b);
         memcpy(v2.exp, t->exp, sizeof(v2.exp));
+        v2.amp = t->amp;
         return write_checked(path, TONE_V2, &v2, sizeof(v2));
     }
     return write_checked(path, TONE_MAGIC, t, sizeof(*t));
@@ -249,11 +251,13 @@ bool store_read_tone(const char *path, tone_t *t)
         if (!read_checked(path, TONE_V2, &v2, sizeof(v2))) return false;
         COPY_TONE(t, t->st.b, &v2, v2.st);
         memcpy(t->exp, v2.exp, sizeof(t->exp));
+        t->amp = v2.amp;
     } else if (!read_checked(path, TONE_MAGIC, t, sizeof(*t))) {
         return false;
     }
     if (!TONE_BPM_OK(t->bpm_x10)) t->bpm_x10 = 0;
     for (int i = 0; i < EXP_PEDALS; i++) if (t->exp[i] >= EXP_JOBS) t->exp[i] = EXP_NOTHING;
+    t->amp = t->amp == 1;
     tone_knobs_in(&t->st);
     orl_lib_layout(&t->st);                      // saved before 3.7
     return true;
@@ -529,6 +533,40 @@ static bool parse_song(const cJSON *j, song_t *s)
     return s->id != 0 && s->parts > 0;
 }
 
+// { id, name, m: model, p: [4 settings], ... }; what is left out is 0. False = nothing the pedal can play.
+static void bytes_in(const cJSON *j, const char *key, uint8_t *out, int n)
+{
+    const cJSON *x;
+    int i = 0;
+    cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(j, key)) {
+        if (i < n) out[i++] = cJSON_IsNumber(x) && x->valueint >= 0 && x->valueint < 128 ? (uint8_t)x->valueint : 255;
+    }
+}
+
+static bool parse_fav(const cJSON *j, fav_t *f)
+{
+    memset(f, 0, sizeof(*f));
+    f->id = num(j, "id", UINT16_MAX);
+    str(j, "name", f->name, sizeof(f->name));
+    f->model = num(j, "m", 127);
+    f->before = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j, "before"));
+    f->vol = num(j, "vol", 127);
+    f->div = num(j, "div", TONE_DIVS - 1);
+    bytes_in(j, "p", f->p, 4);
+    bytes_in(j, "ext", f->ext, 4);
+    bytes_in(j, "own", f->own, fav_own(f));
+    return fav_ok(f);
+}
+
+static void bytes_out(cJSON *j, const char *key, const uint8_t *d, int n)
+{
+    int set = 0;
+    for (int i = 0; i < n; i++) set |= d[i];
+    if (!set) return;
+    cJSON *a = cJSON_AddArrayToObject(j, key);
+    for (int i = 0; i < n; i++) cJSON_AddItemToArray(a, cJSON_CreateNumber(d[i]));
+}
+
 static int by_name(const void *a, const void *b) { return strcasecmp(((const song_t *)a)->name, ((const song_t *)b)->name); }
 
 static bool parse_songs(const char *json, library_t *to)
@@ -562,6 +600,14 @@ static bool parse_songs(const char *json, library_t *to)
     cJSON_ArrayForEach(i, cJSON_GetObjectItemCaseSensitive(root, "order")) {
         if (o < MAX_TONES) to->order[o++] = cJSON_IsNumber(i) ? (uint16_t)i->valueint : 0;
     }
+    const cJSON *favs = cJSON_GetObjectItemCaseSensitive(root, "favs");
+    to->favs = favs ? 0 : -1;                    // -1: it says nothing about them
+    cJSON_ArrayForEach(i, favs) {
+        if (to->favs == MAX_FAVS) break;
+        bool ok = parse_fav(i, &to->fav[to->favs]);
+        for (int k = 0; k < to->favs; k++) ok &= to->fav[k].id != to->fav[to->favs].id;
+        to->favs += ok;
+    }
     cJSON_Delete(root);
     return to->songs > 0;
 }
@@ -575,6 +621,10 @@ bool store_replace_songs(const char *json)
     memcpy(lib.order, s_new.order, sizeof(lib.order));
     lib.songs = s_new.songs;
     lib.sets = s_new.sets;
+    if (s_new.favs >= 0) {                       // a page that was open since before 3.39 doesn't know them
+        memcpy(lib.fav, s_new.fav, s_new.favs * sizeof(fav_t));
+        lib.favs = s_new.favs;
+    }
     return true;
 }
 
@@ -628,6 +678,21 @@ char *store_songs_json(void)
         cJSON *l = cJSON_AddArrayToObject(o, "songs");
         for (int k = 0; k < lib.set[n].count; k++) cJSON_AddItemToArray(l, cJSON_CreateNumber(lib.set[n].song[k]));
     }
+    a = cJSON_AddArrayToObject(root, "favs");
+    for (int n = 0; n < lib.favs; n++) {
+        const fav_t *f = &lib.fav[n];
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddItemToArray(a, o);
+        cJSON_AddNumberToObject(o, "id", f->id);
+        cJSON_AddStringToObject(o, "name", f->name);
+        cJSON_AddNumberToObject(o, "m", f->model);
+        if (f->before) cJSON_AddTrueToObject(o, "before");
+        if (f->vol) cJSON_AddNumberToObject(o, "vol", f->vol);
+        if (f->div) cJSON_AddNumberToObject(o, "div", f->div);
+        bytes_out(o, "p", f->p, 4);
+        bytes_out(o, "ext", f->ext, 4);
+        bytes_out(o, "own", f->own, fav_own(f));
+    }
     char *out = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     return out;
@@ -646,8 +711,10 @@ esp_err_t store_start(void)
     lib.capture = heap_caps_calloc(MAX_CAPTURES, sizeof(capture_t), MALLOC_CAP_SPIRAM);
     s_new.song = heap_caps_calloc(MAX_SONGS, sizeof(song_t), MALLOC_CAP_SPIRAM);
     s_new.set = heap_caps_calloc(MAX_SETS, sizeof(setlist_t), MALLOC_CAP_SPIRAM);
+    lib.fav = heap_caps_calloc(MAX_FAVS, sizeof(fav_t), MALLOC_CAP_SPIRAM);
+    s_new.fav = heap_caps_calloc(MAX_FAVS, sizeof(fav_t), MALLOC_CAP_SPIRAM);
     s_files = xSemaphoreCreateMutex();
-    ESP_RETURN_ON_FALSE(lib.song && lib.set && lib.tone && lib.capture && s_new.song && s_new.set && s_files, ESP_ERR_NO_MEM, TAG, "library");
+    ESP_RETURN_ON_FALSE(lib.song && lib.set && lib.tone && lib.capture && lib.fav && s_new.song && s_new.set && s_new.fav && s_files, ESP_ERR_NO_MEM, TAG, "library");
 
     const esp_vfs_littlefs_conf_t fs = { .base_path = ROOT, .partition_label = "library", .format_if_mount_failed = true };
     esp_err_t err = esp_vfs_littlefs_register(&fs);
@@ -668,6 +735,7 @@ esp_err_t store_start(void)
         ESP_LOGI(TAG, "New library");
     }
     free(json);
+    if (lib.favs < 0) lib.favs = 0;              // a library from before 3.39
     if (err == ESP_OK) {
         bool all = true;
         each_file(load_capture, &all);

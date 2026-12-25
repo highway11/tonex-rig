@@ -1724,6 +1724,72 @@ static void add_captures(void)
     CHECK(library_has("Marshall") && on_disk('a', amp) && on_disk('c', amp), "stays");
 }
 
+static void amps_and_favorites(void)
+{
+    printf("== amp presets and favourites\n");
+    const int before = lib.tones;
+    uint16_t id, id2, same;
+    char path[32];
+    static tone_t back;
+    tone_t t = *lib_tone(lib.role[ROLE_LEAD]);
+    static char js[2200];
+    const char *name = t.name;
+    for (int pass = 0; pass < 2; pass++) {               // with its effects it isn't one
+        if (pass) for (int b = 0; b < 12; b++) if (b != 3 && b != 4) jam_empty(&t.st, b);
+        int n = sprintf(js, "{\"amp\":1,\"name\":\"%s\",\"st\":\"", name);
+        for (int i = 0; i < ORL_STATE_FULL; i++) n += sprintf(js + n, "%02x", t.st.b[i]);
+        n += sprintf(js + n, "\",\"a\":[");
+        for (int k = 0; k < 4; k++) {
+            n += sprintf(js + n, k ? ",\"" : "\"");
+            if (t.asset[k].a.present) n += sprintf(js + n, "%016llx", (unsigned long long)t.asset[k].hash);
+            n += sprintf(js + n, "\"");
+        }
+        sprintf(js + n, "]}");
+        CHECK(stage_tone_put(js, &id) == (pass ? ESP_OK : ESP_ERR_INVALID_ARG) && lib.tones == before + pass, "amps only: %d", pass);
+    }
+    CHECK(lib_tone(id)->amp == 1 && id != lib.role[ROLE_LEAD] && !lib_tone(lib.role[ROLE_LEAD])->amp, "beside the sound with its name");
+    CHECK(stage_tone_put(js, &same) == ESP_OK && same == id && lib.tones == before + 1, "replaced");
+    char *all = stage_library();
+    CHECK(strstr(all, "\"amp\":1"), "the page's list");
+    free(all);
+    const int sel = s_selects;
+    CHECK(edit_send(id, &t, true) == ESP_OK, "edited"); run(1500);
+    CHECK(s_selects > sel, "and heard");
+    CHECK(stage_edit_keep("Other pair", &id2) == ESP_OK && lib_tone(id2)->amp == 1, "saved as another");
+    orl_fx(&t.st, 7)[1] = 9 << 3;
+    CHECK(edit_send(id2, &t, true) == ESP_ERR_INVALID_ARG, "no delay in it");
+    stage_edit_end(); run(1000);
+    CHECK(stage_tone_rename(id2, name) == ESP_ERR_INVALID_ARG && stage_tone_rename(id2, "Test Trem Wah") == ESP_OK && stage_tone_rename(id2, "Pair two") == ESP_OK, "names");
+    run(4000);
+    CHECK(stage_saved(), "saved");
+    sprintf(path, "lib/t%03u", id2);
+    CHECK(store_read_tone(path, &back) && back.amp == 1 && !strcmp(back.name, "Pair two"), "on disk");
+    sprintf(path, "lib/t%03u", lib.role[ROLE_LEAD]);
+    CHECK(store_read_tone(path, &back) && !back.amp, "a sound isn't one");
+    tap_on("Menu"); tap_on("  Sounds"); tap_on("Lead:"); run(60);
+    CHECK(find_text(lv_scr_act(), "Test Trem Wah") && !find_text(lv_scr_act(), "Pair two"), "not a sound to choose");
+    tap_on("Close"); run(200);
+    CHECK(stage_tone_delete(id) == ESP_OK && stage_tone_delete(id2) == ESP_OK && lib.tones == before, "deleted");
+
+    all = stage_library();
+    cJSON *root = cJSON_Parse(all), *l = cJSON_GetObjectItem(root, "lib");
+    uint32_t rev = (uint32_t)cJSON_GetObjectItem(root, "rev")->valueint;
+    free(all);
+    cJSON_ReplaceItemInObject(l, "favs", cJSON_Parse("[{\"id\":3,\"name\":\"Slap\",\"m\":73,\"p\":[46,46,36,72],\"div\":2,\"vol\":70},"
+        "{\"id\":3,\"name\":\"Twice\",\"m\":73},{\"id\":4,\"name\":\"Gate\",\"m\":8},{\"id\":5,\"name\":\"Loud\",\"m\":26,\"p\":[1,2,200,4]},"
+        "{\"id\":9,\"name\":\"RAT\",\"m\":26,\"before\":true,\"p\":[72,58,76,0]}]"));
+    char *out = cJSON_PrintUnformatted(l);
+    CHECK(stage_library_set(out, &rev) == ESP_OK && lib.favs == 2 && lib.fav[0].div == 2 && lib.fav[0].vol == 70 && lib.fav[1].id == 9 && lib.fav[1].before
+          && lib.fav[1].p[2] == 76, "the two good ones: %d", lib.favs);
+    free(out);
+    cJSON_DeleteItemFromObject(l, "favs");               // a page from before 3.39
+    out = cJSON_PrintUnformatted(l);
+    CHECK(stage_library_set(out, &rev) == ESP_OK && lib.favs == 2, "kept: %d", lib.favs);
+    free(out);
+    cJSON_Delete(root);
+    run(2500);
+}
+
 static int playing_part(void)
 {
     char *js = stage_now();
@@ -1800,6 +1866,7 @@ int main(int argc, char **argv)
         const capture_t *c = library_has("Marshall"), *cab = library_has("V30");
         CHECK(lib.captures == 2 && c && cab && c->lufs == -20 && isnan(cab->lufs) && on_disk('a', c->x.hash) && on_disk('a', cab->x.hash), "captures kept");
         CHECK(!library_has("Spare"), "one whose data is gone is dropped");
+        CHECK(lib.favs == 2 && !strcmp(lib.fav[0].name, "Slap") && lib.fav[1].before, "favourites kept: %d", lib.favs);
         for (int i = 0; i < lib.tones; i++) if (!strcmp(lib.tone[i].name, "Test Lead Glide")) CHECK(orl_fx(&lib.tone[i].st, 8)[2] == 77, "tone kept");
         stage_unlock();
         plug();
@@ -2127,6 +2194,7 @@ int main(int argc, char **argv)
         stage_where(&set, &pos);
         swaps();
         extra_switches();
+        amps_and_favorites();
         stage_goto(set, pos); run(3000);
     }
     {

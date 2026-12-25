@@ -25,6 +25,9 @@ brings its own back.
   firmware before 1.4.16 doesn't glide between the steps: there a moving wah or volume clicks.
 - **Twin Echo**, OpenRig 1.6.2's delay, needs pedal firmware 1.4.16 (or a test build that says it has it). Any other
   pedal gets the Modulated Delay instead.
+- **Amp presets and favorites** (from 3.39, web page): a pair of amps with cabs, gate, EQs and mix, and single effects with
+  their settings, to load into any sound. Both are for the coming Jam mode too. Going back to a version before 3.39 shows amp
+  presets among the sounds, and drops the favorites at its first change to a song: save a backup first.
 - **Ten footswitches** (from 3.38): two extra ones on any free SX1509 input, for the coming Jam mode; they do nothing in
   songs yet. Teach them with **Menu > Learn the two extra footswitches**, which leaves the other eight as they are. A board
   with eight is done after eight: press **Done**.

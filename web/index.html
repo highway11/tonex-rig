@@ -131,6 +131,7 @@ header{display:flex;align-items:center}nav{margin:0}nav button{padding:13px 22px
 .geq input{writing-mode:vertical-lr;direction:rtl;width:30px;height:150px;min-height:0;margin:0;accent-color:var(--play)}
 .geq .scale{flex:0 0 30px;height:150px;margin-top:24px;justify-content:space-between;align-items:flex-end;font-size:12px;color:var(--soft)}
 .geq .num{font-variant-numeric:tabular-nums}.geq .num.lit{color:#5fcf80;font-weight:700}
+li.fav{flex-wrap:wrap;border-left:3px solid var(--hue)}.fav .favname{flex:1 1 200px}.fav>.small{flex:0 1 auto}.fav select{width:auto;flex:0 0 auto;margin:0}@media(max-width:600px){.fav .favname{order:-2}.fav .del{order:-1}}.amphelp{font-size:14px;margin:4px 0}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -142,6 +143,7 @@ header{display:flex;align-items:center}nav{margin:0}nav button{padding:13px 22px
 <script src="/import.js"></script>
 <script src="/editor.js"></script>
 <script src="/extras.js"></script>
+<script src="/presets.js"></script>
 <script src="/desk.js"></script>
 <script>
 'use strict';
@@ -245,6 +247,7 @@ async function load() {
   ({rev, tones, lib, captures: caps} = await api('GET', 'library'));
   lib.sets ||= [];
   lib.roles ||= [0, 0, 0, 0];
+  lib.favs ||= [];
   pruneDrafts();
 }
 
@@ -387,7 +390,7 @@ function viewPart(s, p, i, pos) {
   const n = s.parts.length;
   const sound = select([opt('none', 'No sound yet'),
     h('optgroup', {label: 'The sound for every...'}, ROLES.map((r, k) => opt('r' + k, `${r} part (${soundName({role: k})})`))),
-    h('optgroup', {label: 'One sound'}, tones.map(t => opt('t' + t.id, t.name)))],
+    h('optgroup', {label: 'One sound'}, sounds().map(t => opt('t' + t.id, t.name)))],
   p.tone === NO_SOUND ? 'none' : tone(p.tone) ? 't' + p.tone : 'r' + p.role, v => {
     if (v === 'none') p.tone = NO_SOUND;
     else if (v[0] === 'r') { p.role = +v.slice(1); delete p.tone; } else p.tone = +v.slice(1);
@@ -566,7 +569,7 @@ async function deleteSound(t) {
   const n = usedBy(t.id), by = ROLES.filter((_, i) => lib.roles[i] === t.id).join(', ');
   const songs = sorted().filter(s => s.parts.some(p => partSound(p) === t.id)).map(s => s.name);
   if (!confirm(`Delete "${t.name}" from the controller?`
-    + (n ? `\n\n${n} ${n === 1 ? 'part uses' : 'parts use'} it, in: ${songs.slice(0, 8).join(', ')}${songs.length > 8 ? ` and ${songs.length - 8} more` : ''}.`
+    + (t.amp ? '\n\nSounds made with it stay as they are.' : n ? `\n\n${n} ${n === 1 ? 'part uses' : 'parts use'} it, in: ${songs.slice(0, 8).join(', ')}${songs.length > 8 ? ` and ${songs.length - 8} more` : ''}.`
       + `\n${n === 1 ? 'That part stays' : 'Those parts stay'}, without a sound until you choose one.` : '\n\nNo part uses it.')
     + (by ? `\nIt is the sound for every ${by} part.` : ''))) return;
   await save();
@@ -618,16 +621,16 @@ function viewSounds() {
     h('p', {}, 'NAM A2 captures (.nam), cab recordings (.wav), and presets, setlists and backups saved by OpenRig.'),
     h('h2', {}, 'The sound for every...'),
     h('div', {className: 'card'}, ROLES.map((r, i) => h('label', {}, r,
-      select([opt(0, i ? 'Same as Clean' : 'Not chosen'), ...tones.map(t => opt(t.id, t.name))], tone(lib.roles[i]) ? lib.roles[i] : 0, v => { lib.roles[i] = +v; edited(); }, 'Sound for ' + r)))),
+      select([opt(0, i ? 'Same as Clean' : 'Not chosen'), ...sounds().map(t => opt(t.id, t.name))], tone(lib.roles[i]) ? lib.roles[i] : 0, v => { lib.roles[i] = +v; edited(); }, 'Sound for ' + r)))),
     h('h2', {}, 'All sounds'),
-    h('ul', {className: 'list'}, tones.map(t => {
+    h('ul', {className: 'list'}, sounds().map(t => {
       const all = usedBy(t.id);
       return h('li', {}, h('div', {className: 'grow'}, text(t.name, MAX.part, 'Name of the sound', name => toneChange('POST', t, name))),
         h('span', {className: 'small'}, all ? `${all} ${all === 1 ? 'part' : 'parts'}` : 'unused'), btn('Edit', () => openEditor(t.id), '', 'Edit ' + t.name),
         btn('✕', () => deleteSound(t), 'icon del', 'Delete ' + t.name));
     })),
     h('p', {}, 'To make a sound, edit the one that comes closest and save it as a new one. Sounds saved on the pedal can be copied, after connecting it to the controller again. A preset replaces the sound that has the same name.'),
-    btn('Copy the pedal\'s presets', () => attempt(async () => { await api('POST', 'copy'); toast('Copying. The list updates in a moment.'); })), ...clearParts(), ...viewCaptures()];
+    btn('Copy the pedal\'s presets', () => attempt(async () => { await api('POST', 'copy'); toast('Copying. The list updates in a moment.'); })), ...viewAmps(), ...viewFavs(), ...clearParts(), ...viewCaptures()];
 }
 
 // ---- backup, updates, WiFi

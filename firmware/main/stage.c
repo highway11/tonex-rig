@@ -648,14 +648,14 @@ void stage_button(int box, bool down)
 // ---- the effect swap test
 
 static const fav_t SWAP[SWAP_TILES - 2] = {              // as the switches lie: top row, bottom row, the two on the right
-    { "RAT", FAV_MODEL(FX_DRIVE, 2), { 72, 58, 76, 0 }, { 0 }, true },
-    { "Chorus", FAV_MODEL(FX_MOD1, 0), { 28, 52, 48, 24 }, { 0 }, false },
-    { "Tremolo", FAV_MODEL(FX_MOD2, 3), { 44, 74, 86, 12 }, { 0 }, false },
-    { "Ping-Pong", FAV_MODEL(FX_DELAY, 1), { 46, 46, 36, 72 }, { 0 }, false },
-    { "Twin Echo", ORL_MODEL_TWIN, { 52, 58, 52, 40 }, { 0 }, false },
-    { "Cloud", FAV_MODEL(FX_REVERB, 6), { 90, 50, 60, 127 }, { 0 }, false },
-    { "Drop Tune", FAV_MODEL(FX_PITCH, 5), { 11, 32, 108, 127 }, { 0 }, true },
-    { "Shimmer", FAV_MODEL(FX_REVERB, 4), { 98, 36, 58, 86 }, { 0 }, false },
+    { .name = "RAT", .model = FAV_MODEL(FX_DRIVE, 2), .p = { 72, 58, 76, 0 }, .before = true },
+    { .name = "Chorus", .model = FAV_MODEL(FX_MOD1, 0), .p = { 28, 52, 48, 24 } },
+    { .name = "Tremolo", .model = FAV_MODEL(FX_MOD2, 3), .p = { 44, 74, 86, 12 } },
+    { .name = "Ping-Pong", .model = FAV_MODEL(FX_DELAY, 1), .p = { 46, 46, 36, 72 } },
+    { .name = "Twin Echo", .model = ORL_MODEL_TWIN, .p = { 52, 58, 52, 40 } },
+    { .name = "Cloud", .model = FAV_MODEL(FX_REVERB, 6), .p = { 90, 50, 60, 127 } },
+    { .name = "Drop Tune", .model = FAV_MODEL(FX_PITCH, 5), .p = { 11, 32, 108, 127 }, .before = true },
+    { .name = "Shimmer", .model = FAV_MODEL(FX_REVERB, 4), .p = { 98, 36, 58, 86 } },
 };
 
 static void swap_play(void)
@@ -1044,6 +1044,7 @@ char *stage_library(void)
         cJSON_AddStringToObject(t, "name", from->name);
         cJSON *h = cJSON_AddArrayToObject(t, "a");
         for (int k = 0; k < ORL_KINDS; k++) add_hash(h, &from->asset[k]);
+        if (from->amp) cJSON_AddNumberToObject(t, "amp", 1);
     }
     cJSON_AddItemToObject(root, "captures", captures_json());
     char *songs = store_songs_json();
@@ -1247,8 +1248,9 @@ esp_err_t stage_edit_set(const char *json)
     const tone_t *was = lib_tone((uint16_t)id);
     if (!was) {
         err = ESP_ERR_NOT_FOUND;
-    } else if (sound_from(j, &t)) {
+    } else if (sound_from(j, &t) && (!was->amp || tone_amps_only(&t.st))) {
         t.id = was->id;
+        t.amp = was->amp;
         memcpy(t.name, was->name, sizeof(t.name));
         t.bpm_x10 = sound_bpm(j, was);
         sound_exp(j, was, &t);
@@ -1274,9 +1276,9 @@ static uint16_t next_id(void)            // 0 = no room for another tone
     return lib.tones == MAX_TONES || next > 999 ? 0 : next;
 }
 
-static tone_t *tone_named(const char *name)
+static tone_t *tone_named(const char *name, bool amp)      // a sound and an amp preset may have the same name
 {
-    for (int i = 0; i < lib.tones; i++) if (strcmp(lib.tone[i].name, name) == 0) return &lib.tone[i];
+    for (int i = 0; i < lib.tones; i++) if (lib.tone[i].amp == amp && strcmp(lib.tone[i].name, name) == 0) return &lib.tone[i];
     return NULL;
 }
 
@@ -1289,7 +1291,7 @@ esp_err_t stage_edit_keep(const char *name, uint16_t *id)
         err = ESP_ERR_NOT_FOUND;
     } else if (name) {
         const uint16_t next = next_id();
-        if (!name[0] || tone_named(name)) err = ESP_ERR_INVALID_ARG;
+        if (!name[0] || tone_named(name, s_edit.t.amp)) err = ESP_ERR_INVALID_ARG;
         else if (!next) err = ESP_ERR_NO_MEM;
         if (err == ESP_OK) {
             s_edit.t.id = next;
@@ -1335,9 +1337,10 @@ esp_err_t stage_tone_put(const char *json, uint16_t *id)
     const char *name = cJSON_GetStringValue(cJSON_GetObjectItem(j, "name"));
     lock();
     memset(&t, 0, sizeof(t));
-    if (name && name[0] && strlen(name) < sizeof(t.name) && sound_from(j, &t)) {
+    t.amp = cJSON_IsNumber(cJSON_GetObjectItem(j, "amp")) && cJSON_GetObjectItem(j, "amp")->valueint == 1;
+    if (name && name[0] && strlen(name) < sizeof(t.name) && sound_from(j, &t) && (!t.amp || tone_amps_only(&t.st))) {
         strcpy(t.name, name);
-        tone_t *to = tone_named(name);
+        tone_t *to = tone_named(name, t.amp);
         t.id = to ? to->id : next_id();
         t.bpm_x10 = sound_bpm(j, to);
         sound_exp(j, to, &t);
@@ -1466,7 +1469,7 @@ esp_err_t stage_tone_rename(uint16_t id, const char *name)
     lock();
     tone_t *t = lib_tone(id);
     bool taken = !name[0];
-    for (int i = 0; i < lib.tones; i++) taken |= lib.tone[i].id != id && strcmp(lib.tone[i].name, name) == 0;
+    for (int i = 0; i < lib.tones; i++) taken |= lib.tone[i].id != id && t && lib.tone[i].amp == t->amp && strcmp(lib.tone[i].name, name) == 0;
     if (t && !taken) {
         snprintf(t->name, sizeof(t->name), "%s", name);
         s_tone_dirty[t - lib.tone] = true;
@@ -1832,7 +1835,7 @@ static void copy_presets(void)
         tone_t *old = NULL;
         uint16_t next = 1;
         for (int i = 0; i < lib.tones; i++) {
-            if (strcmp(lib.tone[i].name, f->t.name) == 0) old = &lib.tone[i];
+            if (!lib.tone[i].amp && strcmp(lib.tone[i].name, f->t.name) == 0) old = &lib.tone[i];
             if (lib.tone[i].id >= next) next = lib.tone[i].id + 1;
         }
         for (int i = 0; i < s_gone; i++) if (s_tone_gone[i] >= next) next = s_tone_gone[i] + 1;

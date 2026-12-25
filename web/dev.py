@@ -142,7 +142,7 @@ class Handler(BaseHTTPRequestHandler):
         path = u.path.removeprefix("/api/")
         if u.path == "/":
             return self.reply((ROOT / "web/index.html").read_bytes(), kind="text/html; charset=utf-8")
-        if u.path in ("/editor.js", "/extras.js", "/effects.js", "/import.js", "/desk.js"):
+        if u.path in ("/editor.js", "/extras.js", "/effects.js", "/import.js", "/desk.js", "/presets.js"):
             return self.reply((ROOT / "web" / u.path[1:]).read_bytes(), kind="text/javascript; charset=utf-8")
         if path == "pair":
             return self.reply(KEY, kind="text/plain") if body == b"123456" else self.fail(403, "no")
@@ -165,8 +165,8 @@ class Handler(BaseHTTPRequestHandler):
     def get_library(self, q, body):
         order = S["lib"].get("order", [])                   # lib_tone_order: those not in it come last
         tones = sorted(S["tones"], key=lambda t: order.index(t["id"]) if t["id"] in order else len(order))
-        self.reply({"rev": S["rev"], "tones": [{k: t[k] for k in ("id", "name", "a")} for t in tones],
-                    "captures": list(S["captures"].values()), "lib": {**S["lib"], "order": [t["id"] for t in tones]}})
+        self.reply({"rev": S["rev"], "tones": [{k: t[k] for k in ("id", "name", "a", "amp") if k in t} for t in tones],
+                    "captures": list(S["captures"].values()), "lib": {**S["lib"], "favs": S["lib"].get("favs", []), "order": [t["id"] for t in tones]}})
 
     def post_library(self, q, body):
         if int(q["rev"]) != S["rev"]:
@@ -177,8 +177,24 @@ class Handler(BaseHTTPRequestHandler):
             and all(i in ids or i == 0 for x in d["sets"] for i in x["songs"])
         if not good:
             return self.fail(400, "The page sent nonsense")
+        if "favs" not in d:                                 # store_replace_songs: a page from before 3.39
+            d["favs"] = S["lib"].get("favs", [])
+        d["favs"] = [f for f in d["favs"] if self.fav_ok(f)][:60]
         S.update(lib=d, rev=S["rev"] + 1)
         self.reply({"rev": S["rev"]})
+
+    @staticmethod
+    def fav_ok(f):                                          # rig_jam.c
+        cat = 9 if f["m"] == 11 else f["m"] >> 3
+        own = 35 if cat == 4 else 21 if f["m"] == 9 << 3 | 6 else 0
+        vals = f.get("p", []) + f.get("ext", []) + f.get("own", [])
+        return f["id"] > 0 and 0 < len(f["name"]) < 24 and 2 <= cat <= 15 and all(0 <= x < 128 for x in vals) and len(f.get("own", [])) in (0, own) \
+            and f.get("vol", 0) < 128 and f.get("div", 0) < 7
+
+    @staticmethod
+    def amps_only(e):                                       # tone_amps_only
+        st = bytes.fromhex(e["st"])
+        return all((st[19 + b * 6] >> 3 & 15 or OWN_CAT[b]) in (1, 4) and st[19 + b * 6] != 11 for b in range(14) if OWN_CAT[b])
 
     @staticmethod
     def playing():                                          # the song, or None in a break
@@ -297,7 +313,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def post_edit(self, q, body):
         e = json.loads(body)
-        if not self.playable(e):
+        amp = any(t["id"] == e["id"] and t.get("amp") for t in S["tones"])
+        if not self.playable(e) or (amp and not self.amps_only(e)):
             return self.fail(400, "The pedal can't play that combination")
         S.update(edit=e, sent=S["sent"] + 1)
         self.reply({})
@@ -311,9 +328,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.fail(404, "The sound isn't open any more. Change something and save again.")
         t = next(t for t in S["tones"] if t["id"] == S["edit"]["id"])
         if body:
-            if any(o["name"] == body.decode() for o in S["tones"]):
+            if any(o["name"] == body.decode() and o.get("amp") == t.get("amp") for o in S["tones"]):
                 return self.fail(400, "Another sound has that name")
-            t = {"id": max(o["id"] for o in S["tones"]) + 1, "name": body.decode()}
+            t = {"id": max(o["id"] for o in S["tones"]) + 1, "name": body.decode(), **({"amp": 1} if t.get("amp") else {})}
             S["tones"].append(t)
             S["edit"]["id"] = t["id"]
         t.update(st=tidy(bytes.fromhex(S["edit"]["st"])).hex(), a=S["edit"]["a"], bpm=S["edit"].get("bpm", t.get("bpm", 0)), exp=S["edit"].get("exp", t.get("exp", [0, 0])))
@@ -322,11 +339,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def put_tone(self, q, body):
         e = json.loads(body)
-        if not (0 < len(e["name"]) < 24 and self.playable(e)):
+        if not (0 < len(e["name"]) < 24 and self.playable(e) and (not e.get("amp") or self.amps_only(e))):
             return self.fail(400, "The pedal can't play that combination")
-        t = next((t for t in S["tones"] if t["name"] == e["name"]), None)
+        t = next((t for t in S["tones"] if t["name"] == e["name"] and t.get("amp") == e.get("amp")), None)
         if not t:
-            t = {"id": max(o["id"] for o in S["tones"]) + 1, "name": e["name"]}
+            t = {"id": max(o["id"] for o in S["tones"]) + 1, "name": e["name"], **({"amp": 1} if e.get("amp") else {})}
             S["tones"].append(t)
         t.update(st=tidy(bytes.fromhex(e["st"])).hex(), a=e["a"])
         S["rev"] += 1
@@ -369,7 +386,7 @@ class Handler(BaseHTTPRequestHandler):
             S["tones"].remove(t)
             S["lib"]["order"] = [i for i in S["lib"].get("order", []) if i != tone_id]
             S["lib"]["roles"] = [0 if r == tone_id else r for r in S["lib"]["roles"]]
-        elif any(o is not t and o["name"] == name for o in S["tones"]):
+        elif any(o is not t and o["name"] == name and o.get("amp") == t.get("amp") for o in S["tones"]):
             return self.fail(400, "Another sound has that name")
         else:
             t["name"] = name

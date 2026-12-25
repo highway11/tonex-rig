@@ -211,7 +211,7 @@ static void open_tones(int pick)
     lib_tone_order(at);
     for (int i = 0; i < lib.tones; i++) {
         const tone_t *o = &lib.tone[at[i]];
-        ui_item(o->name, o->id == now, on_tone, o->id);
+        if (!o->amp) ui_item(o->name, o->id == now, on_tone, o->id);
     }
     stage_unlock();
 }

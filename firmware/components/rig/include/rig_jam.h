@@ -4,14 +4,20 @@
 #include "rig_tone.h"
 
 #define FAV_NAME_MAX 24
+#define FAV_TAPS     21          // a 4-tap's unit (ORL_ST_MTAP) without the block it is for
 typedef struct {
     char    name[FAV_NAME_MAX];
     uint8_t model;               // with its category, as in any block: FAV_MODEL, or ORL_MODEL_TWIN
     uint8_t p[4], ext[4];        // its settings, and the further ones (ORL_ST_EXT_P)
     bool    before;              // in front of the amps, else after them
+    uint8_t vol, div;            // ORL_ST_OUT_VOL, ORL_ST_TEMPO_DIV
+    uint8_t own[ORL_EQ_OWN];     // an EQ's bands and cuts, as in ORL_ST_EQ_OWN, or a 4-tap's FAV_TAPS bytes. Zeros: none
+    uint16_t id;                 // 1..
 } fav_t;
 #define FAV_MODEL(cat, type) ((uint8_t)((cat) << 3 | (type)))
 #define fav_category(f) orl_category(0, (f)->model)
+bool fav_ok(const fav_t *f);     // an effect the pedal has, with values it can take, and a name. No gate: that goes with the amps
+int fav_own(const fav_t *f);     // how many bytes of `own` this kind of effect uses
 
 // The blocks (bits) that can hold an effect and that `st` doesn't need: not its gate and EQs that are on, nor `eq`
 // (the master EQ's, -1 = none).

@@ -37,6 +37,7 @@ def page(browser):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     ctx = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, accept_downloads=True)
     pg = ctx.new_page()
+    pg.set_default_timeout(8000)
     pg.url0 = f"http://localhost:{server.server_port}/"
     errors = []
     pg.on("pageerror", lambda e: errors.append(str(e)))
@@ -944,6 +945,7 @@ def wide(browser):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     ctx = browser.new_context(viewport={"width": 2048, "height": 1100})
     pg = ctx.new_page()
+    pg.set_default_timeout(8000)
     pg.url0 = f"http://localhost:{server.server_port}/"
     errors = []
     pg.on("pageerror", lambda e: errors.append(str(e)))
@@ -968,8 +970,16 @@ def tile(page, b):
     return page.locator(f'.tile[data-block="{b}"]')
 
 
+def box(loc):
+    for _ in range(50):                                            # none while the page is drawing it again
+        if r := loc.bounding_box():
+            return r
+        loc.page.wait_for_timeout(20)
+    raise AssertionError(f"{loc} is not on the page")
+
+
 def drag_tile(page, b, x, y):
-    r = tile(page, b).bounding_box()
+    r = box(tile(page, b))
     page.mouse.move(r["x"] + 60, r["y"] + 50)
     page.mouse.down()
     for i in range(1, 13):
@@ -1095,7 +1105,7 @@ def test_wide_order_and_paths(wide):
     page.screenshot(path=OUT / "desk_one_path.png")
     assert page.locator(".lane").inner_text().startswith("Input")
     assert list(old[4:18])[:3] == [0, 1, 9]
-    r = tile(page, 9).bounding_box()
+    r = box(tile(page, 9))
     drag_tile(page, 0, r["x"] + r["width"] - 10, r["y"] + 30)
     assert list(heard(page)[4:18])[:3] == [1, 9, 0] and heard(page)[102:116] == old[102:116]
     page.get_by_label("Paths").select_option("Two paths, each with the full sound")
@@ -1106,16 +1116,16 @@ def test_wide_order_and_paths(wide):
     page.screenshot(path=OUT / "desk_small.png", full_page=True)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.set_viewport_size({"width": 2048, "height": 1100})
-    r = page.locator('.lane[data-lane="2"]').bounding_box()
+    r = box(page.locator('.lane[data-lane="2"]'))
     drag_tile(page, 0, r["x"] + r["width"] - 30, r["y"] + 40)
     st = heard(page)
     assert st[102] == 2 and sorted(st[4:18]) == list(range(14))
     expect(page.locator('.lane[data-lane="2"] .tile').last).to_have_attribute("data-block", "0")
     for b in [int(x) for x in page.locator('.lane[data-lane="1"] .tile').evaluate_all("l => l.map(x => x.dataset.block)")]:
-        r = page.locator('.lane[data-lane="3"]').bounding_box()
+        r = box(page.locator('.lane[data-lane="3"]'))
         drag_tile(page, b, r["x"] + r["width"] - 30, r["y"] + 40)  # until path A is empty
         assert heard(page)[102 + b] == 3
-    r = page.locator('.lane[data-lane="1"]').bounding_box()
+    r = box(page.locator('.lane[data-lane="1"]'))
     drag_tile(page, 3, r["x"] + 300, r["y"] + 40)
     assert heard(page)[102 + 3] == 1
     assert page.locator(".lane .nodes").last.locator(".node").last.inner_text().startswith("Output")
@@ -2081,3 +2091,231 @@ def test_wide_parts_tooltip(wide):
     expect(page.get_by_role("heading", name="Lead Boost", level=1)).to_be_visible()
     page.get_by_label("Search sounds").hover()
     expect(tip).to_have_count(0)
+
+
+# ---- favourite effects and amp presets
+
+def answer(page, *texts):                                            # to the questions that want a text; the rest is OK'd
+    page.evaluate("t => { const l = [...t]; window.prompt = () => l.shift() ?? null; }", list(texts))
+
+
+def fav(name):
+    return next((f for f in dev.S["lib"].get("favs", []) if f["name"] == name), None)
+
+
+def amp(name):
+    return next((t for t in dev.S["tones"] if t["name"] == name and t.get("amp")), None)
+
+
+def test_wide_favorites(wide):
+    page = wide
+    dev.S["pedal"] = "1.4.14"
+    pick(page, "Lead Boost")
+    tile(page, 6).locator(".face").click()
+    page.get_by_label("Kind of effect").select_option("4")
+    page.get_by_role("button", name="3-Band Parametric", exact=True).click()
+    page.get_by_role("button", name="Edit band 3").click()
+    slide(page, "Band 3 gain", 90)
+    slide(page, "High cut", 95)
+    expect(page.get_by_label("Load a favorite")).to_have_count(0)     # there are none yet
+    answer(page, "Mid push é")
+    page.get_by_role("button", name="Save as a favorite").click()
+    saved(page)
+    f = fav("Mid push e")                                             # the controller's screen has no accents
+    assert f["m"] == 4 << 3 | 4 and f["own"][2 * 3 + 1] == 90 and f["own"][32:] == [0, 95, 64]
+    st = heard(page)
+    pick(page, "Ambient Stereo")
+    was = heard(page)
+    for b in (5, 11):                                                 # block 5 keeps its cuts somewhere else
+        tile(page, b).locator(".face").click()
+        page.get_by_label("Load a favorite").select_option("Mid push e")
+        expect(page.get_by_role("slider", name="High cut", exact=True)).to_have_value("95")
+        page.get_by_role("button", name="Edit band 3").click()
+        expect(page.get_by_role("slider", name="Band 3 gain")).to_have_value("90")
+    now = heard(page)
+    assert now[195:197] == bytes([0, 95]) and now[18 + 11 * 6] == 1 and now[4:18] == was[4:18]          # where the block was
+    page.screenshot(path=OUT / "wide_favorite.png")
+    slide(page, "Band 3 gain", 100)                                   # changed here only, until it is saved again
+    assert fav("Mid push e") == f
+    page.evaluate("window.prompt = (t, given) => given")              # proposes the name it was loaded by
+    page.get_by_role("button", name="Save as a favorite").click()
+    saved(page)
+    assert "Replace the favorite" in page.asked[-1] and fav("Mid push e")["own"][7] == 100 and len(dev.S["lib"]["favs"]) == 1
+    page.get_by_role("button", name="Undo").click()
+    page.get_by_role("button", name="Undo").click()
+    page.get_by_role("button", name="Undo").click()
+    assert heard(page) == was
+    assert st_of("Lead Boost") != st                                  # a favourite saves no sound
+
+    delays = [b for b in range(12) if b not in (3, 4) and page.evaluate("b => catOf(b, fx(b)[1])", b) == 9]
+    while len(delays) < 2:
+        b = next(b for b in (0, 1, 2) if b not in delays)
+        tile(page, b).locator(".face").click()
+        page.get_by_label("Kind of effect").select_option("9")
+        delays.append(b)
+    tile(page, delays[0]).locator(".face").click()
+    page.locator(".detail, .panel").get_by_label("Type", exact=True).select_option(str(9 << 3 | 6))
+    page.evaluate("b => editUnit(b, u => { u.taps[0].pan = 5; u.taps[1].fb = 77; })", delays[0])
+    slide(page, "Output level", 80)
+    answer(page, "Four taps")
+    page.get_by_role("button", name="Save as a favorite").click()
+    saved(page)
+    f = fav("Four taps")
+    st = heard(page)
+    unit = next(st[208 + u * 22:230 + u * 22] for u in (0, 1) if st[208 + u * 22] == delays[0])
+    assert bytes(f["own"]) == unit[1:] and f["vol"] == 80 and f["div"] in (1, 5)
+    other = next(b for b in (1, 2, 11) if b not in delays)
+    tile(page, other).locator(".face").click()
+    page.get_by_label("Load a favorite").select_option("Four taps")   # a third delay
+    expect(page.get_by_text("The pedal can't run more than 2 of those")).to_be_visible()
+    assert heard(page) == st
+    tile(page, delays[1]).locator(".face").click()
+    page.get_by_label("Load a favorite").select_option("Four taps")
+    st = heard(page)
+    assert sorted(st[208 + u * 22] for u in (0, 1)) == sorted(delays[:2]) and st[209:230] == st[231:252] == bytes(f["own"])
+
+    page.get_by_role("button", name="Files and all sounds").click()
+    page.get_by_label("Where Jam mode puts Four taps").select_option("Before the amps")
+    page.get_by_label("Name of the favorite").nth(1).fill("Mid push e")
+    page.get_by_label("Name of the favorite").nth(1).press("Enter")
+    expect(page.get_by_text("Another favorite has that name")).to_be_visible()
+    saved(page)
+    assert fav("Four taps")["before"] is True
+    page.screenshot(path=OUT / "wide_favorites_list.png", full_page=True)
+    assert all(x.bounding_box()["width"] > 180 for x in page.get_by_label("Name of the favorite").all())
+    page.get_by_role("button", name="Delete the favorite Four taps").click()
+    saved(page)
+    assert [f["name"] for f in dev.S["lib"]["favs"]] == ["Mid push e"]
+
+
+def test_wide_amp_presets(wide):
+    page = wide
+    dev.S["pedal"] = "1.4.14"
+    pick(page, "Lead Boost")
+    lead = heard(page)
+    tile(page, 3).locator(".face").click()
+    expect(page.get_by_label("Load an amp preset")).to_have_count(0)
+    answer(page, "Lead Boost")                                        # a sound may have the same name
+    page.get_by_role("button", name="Save these amps as a preset").click()
+    expect(page.get_by_text('"Lead Boost" is an amp preset')).to_be_visible()
+    a = amp("Lead Boost")
+    st = bytes.fromhex(a["st"])
+    assert a["a"] == tone("Lead Boost")["a"] and tone("Lead Boost") is not a and st_of("Lead Boost") == lead
+    for b in (3, 4, 12, 13):
+        assert st[18 + b * 6:24 + b * 6] == lead[18 + b * 6:24 + b * 6]
+    assert st[116:125] == lead[116:125] and dev.Handler.amps_only({"st": a["st"]})
+
+    expect(page.locator(".names li")).to_have_count(sum(not t.get("amp") for t in dev.S["tones"]))
+    page.get_by_role("button", name="Amp presets", exact=True).click()
+    expect(page.locator(".names li")).to_have_count(1)
+    page.locator(".names button").click()                             # in the same editor
+    expect(page.get_by_text("Sounds made with it don't change when you change it")).to_be_visible()
+    expect(page.get_by_label("Tempo (BPM)")).to_have_count(0)
+    n = page.locator(".tile").count()
+    path = page.get_by_role("button", name=re.compile("^Add an EQ")).first
+    path.click()
+    expect(page.locator(".tile")).to_have_count(n + 1)
+    page.get_by_role("button", name="Edit band 3").click()
+    slide(page, "Band 3 gain", 88)
+    assert page.get_by_label("Kind of effect").locator("option").all_inner_texts() == ["Nothing", "Gate", "EQ"]
+    page.screenshot(path=OUT / "wide_amp_preset.png")
+    eq = page.evaluate("shown")
+    now = heard(page)
+    assert sorted(now[4:18]) == list(range(14)) and list(now[4:18]).index(eq) > list(now[4:18]).index(3)
+    page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.locator("#toast")).to_have_text("Saved")              # the header says it too
+    assert bytes.fromhex(amp("Lead Boost")["st"]) == now and st_of("Lead Boost") == lead
+
+    page.get_by_role("button", name="Sounds", exact=True).last.click()
+    pick(page, "Ambient Stereo")
+    was = heard(page)
+    tile(page, 3).locator(".face").click()
+    page.get_by_label("Load an amp preset").select_option("Lead Boost")
+    expect(page.get_by_text('Amps of "Lead Boost"')).to_be_visible()
+    st = heard(page)
+    assert dev.S["edit"]["a"] == a["a"]
+    kind = lambda s, b: s[19 + b * 6] >> 3 & 15 or dev.OWN_CAT[b]
+    for b in (3, 4, 12, 13):
+        assert st[18 + b * 6:24 + b * 6] == now[18 + b * 6:24 + b * 6]
+    fx = lambda s: sorted(bytes(s[18 + b * 6:24 + b * 6]) for b in range(14) if dev.OWN_CAT[b] and s[18 + b * 6] and kind(s, b) not in (1, 4))
+    assert fx(st) == fx(was)                                          # its effects stay
+    page.screenshot(path=OUT / "wide_amps_loaded.png")
+    page.get_by_role("button", name="Undo").click()
+    assert heard(page) == was
+
+    open_song(page, "Are You Gonna Be My Girl")                       # never a part's sound
+    names = page.get_by_label("Sound of", exact=False).first.locator("optgroup").nth(1).locator("option").all_inner_texts()
+    assert len(names) == sum(not t.get("amp") for t in dev.S["tones"])
+    page.get_by_role("button", name="Sounds", exact=True).first.click()
+    page.screenshot(path=OUT / "wide_amp_list.png", full_page=True)
+    page.get_by_role("button", name="Delete amp preset Lead Boost").click()
+    expect(page.get_by_role("button", name="Delete amp preset Lead Boost")).to_have_count(0)
+    assert "stay as they are" in page.asked[-1] and not amp("Lead Boost") and tone("Lead Boost")
+
+
+def test_amp_preset_on_a_phone(page):
+    open_sound(page, "Lead Boost")
+    block(page, 3).locator(".name").click()
+    answer(page, "Pair")
+    page.get_by_role("button", name="Save these amps as a preset").click()
+    expect(page.get_by_text('"Pair" is an amp preset')).to_be_visible()
+    page.get_by_role("button", name="Sounds", exact=True).click()
+    page.get_by_role("button", name="Edit amp preset Pair").click()
+    expect(page.get_by_role("heading", name="Pair")).to_be_visible()
+    n = page.locator("li.block").count()
+    page.get_by_role("button", name=re.compile("^Add an EQ")).last.click()
+    expect(page.locator("li.block")).to_have_count(n + 1)
+    page.screenshot(path=OUT / "amp_preset_phone.png", full_page=True)
+    fits = lambda: page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert fits()
+    answer(page, "My EQ with a longer name")
+    page.get_by_role("button", name="Save as a favorite").click()
+    saved(page)
+    page.get_by_label("Kind of effect").select_option("Nothing")
+    expect(page.locator("li.block")).to_have_count(n)
+    assert dev.Handler.amps_only(dev.S["edit"])
+    page.get_by_role("button", name="Sounds", exact=True).click()
+    name = page.get_by_label("Name of the favorite")
+    name.scroll_into_view_if_needed()
+    page.screenshot(path=OUT / "favorites_phone.png")
+    assert fits() and name.bounding_box()["width"] > 180
+
+
+def test_with_amps_keeps_the_effects(page):                           # any amps into any sound
+    r = random.Random(39)
+    def state(only):
+        st = bytearray(767)
+        st[4:18] = r.sample(range(14), 14)
+        for b in range(14):
+            at = 18 + b * 6
+            if dev.OWN_CAT[b]:
+                cat = r.choice([1, 4, 4] if only else [1, 3, 4, 5, 6, 7, 9, 10, 13])
+                st[at:at + 2] = bytes([r.random() < .6, cat << 3 | r.randrange(3)])
+            else:
+                st[at:at + 2] = bytes([b in (3, 12) or r.random() < .7, 0])
+            st[at + 2:at + 6] = bytes(r.randrange(1, 128) for _ in range(4))
+            st[102 + b] = {3: 1, 12: 1, 4: 2, 13: 2}.get(b, r.randrange(4))
+        st[116] = r.random() < .5
+        st[117:125] = bytes(r.randrange(128) for _ in range(8))
+        st[202:207], st[207], st[208], st[230] = bytes([0, 127, 0, 127, 0]), 3, 127, 127
+        return bytes(st)
+    pairs = [(state(False), state(True)) for _ in range(300)]
+    got = page.evaluate("""l => l.map(([a, b]) => { const p = ampsOf(libLayout(unhex(b))), r = withAmps(libLayout(unhex(a)), p);
+        return [hex(tidyEqs(r.st)), r.lost, hex(p)]; })""", [[a.hex(), b.hex()] for a, b in pairs])
+    kind = lambda s, b: s[19 + b * 6] >> 3 & 15 or dev.OWN_CAT[b]
+    block = lambda s, b: bytes(s[18 + b * 6:24 + b * 6])
+    for (cur, _), (st, lost, p) in zip(pairs, got):
+        st, p = bytes.fromhex(st), bytes.fromhex(p)
+        assert sorted(st[4:18]) == list(range(14)) and st[116:125] == p[116:125]
+        for b in (3, 4, 12, 13):
+            assert block(st, b) == block(p, b) and st[102 + b] == p[102 + b]
+        effects = [b for b in range(12) if dev.OWN_CAT[b] and cur[18 + b * 6] and kind(cur, b) not in (1, 4)]
+        assert all(block(st, b) == block(cur, b) for b in effects)     # every effect that is on, in its block
+        tones = lambda s: sorted(block(s, b) for b in range(12) if dev.OWN_CAT[b] and s[18 + b * 6] and kind(s, b) in (1, 4))
+        if not any("no free block" in x for x in lost) and any(kind(p, b) == 1 and p[18 + b * 6] for b in range(12) if dev.OWN_CAT[b]):
+            assert tones(st) == tones(p)
+        if not cur[116] and not st[116]:                               # one path: still in front of the amps, or behind them
+            for s in (cur, st):
+                assert s[18 + 3 * 6]
+            side = lambda s, b: list(s[4:18]).index(b) < min(list(s[4:18]).index(x) for x in (3, 4) if s[18 + x * 6])
+            assert all(side(st, b) <= side(cur, b) for b in effects)

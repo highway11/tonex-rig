@@ -4,6 +4,22 @@
 
 static bool holds_effect(int b) { return b < 12 && b != 3 && b != 4; }
 
+int fav_own(const fav_t *f)
+{
+    const uint8_t cat = fav_category(f);
+    return cat == FX_EQ ? ORL_EQ_OWN : cat == FX_DELAY && orl_sub(f->model) == 6 ? FAV_TAPS : 0;
+}
+
+bool fav_ok(const fav_t *f)
+{
+    const uint8_t cat = fav_category(f);
+    if (!f->id || !f->name[0] || !(f->model >> 3 || f->model == ORL_MODEL_TWIN) || cat < 2) return false;
+    if (f->model > 127 || fx_model_name(cat, orl_sub(f->model))[0] == '?') return false;
+    for (int i = 0; i < 4; i++) if (f->p[i] > 127 || f->ext[i] > 127) return false;
+    for (int i = 0; i < ORL_EQ_OWN; i++) if (f->own[i] > 127) return false;
+    return f->vol <= 127 && f->div < TONE_DIVS;
+}
+
 uint16_t jam_free(const orl_state_t *st, int eq)
 {
     uint16_t m = 0;
@@ -92,12 +108,31 @@ static void place(orl_state_t *st, int block, bool before)
     order[to] = (uint8_t)block;
 }
 
+static void set_cut(orl_state_t *st, int block, const uint8_t *cut)      // NULL = none. Block 5's are the sound's
+{
+    if (block != 5) {
+        orl_eq_set_cut(st, block, cut);
+        return;
+    }
+    uint8_t *flags = st->b + ORL_ST_FX_TONE + 4;
+    st->b[ORL_ST_EQ_CUT] = cut ? cut[0] : 0;
+    st->b[ORL_ST_EQ_CUT + 1] = cut ? cut[1] : 127;
+    *flags = (uint8_t)((*flags & ~0x3C) | (cut ? (cut[2] & 0x0F) << 2 : 0));
+}
+
 static void clear(orl_state_t *st, int block)            // what is kept beside the four settings
 {
     st->b[ORL_ST_TEMPO_DIV + block] = st->b[ORL_ST_OUT_VOL + block] = 0;
     memset(st->b + ORL_ST_EXT_P + block * 4, 0, 4);
     orl_eq_set_bands(st, block, NULL);
-    if (block != 5) orl_eq_set_cut(st, block, NULL);
+    set_cut(st, block, NULL);
+    for (int u = 0; u < 2; u++) {                        // a 4-tap's taps
+        uint8_t *unit = st->b + ORL_ST_MTAP + u * (FAV_TAPS + 1);
+        if (unit[0] != block) continue;
+        memset(unit, 0, FAV_TAPS + 1);
+        unit[0] = 0x7F;
+        for (int t = 0; t < 4; t++) unit[2 + t * 5 + 3] = 64;
+    }
 }
 
 void jam_put(orl_state_t *st, int block, const fav_t *f, bool on)
@@ -108,6 +143,21 @@ void jam_put(orl_state_t *st, int block, const fav_t *f, bool on)
     fx[1] = f->model;
     memcpy(fx + 2, f->p, 4);
     memcpy(st->b + ORL_ST_EXT_P + block * 4, f->ext, 4);
+    st->b[ORL_ST_OUT_VOL + block] = f->vol;
+    st->b[ORL_ST_TEMPO_DIV + block] = f->div;
+    if (fav_category(f) == FX_EQ) {
+        if (f->own[31] & ORL_EQ_VALID) orl_eq_set_bands(st, block, f->own);
+        if (f->own[34] & ORL_CUT_SET) set_cut(st, block, f->own + 32);
+    } else if (fav_own(f) == FAV_TAPS && memcmp(f->own, (const uint8_t[FAV_TAPS]){ 0 }, FAV_TAPS) != 0) {
+        for (int u = 0; u < 2; u++) {                    // free, or left behind by a block that is no 4-tap any more
+            uint8_t *unit = st->b + ORL_ST_MTAP + u * (FAV_TAPS + 1);
+            const uint8_t of = unit[0];
+            if (of < ORL_BLOCKS && of != block && orl_category(of, orl_fx_c(st, of)[1]) == FX_DELAY && orl_sub(orl_fx_c(st, of)[1]) == 6) continue;
+            unit[0] = (uint8_t)block;
+            memcpy(unit + 1, f->own, FAV_TAPS);
+            break;
+        }
+    }
     place(st, block, f->before);
 }
 

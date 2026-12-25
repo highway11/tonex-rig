@@ -28,6 +28,8 @@ typedef struct {
     uint16_t     bpm_x10;        // the tempo it is usually played at, heard in the sound editor only; 0 = none.
                                  // Since 3.19, in bytes that were always 0 before
     uint8_t      exp[EXP_PEDALS];        // what each expression pedal moves (exp_job_t). Since 3.35, likewise
+    uint8_t      amp;            // 1 = an amp preset: amps, cabs, gate and EQs only (tone_amps_only), for Jam mode and to
+                                 // start sounds from. Never a song part's. Since 3.39, likewise
     tone_asset_t asset[ORL_KINDS];
 } tone_t;
 #define TONE_BPM_OK(x10) ((x10) >= 200 && (x10) <= 4000)
@@ -135,6 +137,7 @@ void tone_knobs_out(orl_state_t *st);
 // Whether the pedal can play this: known effects, at most 2 each of Delay, Reverb, Pitch, Mod 1, Rotary and
 // 1.4.0's larger ones and 1 Audio Freeze, Feedbacker and Acoustic Sim, a complete chain, values up to 127.
 bool tone_ok(const orl_state_t *st);
+bool tone_amps_only(const orl_state_t *st);               // no effect block holds anything but a gate or an EQ
 
 uint64_t tone_hash(uint64_t h, const void *d, size_t n);  // FNV-1a; start with TONE_HASH_START
 #define TONE_HASH_START 0xCBF29CE484222325ull

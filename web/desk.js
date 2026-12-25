@@ -82,9 +82,9 @@ function showTip(at) {
 }
 function fillSide() {
   hideTip();
-  sideList.replaceChildren(...tones.filter(t => lower(t.name).includes(lower(seek))).map(t =>
+  sideList.replaceChildren(...(sideAmps ? amps() : sounds()).filter(t => lower(t.name).includes(lower(seek))).map(t =>
     h('li', {'data-tone': t.id}, h('button', {type: 'button', onclick: () => choose(t.id)}, h('span', {}, t.name), h('i', {title: 'Unsaved changes'}),
-      h('small', {title: '', onmouseenter: e => showTip(e.target), onmouseleave: hideTip}, usedBy(t.id))))));
+      !t.amp && h('small', {title: '', onmouseenter: e => showTip(e.target), onmouseleave: hideTip}, usedBy(t.id))))));
   markSide();
 }
 function markSide() {
@@ -93,7 +93,7 @@ function markSide() {
     li.classList.toggle('here', here);
     li.classList.toggle('on', editing() && ed.id === id && ed.hear);
     li.classList.toggle('changed', changed);
-    li.firstChild.setAttribute('aria-label', `${tone(id)?.name}. ${partsText(usedBy(id))}${changed ? '. Unsaved changes' : ''}`);
+    li.firstChild.setAttribute('aria-label', `${tone(id)?.name}. ${tone(id)?.amp ? 'Amp preset' : partsText(usedBy(id))}${changed ? '. Unsaved changes' : ''}`);
     if (here) li.firstChild.setAttribute('aria-current', 'true'); else li.firstChild.removeAttribute('aria-current');
   }
 }
@@ -141,12 +141,15 @@ function choose(id) {
   if (!ed.hear) { ed.hear = true; send(); render(); }
 }
 function side() {
-  const box = h('input', {type: 'search', placeholder: `Search ${tones.length} sounds`, value: seek, 'aria-label': 'Search sounds',
+  const which = (on, t) => h('button', {type: 'button', 'aria-pressed': String(sideAmps === on), onclick: () => { sideAmps = on; render(); }}, t);
+  const box = h('input', {type: 'search', placeholder: sideAmps ? 'Search amp presets' : `Search ${sounds().length} sounds`, value: seek, 'aria-label': sideAmps ? 'Search amp presets' : 'Search sounds',
     oninput: () => { seek = box.value; fillSide(); }});
   sideList = h('ul', {className: 'names', title: 'Drag a sound to sort the list'});
   dragSounds(sideList);
   fillSide();
-  return h('aside', {}, box, h('div', {className: 'cols'}, h('span', {}, 'Sound'), h('span', {}, 'Parts')), sideList, btn('Files and all sounds', () => show({tab: 'sounds'})));
+  return h('aside', {}, h('div', {className: 'row seg', role: 'group', 'aria-label': 'What the list shows'}, which(false, 'Sounds'), which(true, 'Amp presets')), box,
+    sideAmps && !amps().length ? h('p', {className: 'small'}, 'None yet. Open a sound, click one of its amps, then "Save these amps as a preset".')
+      : h('div', {className: 'cols'}, h('span', {}, sideAmps ? 'Amp preset' : 'Sound'), !sideAmps && h('span', {}, 'Parts')), sideList, btn('Files and all sounds', () => show({tab: 'sounds'})));
 }
 
 let stepTimer;
@@ -651,7 +654,7 @@ function takeLoud(s) {
 
 // ---- the chain
 
-const chosenTile = () => shown === 'mix' && !split()[0] ? 3 : shown;
+const chosenTile = () => (shown === 'mix' && !split()[0]) || hidden(shown) ? 3 : shown;
 function pick(x) { shown = x; render(); }
 function fixed(id, kind, name, hue, end) {   // a tile that stays where it is; `id`: what it opens, if anything
   const at = id === 'out' ? OUT : id ? -1 : IN;                                       // the level it shows
@@ -671,7 +674,7 @@ const onOff = (b, cls, text) => {
 
 function flow() {
   const two = !!split()[0], lane = (n, name, kids) => h('div', {className: 'lane l' + n, 'data-lane': n}, two && h('b', {}, name), h('div', {className: 'nodes'}, kids));
-  const tiles = n => order().filter(b => n < 0 || ed.st[AT.lane + b] === n).map(tile);
+  const tiles = n => order().filter(b => n < 0 || ed.st[AT.lane + b] === n).filter(b => !hidden(b)).map(tile);
   const input = fixed('', 'Input', 'Guitar', '#8fa3b5'), eq = fixed('master', 'Master EQ', h('span', {id: 'master'}, masterState()), '#5fcf80', true);
   eq.classList.toggle('off', !masterOn());
   const out = fixed('out', 'Output', h('span', {id: 'outname'}, limiterName()), '#8fa3b5', true);
@@ -719,7 +722,7 @@ function dragTiles(box, two) {
       if (now.map(x => x.dataset.block + x.closest('.lane').dataset.lane).join() === was) return;
       shown = +t.dataset.block;
       change(() => {
-        ed.st.set(now.map(x => +x.dataset.block), AT.order);
+        ed.st.set(withHidden(now.map(x => +x.dataset.block)), AT.order);
         if (two) for (const x of now) ed.st[AT.lane + +x.dataset.block] = +x.closest('.lane').dataset.lane;
       });
     };
@@ -755,7 +758,7 @@ const compMeters = s => h('div', {className: 'compmeters'},
 function soundTitle(t) {                     // with a pencil to rename it, and Delete
   const name = h('h1', {}, t ? t.name : '?'), box = h('div', {className: 'row title'}, name);
   const back = () => box.replaceChildren(name, pen, del);
-  const del = btn('Delete', () => deleteSound(t), 'del', 'Delete this sound', !t);
+  const del = btn('Delete', () => deleteSound(t), 'del', t?.amp ? 'Delete this amp preset' : 'Delete this sound', !t);
   const pen = btn('✎', () => {
     let done = false;
     const end = save => {                    // taking the field away makes it lose the focus too
@@ -783,9 +786,9 @@ function viewDesk() {
   return [
     h('div', {className: 'row'},
       s && btn('← ' + s.name, () => show({tab: 'songs', id: from.song, back: from.back}), '', 'Back'),
-      h('div', {className: 'grow'}, soundTitle(t), s && h('span', {className: 'small'}, `${s.parts[from.part]?.name}, ${s.name}`)), tempoRow()),
+      h('div', {className: 'grow'}, soundTitle(t), s && h('span', {className: 'small'}, `${s.parts[from.part]?.name}, ${s.name}`), ed.amp && ampHelp()), ed.amp ? null : tempoRow()),
     barBox,
     ed.own && h('p', {}, 'Includes the settings this part had of its own.'),
-    h('div', {className: 'row paths'}, pathsPicker(), h('span', {className: 'small'}, 'Drag a tile to move it, click it for its settings'), pedalRow(), h('span', {className: 'grow'}), meterSwitch()),
+    h('div', {className: 'row paths'}, pathsPicker(), h('span', {className: 'small'}, 'Drag a tile to move it, click it for its settings'), ed.amp ? addRow() : pedalRow(), h('span', {className: 'grow'}), meterSwitch()),
     h('div', {className: 'work'}, flow(), levelsBox(), detail())];
 }

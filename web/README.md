@@ -3,6 +3,7 @@
 `index.html` is the page, `editor.js` the sound editor, `extras.js` its settings outside a block's four knobs
 (the 4-tap delay's taps, wet cuts, Kill Dry, ducking, the gate's key, EQ bands and cuts, Freeze motion, the
 Shimmer Plate's interval),
+`presets.js` favourite effects and amp presets,
 `desk.js` its layout on a wide window with a mouse (with the drafts and the master EQ), `import.js` turns files into
 what the pedal stores, and `effects.js` is the list of effects, made from
 OpenRig's catalogue by `tools/gen_fx_names.py`. They are built into the firmware, so a change needs a new
@@ -83,6 +84,17 @@ How it works:
   shares, with what they have in common taken from what the mixer measures. Everything is taken before the pedal's
   volume (`now.volume`, `volume_before_time_fx`), so sounds compare whatever the volume knob does. While an EQ shows
   its live spectrum, the analyser is the graph's and the loudness waits.
+- An amp preset is a sound with `amp: 1` in `tones` (`amp` in `tone_t`, since 3.39): amps, cabs, gate, EQs and the mixer
+  only (`tone_amps_only`; the controller refuses anything else). It opens in the sound editor, which hides its unused blocks
+  (`hidden`), and is never offered for a song part. A sound and an amp preset may have the same name.
+- "Save these amps as a preset" keeps the gate and the EQs that are on (`ampsOf`). Loading one (`withAmps`) puts them in the
+  place of the sound's own; every other effect that is on keeps its block and its side of the amps. When no block is empty,
+  an EQ takes the block of an effect that is off, and the page says which.
+- Favourites are `favs` in the library: `{id, name, m, p, ext, own, vol, div, before}`, `fav_t` in `rig_jam.h`; what is 0 is
+  left out. `own` is an EQ's 35 bytes (bands and cuts) or a 4-tap's 21 (its unit without the block). What a sound has once
+  for all its delays or reverbs (wet cuts, Kill Dry, ducking) isn't in it. The controller drops entries the pedal can't
+  play, and keeps its own when a page sends no `favs` (one that was open since before 3.39).
+- Both are copies: changing one doesn't change the sounds it was used in.
 - Files are converted in the browser, to the same bytes as OpenRig 1.4.96 makes. The controller names a
   capture by a hash of those bytes, so the same one is stored once. It checks size, name and numbers
   again before it keeps one.
