@@ -631,6 +631,8 @@ function viewSounds() {
 
 // ---- backup, updates, WiFi
 
+// phones don't know .orb files and would grey them out: only a computer's file window is filtered
+const orbOnly = () => matchMedia('(hover: hover) and (pointer: fine)').matches ? '.orb' : '';
 function ask(accept, then) { const f = h('input', {type: 'file', accept, onchange: () => f.files[0] && then(f.files[0])}); f.click(); }
 function askMany(then, many = true) {         // no filter: phones don't know these kinds of files, and would grey them out
   const f = h('input', {type: 'file', multiple: many, onchange: () => f.files.length && then([...f.files])});
@@ -797,7 +799,7 @@ function pedalBox() {
       going && bar, going && h('p', {}, PEDAL_STEP[p.state]),
       p.state === 'failed' && h('p', {className: 'warn'}, p.why),
       h('div', {className: 'row wrap'},
-        btn('Choose a file (.orb)', () => ask('', put), '', 'Choose a file (.orb)', going),
+        btn('Choose a file (.orb)', () => ask(orbOnly(), put), '', 'Choose a file (.orb)', going),
         file && btn('Start it on the pedal', () => act({do: 'start'}, sure(`Start "${file.label}" on the pedal?`)), 'go',
           'Start it on the pedal', going),
         (p.loader || (p.pedal && !p.installed)) && btn('Back to installed firmware',

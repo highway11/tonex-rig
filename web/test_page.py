@@ -325,6 +325,15 @@ def test_pedal_test_firmware(page, tmp_path, fails):
     assert dev.S["pfw"]["file"] is None
 
 
+@pytest.mark.parametrize("kind, accept", [("page", ""), ("wide", ".orb")])
+def test_pedal_file_window(request, kind, accept):      # only .orb files on a computer; phones would grey them out
+    page = request.getfixturevalue(kind)
+    page.get_by_role("button", name="More", exact=True).click()
+    with page.expect_file_chooser() as c:
+        page.get_by_role("button", name="Choose a file (.orb)").click()
+    assert c.value.element.evaluate("f => f.accept") == accept
+
+
 # ---- the sound editor
 
 def tone(name):
