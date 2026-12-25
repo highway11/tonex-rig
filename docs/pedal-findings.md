@@ -349,6 +349,17 @@ say "songs are off" on all three.
 `firmware/updates/pedal-1.4.5-beat-clock.orb` is rc.8 plus the beat clock (fork branch `beat-clock-rc8`). The full-size pedal
 has 0.5 ms audio blocks since 1.4.2: the first version of the beat clock would have run at twice the tempo there.
 
+## Expression pedals: what steps and what glides, 2026-12-25
+
+Up to 1.4.14 the CryBaby Wah's position, the amps' Output and the mixer's levels jump to each new value: moved by a
+foot (steps of 1/127), they click. 1.4.16 glides all three (issue #170, from the source). Our branch `pedal-sweep`
+(on 1.4.14, not published) does the same: 8 ms for the wah, twice 8 ms for the volumes. With one stage of 8 ms a volume
+still ticked a little near silence, by calculation up to 46 dB under the note, now 56 or more.
+
+Heard on the rig with that branch and 3.35: the wah and all three volume curves feel right, no clicks on a sound
+at 93% CPU. That percentage is the effects' own time only: the audio conversion and the messages come on top, which
+is why the controller sends a volume every 20 ms at most.
+
 ## The tuner as standby (from the source of 1.4.14, not measured), 2026-12-24
 
 With the tuner on and muted, `dsp.c` returns before the looper, the amps and the effects; its comment says about 5% CPU.

@@ -342,3 +342,65 @@ uint64_t tone_base(const tone_t *t, const orl_state_t *s)
     x.b[ORL_ST_DUCK] = x.b[ORL_ST_MOTION] = x.b[ORL_ST_REV_EXT] = 0;
     return tone_key(t, &x);
 }
+
+// ---- expression pedals
+
+#define EXP_GONE_MV 150                                  // the heel is at about 270
+#define EXP_HEEL_MV 300                                  // both ends a little inside the throw, so each is reached for sure
+#define EXP_TOE_MV  2900
+#define EXP_NOISE   1.0f                                 // steps: less, and a foot resting between two would flicker
+
+int exp_position(int mv, int was)
+{
+    if (mv < EXP_GONE_MV) return -1;
+    float at = (float)(mv - EXP_HEEL_MV) * 127 / (EXP_TOE_MV - EXP_HEEL_MV);
+    at = at < 0 ? 0 : at > 127 ? 127 : at;
+    const float moved = at - (float)was;
+    return was >= 0 && moved < EXP_NOISE && moved > -EXP_NOISE ? was : (int)(at + 0.5f);
+}
+
+static uint8_t exp_volume(uint8_t own, const uint8_t exp[EXP_PEDALS], const int at[EXP_PEDALS])
+{
+    float v = own;
+    for (int i = 0; i < EXP_PEDALS; i++) {               // two on the volume: one after the other
+        const float x = at[i] / 127.0f;
+        if (at[i] < 0) continue;
+        if (exp[i] == EXP_VOLUME) v *= x * x;
+        if (exp[i] == EXP_VOLUME_LINEAR) v *= x;
+        if (exp[i] == EXP_VOLUME_SLOW) v *= x * x * x;
+    }
+    return (uint8_t)(v + 0.5f);
+}
+
+bool tone_exp_mixer(const orl_state_t *st)
+{
+    if (!st->b[ORL_ST_SPLIT]) return false;
+    for (int b = 0; b < ORL_BLOCKS; b++) {
+        const uint8_t lane = st->b[ORL_ST_LANES + b], cat = tone_category(b, orl_fx_c(st, b)[1]);
+        if ((lane == 1 || lane == 2) && (cat == FX_DELAY || cat == FX_REVERB || cat == FX_FREEZE)) return false;
+    }
+    return true;
+}
+
+void tone_exp_levels(const orl_state_t *st, const uint8_t exp[EXP_PEDALS], const int at[EXP_PEDALS], uint8_t level[2])
+{
+    const bool mixer = tone_exp_mixer(st);
+    for (int i = 0; i < 2; i++) {
+        const uint8_t own = st->b[ORL_ST_SPLIT + 3 + i];
+        level[i] = mixer ? exp_volume(own, exp, at) : own;
+    }
+}
+
+int tone_exp(const orl_state_t *st, const uint8_t exp[EXP_PEDALS], const int at[EXP_PEDALS], int block, uint8_t *value)
+{
+    const uint8_t *fx = orl_fx_c(st, block);
+    const bool amp = block == 3 || block == 4;
+    if (!amp && !(tone_category(block, fx[1]) == FX_FILTER && (fx[1] & 7) == 2)) return -1;
+    if (amp) {
+        *value = tone_exp_mixer(st) ? fx[3] : exp_volume(fx[3], exp, at);
+        return 1;
+    }
+    *value = fx[2];
+    for (int i = 0; i < EXP_PEDALS; i++) if (at[i] >= 0 && exp[i] == EXP_WAH) *value = (uint8_t)at[i];
+    return 0;
+}

@@ -85,6 +85,8 @@ The songs and sounds shown are examples.
   an on/off switch to compare that keeps the settings.
 - Tuner (hold NEXT), which is also the standby: the pedal is muted and hardly works, and the screen goes dark after
   5 minutes without a string. Any footswitch or a touch brings back the screen and your sound.
+- Up to two expression pedals (optional, on an ADS1115 board): each sound says what they move, its volume or a CryBaby
+  Wah. The volume comes after the amps, so delays and reverbs ring on. A test page shows what the pedals send.
 
 **Web page** (the controller's own WiFi, or your home network at `http://tonex.local`)
 - Edit songs, parts, footswitches and setlists.

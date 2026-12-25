@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "board.h"
 #include "cJSON.h"
 #include "esp_check.h"
 #include "esp_heap_caps.h"
@@ -72,6 +73,8 @@ static uint64_t s_pending_key;
 static bool s_live_ok;                   // s_live is what the pedal plays
 static orl_state_t s_programmed, s_live; // as stored, and with the player's changes
 static uint64_t s_live_base;             // what of it can't be changed while it plays
+static uint8_t s_exp[EXP_PEDALS];        // what the expression pedals move in it
+static int s_exp_at[EXP_PEDALS] = { -1, -1 };      // and where they are (exp_position)
 static bool s_held[SONG_BUTTONS];
 
 // Tweaks not kept yet, for one part of one song
@@ -257,6 +260,60 @@ static void tell_tempo(void)
     if (s_clocked && bpm != s_pedal_bpm && orl_beat(s_one ? 0 : 2, (uint16_t)bpm) == ESP_OK) s_pedal_bpm = bpm;
 }
 
+// The expression pedals. s_live has where they put the settings, s_programmed the sound's own.
+// A volume goes out every 20 ms at most, unless `now`: each message is work for a pedal that may have hardly any
+// time left beside its effects, and it glides over the steps (8 ms twice).
+#define EXP_VOLUME_US 18000
+static bool s_exp_owed;                  // the volume isn't where the pedal is yet
+static void exp_follow(bool now)
+{
+    static int64_t sent;
+    s_exp_owed = false;
+    if (!s_live_ok || s_pending) return;
+    const int64_t t = esp_timer_get_time();
+    const bool volume = now || t - sent >= EXP_VOLUME_US;
+    for (int b = 0; b < ORL_BLOCKS; b++) {
+        if (!volume && (b == 3 || b == 4)) continue;     // the amps
+        uint8_t v;
+        const int i = tone_exp(&s_programmed, s_exp, s_exp_at, b, &v);
+        uint8_t *live = orl_fx(&s_live, b);
+        if (i >= 0 && live[2 + i] != v && orl_block_param(b, i, v) == ESP_OK) live[2 + i] = v;
+    }
+    if (!volume) {
+        s_exp_owed = true;
+        return;
+    }
+    sent = t;
+    uint8_t split[9];
+    memcpy(split, s_programmed.b + ORL_ST_SPLIT, 9);
+    tone_exp_levels(&s_programmed, s_exp, s_exp_at, split + 3);
+    if (memcmp(s_live.b + ORL_ST_SPLIT, split, 9) != 0 && orl_split(split) == ESP_OK) memcpy(s_live.b + ORL_ST_SPLIT, split, 9);
+}
+
+static void exp_use(const tone_t *t)     // the sound that plays from here on
+{
+    bool any = s_edit.open && (s_edit.t.exp[0] || s_edit.t.exp[1]);
+    for (int i = 0; i < lib.tones && !any; i++) any = lib.tone[i].exp[0] || lib.tone[i].exp[1];
+    board_pedals_watch(PEDALS_STAGE, any);         // for all of them, so a change starts where the pedal is
+    memcpy(s_exp, t->exp, sizeof(s_exp));
+}
+
+void stage_pedals(const uint16_t *mv)
+{
+    static uint8_t gone[EXP_PEDALS];
+    lock();
+    bool moved = false;
+    for (int i = 0; i < EXP_PEDALS; i++) {
+        const int at = mv ? exp_position(mv[i], s_exp_at[i]) : -1;
+        gone[i] = at >= 0 ? 0 : gone[i] < 5 ? gone[i] + 1 : 5;
+        if (at == s_exp_at[i] || (mv && at < 0 && gone[i] < 5)) continue;      // not for a crackle
+        s_exp_at[i] = at;
+        moved = true;
+    }
+    if (moved || s_exp_owed) exp_follow(false);
+    unlock();
+}
+
 // Changes what is playing to `want`, which must have the same base. Leaves alone what the player
 // switched with a button, unless that is what changed.
 static void sync_live(const orl_state_t *want)
@@ -289,12 +346,8 @@ static void sync_live(const orl_state_t *want)
             orl_block_on(b, w[0]);
         }
     }
-    const uint8_t *split = want->b + ORL_ST_SPLIT;
-    if (memcmp(s_programmed.b + ORL_ST_SPLIT, split, 9) != 0) {
-        memcpy(s_programmed.b + ORL_ST_SPLIT, split, 9);
-        memcpy(s_live.b + ORL_ST_SPLIT, split, 9);
-        orl_split(split);
-    }
+    memcpy(s_programmed.b + ORL_ST_SPLIT, want->b + ORL_ST_SPLIT, 9);
+    exp_follow(true);                                    // sends the split too
 }
 
 static void play(int part)
@@ -309,6 +362,7 @@ static void play(int part)
     orl_state_t st;
     const tone_t *t = resolve(s, part, true, &st);
     if (!t) return;
+    exp_use(t);
     uint64_t key = tone_key(t, &st);
     int slot = win_find(s_slot, key);
     if (slot < 0) slot = win_find_base(s_slot, tone_base(t, &st));       // the rest can be changed live
@@ -341,6 +395,7 @@ static void update_live(void)
     tell_tempo();
     const tone_t *t = resolve(s, s_part, true, &st);
     if (!t) return;
+    exp_use(t);
     if (tone_base(t, &st) == s_live_base) sync_live(&st);
     else play(s_part);                   // other captures, or the chain itself changed
 }
@@ -955,6 +1010,8 @@ static cJSON *sound_json(const tone_t *t)
     cJSON *a = cJSON_AddArrayToObject(o, "a");
     for (int k = 0; k < ORL_KINDS; k++) add_hash(a, &t->asset[k]);
     cJSON_AddNumberToObject(o, "bpm", t->bpm_x10 / 10.0);
+    cJSON *exp = cJSON_AddArrayToObject(o, "exp");
+    for (int i = 0; i < EXP_PEDALS; i++) cJSON_AddItemToArray(exp, cJSON_CreateNumber(t->exp[i]));
     return o;
 }
 
@@ -964,6 +1021,16 @@ static uint16_t sound_bpm(const cJSON *j, const tone_t *was)     // a page or fi
     if (!cJSON_IsNumber(b)) return was ? was->bpm_x10 : 0;
     const double x10 = b->valuedouble * 10 + 0.5;
     return TONE_BPM_OK(x10) ? (uint16_t)x10 : 0;
+}
+
+static void sound_exp(const cJSON *j, const tone_t *was, tone_t *t)      // likewise
+{
+    const cJSON *e = cJSON_GetObjectItem(j, "exp");
+    for (int i = 0; i < EXP_PEDALS; i++) {
+        const cJSON *x = cJSON_GetArrayItem(e, i);
+        t->exp[i] = !e ? (was ? was->exp[i] : EXP_NOTHING)
+                  : cJSON_IsNumber(x) && x->valueint > 0 && x->valueint < EXP_JOBS ? (uint8_t)x->valueint : EXP_NOTHING;
+    }
 }
 
 char *stage_edit_get(uint16_t id)
@@ -1023,6 +1090,7 @@ esp_err_t stage_edit_set(const char *json)
         t.id = was->id;
         memcpy(t.name, was->name, sizeof(t.name));
         t.bpm_x10 = sound_bpm(j, was);
+        sound_exp(j, was, &t);
         s_edit.t = t;
         s_edit.own = cJSON_IsTrue(cJSON_GetObjectItem(j, "own"));
         s_edit.open = true;
@@ -1111,6 +1179,7 @@ esp_err_t stage_tone_put(const char *json, uint16_t *id)
         tone_t *to = tone_named(name);
         t.id = to ? to->id : next_id();
         t.bpm_x10 = sound_bpm(j, to);
+        sound_exp(j, to, &t);
         if (!t.id) {
             err = ESP_ERR_NO_MEM;
         } else {
@@ -1609,6 +1678,7 @@ static void copy_presets(void)
         bool room = old || lib.tones < MAX_TONES;
         f->t.id = old ? old->id : next;
         f->t.bpm_x10 = old ? old->bpm_x10 : 0;           // the pedal's presets have none
+        for (int i = 0; i < EXP_PEDALS; i++) f->t.exp[i] = old ? old->exp[i] : EXP_NOTHING;
         unlock();
         if (is_same) {
             same++;

@@ -10,12 +10,24 @@ typedef struct {
     uint64_t    hash;            // of the data and scale; names the file it is kept in
 } tone_asset_t;
 
+// What an expression pedal moves in a sound.
+#define EXP_PEDALS 2
+typedef enum {
+    EXP_NOTHING,
+    EXP_VOLUME,                  // from silent up to what the sound has: half way is -12 dB
+    EXP_WAH,                     // the Pedal of every CryBaby Wah in it
+    EXP_VOLUME_LINEAR,           // half way is -6 dB: most of it happens near the heel
+    EXP_VOLUME_SLOW,             // half way is -18 dB
+    EXP_JOBS
+} exp_job_t;
+
 typedef struct {
     uint16_t     id;             // 1.. ; 0 = none
     char         name[TONE_NAME_MAX];
     orl_state_t  st;
     uint16_t     bpm_x10;        // the tempo it is usually played at, heard in the sound editor only; 0 = none.
                                  // Since 3.19, in bytes that were always 0 before
+    uint8_t      exp[EXP_PEDALS];        // what each expression pedal moves (exp_job_t). Since 3.35, likewise
     tone_asset_t asset[ORL_KINDS];
 } tone_t;
 #define TONE_BPM_OK(x10) ((x10) >= 200 && (x10) <= 4000)
@@ -28,6 +40,19 @@ enum { FX_COMP = 2, FX_DRIVE = 3, FX_EQ = 4, FX_FILTER = 5, FX_MOD1 = 6, FX_MOD2
 const char *fx_category_name(uint8_t cat);
 const char *fx_model_name(uint8_t cat, uint8_t model);    // "?" when unknown. model without its category bits
 const char *fx_param_name(uint8_t cat, uint8_t model, int i);     // i 0-3; NULL when unused or unknown
+
+// Where an expression pedal is, 0 (heel) to 127, from its voltage: `was`, unless it moved more than the reading's
+// noise. -1 = none there: its input is held at 0 V, which a pedal behind its resistors never reaches.
+int exp_position(int mv, int was);
+// The setting (0-3) of a block that expression pedals can move, -1 = none. *value: what it is with the pedals at
+// `at` (exp_position), which is the sound's own if none of them moves it or that one isn't there.
+int tone_exp(const orl_state_t *st, const uint8_t exp[EXP_PEDALS], const int at[EXP_PEDALS], int block, uint8_t *value);
+// The volume is after the amps and before the delays and reverbs, so these ring on. With two paths it is the mixer's
+// levels, both at once: finer than the amps' Output, and the paths keep their balance. With a delay, reverb or freeze
+// inside a path, or with one path only, it is the Output of the amps (tone_exp).
+bool tone_exp_mixer(const orl_state_t *st);
+// Level A and B of the mixer with the pedals at `at`: the sound's own where it isn't the mixer that they move.
+void tone_exp_levels(const orl_state_t *st, const uint8_t exp[EXP_PEDALS], const int at[EXP_PEDALS], uint8_t level[2]);
 
 // What a song part changes in its tone. A tweak counts only while the block still runs the effect
 // it was made for.

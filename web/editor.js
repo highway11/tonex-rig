@@ -26,8 +26,9 @@ const catOf = (b, model) => isAmp(b) ? 32 : isCab(b) ? 33 : (model >> 3 & 15) ||
 const modelOf = b => EFFECTS[catOf(b, fx(b)[1])][1][isAmp(b) || isCab(b) ? fx(b)[1] : fx(b)[1] & 7];
 const hex = a => [...a].map(x => x.toString(16).padStart(2, '0')).join('');
 const unhex = s => Uint8Array.from(s.match(/../g), x => parseInt(x, 16));
-const snapshot = () => ({st: hex(tidyEqs(ed.st)), a: [...ed.a], bpm: ed.bpm});
-const same = (x, y) => x.st === y.st && x.a.join() === y.a.join() && (x.bpm || 0) === (y.bpm || 0);
+const snapshot = () => ({st: hex(tidyEqs(ed.st)), a: [...ed.a], bpm: ed.bpm, exp: [...ed.exp]});
+const expOf = s => [0, 1].map(i => s.exp?.[i] || 0);                 // a draft from before 3.35 has none
+const same = (x, y) => x.st === y.st && x.a.join() === y.a.join() && (x.bpm || 0) === (y.bpm || 0) && expOf(x).join() === expOf(y).join();
 
 // ---- what a setting means
 
@@ -123,6 +124,7 @@ function undo() {
   ed.st = libLayout(unhex(s.st));
   ed.a = s.a;
   ed.bpm = s.bpm || 0;
+  ed.exp = expOf(s);
   ed.gesture = null;
   ed.compare = false;
   ed.hear = true;
@@ -283,7 +285,7 @@ function bar() {                             // updated without redrawing the sl
       !ed.hear && btn('Hear it', () => { ed.hear = true; ed.compare = false; send(); render(); }),
       btn(ed.compare ? 'Hearing: before' : 'Hearing: edited', () => { ed.compare = !ed.compare; ed.hear = true; send(); bar(); }, ed.compare ? 'warn' : '', 'Compare with the saved sound', !dirty),
       btn('Undo', undo, '', 'Undo', !ed.undo.length),
-      desk() && btn('Discard changes', () => change(() => { ed.st = libLayout(unhex(ed.saved.st)); ed.a = [...ed.saved.a]; ed.bpm = ed.saved.bpm; ed.own = false; }), '', 'Discard changes', !dirty)].filter(Boolean);
+      desk() && btn('Discard changes', () => change(() => { ed.st = libLayout(unhex(ed.saved.st)); ed.a = [...ed.saved.a]; ed.bpm = ed.saved.bpm; ed.exp = expOf(ed.saved); ed.own = false; }), '', 'Discard changes', !dirty)].filter(Boolean);
   const saves = [btn(n > 1 ? `Save for all ${n} parts` : 'Save', () => keep(), 'go grow', 'Save', !dirty),
       btn(ed.from ? 'Save for this part only' : 'Save as a new sound', keepNew, 'grow')];
   if (desk()) barBox.replaceChildren(...listen, ...saves);
@@ -365,6 +367,30 @@ async function setTempo(bpm, typed) {        // 0 = the song's own again, or non
   tempoNow();
 }
 
+// ---- the expression pedals: what each one moves while this sound plays
+
+const EXP = [[0, 'Nothing'], [1, 'Volume'], [4, 'Volume, slower start'], [3, 'Volume, linear'], [2, 'Wah']];
+// As the controller does it (tone_exp_mixer): two paths without a delay, reverb or freeze inside
+const mixerVolume = () => split()[0] && !order().some(b => [1, 2].includes(ed.st[AT.lane + b]) && [9, 10, 12].includes(catOf(b, fx(b)[1])));
+const isWah = b => !isAmp(b) && !isCab(b) && catOf(b, fx(b)[1]) === 5 && (fx(b)[1] & 7) === 2;
+function loudPaths() {                       // where the guitar passes no amp the volume could turn down
+  if (mixerVolume()) return [];
+  const amps = AMP.filter(b => fx(b)[0] && !empty(b) && fx(b)[4] === 127).map(b => ed.st[AT.lane + b]);
+  if (!split()[0]) return amps.length ? [] : ['this sound'];
+  return amps.some(l => l === 0 || l === 3) ? [] : [1, 2].filter(l => !amps.includes(l)).map(l => LANES[l]);
+}
+function pedalRow() {
+  const volume = ed.exp.some(job => job && job !== 2), wah = ed.exp.includes(2);
+  const loud = volume ? loudPaths() : [];
+  const why = wah && !order().some(isWah) ? 'This sound has no CryBaby Wah for the pedal to move: add one under Filter.'
+    : loud.length ? `The volume can't silence ${loud.join(' and ')}: that takes an amp that is on, with Mix at 100%.`
+    : volume ? `Volume, at ${mixerVolume() ? 'the mixer' : "the amps' Output"}: heel down is silent, toe down is the level this sound has.` : '';
+  return h('div', {className: 'row tempo pedals'},
+    ed.exp.map((job, i) => h('label', {className: 'row'}, `Pedal ${'AB'[i]}`,
+      select(EXP.map(([v, t]) => opt(v, t)), job, v => change(() => { ed.exp[i] = +v; }), `Expression pedal ${'AB'[i]}`))),
+    why && h('span', {className: 'small'}, why));
+}
+
 function viewEditor() {
   const t = tone(ed.id), from = ed.from;
   barBox = h('div', {className: 'bar'});
@@ -372,7 +398,7 @@ function viewEditor() {
   return [
     h('div', {className: 'row'}, btn('←', () => show(from ? {tab: 'songs', id: from.song, back: from.back} : {tab: 'sounds'}), 'icon', 'Back'),
       h('div', {className: 'grow'}, h('h1', {}, t ? t.name : '?'), from && h('span', {className: 'small'}, `${song(from.song)?.parts[from.part]?.name}, ${song(from.song)?.name}`))),
-    tempoRow(),
+    tempoRow(), pedalRow(),
     ed.own && h('p', {}, 'Includes the settings this part had of its own.'),
     chain(), h('h2', {}, 'Paths'), paths(), barBox];
 }
@@ -391,10 +417,10 @@ async function openEditor(id, from) {        // from: {song, part, back} = opene
   wanted = 0;
   if (!d) return markSide();
   stash();                                   // the one we leave
-  const saved = fixLayout({st: d.st, a: d.a, bpm: d.bpm || 0}), mine = draftOf(id, saved), start = fixLayout(mine?.s || d.draft) || saved, was = editing();
+  const saved = fixLayout({st: d.st, a: d.a, bpm: d.bpm || 0, exp: expOf(d)}), mine = draftOf(id, saved), start = fixLayout(mine?.s || d.draft) || saved, was = editing();
   const again = mine?.from && from && mine.from.song === from.song && mine.from.part === from.part;
   from ||= mine?.from;
-  ed = {id, from, saved, st: libLayout(unhex(start.st)), a: [...start.a], bpm: start.bpm || 0, undo: mine ? mine.undo : d.draft && !same(d.draft, saved) ? [saved] : [], hear: true, open: -1, own: mine?.own};
+  ed = {id, from, saved, st: libLayout(unhex(start.st)), a: [...start.a], bpm: start.bpm || 0, exp: expOf(start), undo: mine ? mine.undo : d.draft && !same(d.draft, saved) ? [saved] : [], hear: true, open: -1, own: mine?.own};
   const p = from && song(from.song).parts[from.part];
   if (p?.tweaks && (mine ? !again && from !== mine.from : !d.draft)) {
     const before = snapshot();

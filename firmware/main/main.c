@@ -82,6 +82,7 @@ void app_main(void)
     pedalfw_start();
     ESP_ERROR_CHECK(board_init());
     ESP_ERROR_CHECK(board_switches_start(on_switch));
+    ESP_ERROR_CHECK(board_pedals_start(stage_pedals));
     board_lvgl_lock();
     ui_build();
     board_lvgl_unlock();

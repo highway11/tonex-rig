@@ -621,6 +621,38 @@ def test_sound_bpm_phone(page):
     page.screenshot(path=OUT / "editor_sound_bpm.png")
 
 
+def test_expression_pedals_phone(page):
+    open_sound(page, "Lead Boost")
+    a = page.get_by_label("Expression pedal A")
+    expect(a).to_have_value("0")
+    a.select_option("Volume")
+    expect(page.get_by_text("Volume, at the mixer: heel down is silent")).to_be_visible()   # whatever is in the paths
+    page.evaluate("change(() => { const b = order().find(b => catOf(b, fx(b)[1]) === 9); ed.st[AT.lane + b] = 1; })")   # but a delay
+    expect(page.get_by_text("can't silence Path B:")).to_be_visible()                   # it has a cab only
+    page.screenshot(path=OUT / "editor_pedals.png")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert page.locator(".pedals").evaluate("e => e.scrollWidth <= e.clientWidth")
+    page.evaluate("change(() => { split()[0] = 0; })")
+    expect(page.get_by_text("Volume, at the amps' Output: heel down is silent")).to_be_visible()
+    page.evaluate("change(() => { fx(3)[0] = 0; })")
+    expect(page.get_by_text("can't silence this sound:")).to_be_visible()
+    page.evaluate("undo(); undo()")
+    expect(page.get_by_text("can't silence Path B:")).to_be_visible()
+    page.evaluate("undo()")
+    expect(page.get_by_text("at the mixer")).to_be_visible()
+    for name, job in (("Volume, slower start", 4), ("Volume, linear", 3), ("Volume", 1)):
+        a.select_option(label=name)
+        expect(page.get_by_text("at the mixer")).to_be_visible()
+        heard(page)
+        assert dev.S["edit"]["exp"] == [job, 0]
+    heard(page)
+    assert dev.S["edit"]["exp"] == [1, 0]
+    page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.get_by_text("Saved", exact=True).first).to_be_visible()
+    page.wait_for_timeout(200)
+    assert tone("Lead Boost")["exp"] == [1, 0]
+
+
 def test_sound_order_and_paths(page):
     open_sound(page, "Ambient Stereo")
     old = heard(page)
@@ -1559,6 +1591,43 @@ def test_wide_sound_bpm(wide):
     page.get_by_role("button", name="Discard changes").click()
     expect(field).to_have_value("128.5")
     assert dots(page) == []
+
+
+def test_wide_expression_pedals(wide):
+    page = wide
+    pick(page, "Lead Boost")
+    st = st_of("Lead Boost")
+    a, b = page.get_by_label("Expression pedal A"), page.get_by_label("Expression pedal B")
+    expect(a).to_have_value("0")
+    a.select_option("Wah")
+    note = page.get_by_text("no CryBaby Wah for the pedal")
+    expect(note).to_be_visible()
+    page.screenshot(path=OUT / "wide_pedals.png")
+    heard(page)
+    assert dev.S["edit"]["exp"] == [2, 0] and dots(page) == ["Lead Boost"]
+    page.evaluate("change(() => { fx(10)[1] = 5 << 3 | 2; })")      # a CryBaby in block 10
+    expect(note).to_have_count(0)
+    page.get_by_role("button", name="Undo").click()
+    expect(note).to_be_visible()
+    page.get_by_role("button", name="Undo").click()
+    expect(a).to_have_value("0")
+    assert dots(page) == []
+    b.select_option("Volume")
+    pick(page, "Ambient Stereo")                                    # left unsaved: a draft, with its pedals
+    expect(b).to_have_value("0")
+    pick(page, "Lead Boost")
+    expect(b).to_have_value("1")
+    page.get_by_role("button", name="Discard changes").click()
+    expect(b).to_have_value("0")
+    a.select_option("Volume")
+    page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.get_by_text("Saved", exact=True).first).to_be_visible()
+    page.wait_for_timeout(200)
+    assert (tone("Lead Boost")["exp"], st_of("Lead Boost"), dots(page)) == ([1, 0], st, [])
+    page.reload()
+    page.get_by_role("button", name="Sounds", exact=True).click()
+    pick(page, "Lead Boost")
+    expect(a).to_have_value("1")
 
 
 def test_wide_rename_and_parts(wide):

@@ -15,6 +15,14 @@ brings its own presets back.
 - PREV / NEXT change song. Hold PREV for the song list, hold NEXT for the tuner (any switch leaves it).
 - **Standby** is the tuner: while it is on and muted (OpenRig's default) the pedal skips all amps and effects. After
   5 minutes without a string the screen's backlight goes off. Any footswitch or a touch leaves the tuner and lights it.
+- **Expression pedals** (up to two, on an ADS1115 at I2C address 0x48 beside the SX1509: A on A0, B on A1) move what the
+  sound says: nothing, the volume (heel silent, toe the sound's own level) or a CryBaby Wah. The volume comes after the
+  amps and before delay and reverb, which ring on: with two paths it is the mixer's levels A and B together, otherwise, or
+  with a delay, reverb or freeze inside a path, the amps' Output. It has three curves (half way: -12, -18 or -6 dB). Set it in
+  the web page's sound editor. The wah itself goes on and off like any effect. Each pedal's pot needs 1k to 3.3 V and 1k
+  to ground, and 1M from its input to ground: without that, an unplugged pedal sends random positions. Unplugged, the
+  sound plays with its own settings. **Menu > Expression pedals: test** shows what they send. Pedal
+  firmware before 1.4.16 doesn't glide between the steps: there a moving wah or volume clicks.
 - **Hold a button on the screen** to adjust that part or effect with sliders. You hear it at once; it
   is kept only when you choose this part, the whole song, or everywhere the sound is used.
 - **Menu**: setlists, songs, volume and EQ, tuner, sounds (copy the pedal's presets here), footswitch

@@ -268,9 +268,9 @@ class Handler(BaseHTTPRequestHandler):
         t = next((t for t in S["tones"] if t["id"] == int(q["id"])), None)
         if not t:
             return self.fail(404, "That sound is gone")
-        o = {"name": t["name"], "st": t["st"], "a": t["a"], "bpm": t.get("bpm", 0)}
+        o = {"name": t["name"], "st": t["st"], "a": t["a"], "bpm": t.get("bpm", 0), "exp": t.get("exp", [0, 0])}
         if S["edit"] and S["edit"]["id"] == t["id"]:
-            o["draft"] = {k: S["edit"].get(k, 0) for k in ("st", "a", "bpm")}
+            o["draft"] = {k: S["edit"].get(k, 0) for k in ("st", "a", "bpm", "exp")}
         self.reply(o)
 
     @staticmethod
@@ -305,7 +305,7 @@ class Handler(BaseHTTPRequestHandler):
             t = {"id": max(o["id"] for o in S["tones"]) + 1, "name": body.decode()}
             S["tones"].append(t)
             S["edit"]["id"] = t["id"]
-        t.update(st=tidy(bytes.fromhex(S["edit"]["st"])).hex(), a=S["edit"]["a"], bpm=S["edit"].get("bpm", t.get("bpm", 0)))
+        t.update(st=tidy(bytes.fromhex(S["edit"]["st"])).hex(), a=S["edit"]["a"], bpm=S["edit"].get("bpm", t.get("bpm", 0)), exp=S["edit"].get("exp", t.get("exp", [0, 0])))
         S["rev"] += 1
         self.reply({"id": t["id"]})
 

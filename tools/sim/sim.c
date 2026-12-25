@@ -98,6 +98,11 @@ esp_err_t nvs_get_blob(nvs_handle_t h, const char *k, void *out, size_t *n)
 bool board_switches_ok(void) { return true; }
 static bool s_light = true, s_light_fails;
 esp_err_t board_backlight(bool on) { if (s_light_fails) return ESP_FAIL; s_light = on; return ESP_OK; }
+static unsigned s_ped_watch;             // board_pedals_who_t, as bits
+static bool s_ped_there = true;
+static uint16_t s_ped_mv[BOARD_PEDALS];
+void board_pedals_watch(board_pedals_who_t who, bool on) { s_ped_watch = on ? s_ped_watch | who : s_ped_watch & ~(unsigned)who; }
+bool board_pedals(uint16_t *mv) { memcpy(mv, s_ped_mv, sizeof(s_ped_mv)); return (s_ped_watch & PEDALS_PAGE) && s_ped_there; }
 void board_download_mode(void) { CHECK(0, "update mode by accident"); }
 
 static net_info_t s_wifi = { .pass = "kd7mwp3xqa", .code = "482913" };
@@ -120,7 +125,7 @@ typedef struct { bool filled; orl_state_t st; orl_asset_t a[4]; uint8_t data[4][
                  uint8_t v16[73 + ORL_TRIGGER]; } pslot_t;         // 1.4.0's as 0x6B <7> sends them: flags (2), looper, 14 levels, 14 x 4
 static pslot_t s_flash[16], s_ram[16];
 static orl_state_t s_live;
-static int s_active, s_old = -1, s_writes, s_selects, s_fail_next, s_live_msgs;
+static int s_active, s_old = -1, s_writes, s_selects, s_fail_next, s_live_msgs, s_param_msgs, s_split_msgs;
 static int s_trails = 1, s_trails_sel = -1;   // the pedal's Trails (on by default), and what it was at the last change
 static bool s_fw68;                      // the pedal runs 1.3.68 or later ("fw68", "fw73", "fw81" or "fw141" on the command line)
 static bool s_fw73;                      // the pedal runs 1.3.73 or later
@@ -443,9 +448,9 @@ static size_t pedal(uint8_t cmd, const uint8_t *p, size_t n, uint8_t *r)
         else CHECK(0, "pedal setting %d", p[0]);
         return 0;
     case 0x31: orl_fx(&s_live, p[0])[0] = p[1]; return 0;
-    case 0x30: if (p[1] == 0) s_live.b[ORL_ST_TEMPO_DIV + p[0]] = 0;          // by hand: off the tempo
+    case 0x30: s_param_msgs++; if (p[1] == 0) s_live.b[ORL_ST_TEMPO_DIV + p[0]] = 0;          // by hand: off the tempo
         orl_fx(&s_live, p[0])[2 + p[1]] = p[2]; tone_knobs_out(&s_live); return 0;
-    case 0x38: memcpy(s_live.b + ORL_ST_SPLIT, p, 9); return 0;
+    case 0x38: s_split_msgs++; memcpy(s_live.b + ORL_ST_SPLIT, p, 9); return 0;
     default: CHECK(0, "unexpected command %02x", cmd);
     }
     r[k++] = 0xF7;
@@ -705,12 +710,13 @@ static void load_presets(const char *path)
 
 static int s_solo;                       // what the page's audition sends with each change
 static double s_bpm = -1;                // the sound's own tempo as the page sends it; -1 = a page that doesn't know of it
+static int s_exp_a = -1;                 // what pedal A moves in it, likewise
 static bool s_own;                       // opened by itself, not from a song part
 static uint16_t s_at;                    // the tempo it should be heard at; 0 = the song's
 
 static esp_err_t edit_send(int id, const tone_t *t, bool hear)
 {
-    char js[1800];
+    char js[1900];
     int n = sprintf(js, "{\"id\":%d,\"hear\":%s,\"solo\":%d,\"st\":\"", id, hear ? "true" : "false", s_solo);
     for (int i = 0; i < ORL_STATE_FULL; i++) n += sprintf(js + n, "%02x", t->st.b[i]);
     n += sprintf(js + n, "\",\"a\":[");
@@ -721,6 +727,7 @@ static esp_err_t edit_send(int id, const tone_t *t, bool hear)
     }
     n += sprintf(js + n, "]%s", s_own ? ",\"own\":true" : "");
     if (s_bpm >= 0) n += sprintf(js + n, ",\"bpm\":%g", s_bpm);
+    if (s_exp_a >= 0) n += sprintf(js + n, ",\"exp\":[%d,0]", s_exp_a);
     sprintf(js + n, "}");
     return stage_edit_set(js);
 }
@@ -1084,6 +1091,134 @@ static void cut_tails(void)
 }
 
 // The tempo a sound is usually played at: kept with it, heard only while it is edited by itself
+static void pedal_at(int mv) { stage_pedals((const uint16_t[]){ (uint16_t)mv, 700 }); run(20); }
+
+static void pedals_in_a_sound(void)
+{
+    printf("== expression pedals in a sound\n");
+    stage_goto(0, 4); run(3000);
+    press(3); run(1500);
+    const song_t *s = stage_song();
+    const tone_t *lt = lib_tone(s->part[0].tone);
+    if (!lt) lt = lib_tone(lib.role[s->part[0].role]);
+    tone_t t = *lt, back;
+    const tone_t old = t;
+    uint16_t id;
+    char path[40], *js;
+    sprintf(path, "lib/t%03u", t.id);
+    pedal_at(300);
+    CHECK(!(s_ped_watch & PEDALS_STAGE), "not read while no sound uses one");
+    check_sound("a sound without pedals ignores them");
+    orl_fx(&t.st, 3)[2 + 1] = 90;
+    orl_fx(&t.st, 5)[0] = 1, orl_fx(&t.st, 5)[1] = FX_FILTER << 3 | 2, orl_fx(&t.st, 5)[2] = 40;
+
+    s_exp_a = EXP_WAH;
+    pedal_at(300);
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "wah"); run(1500);
+    CHECK(s_ped_watch & PEDALS_STAGE, "now they are read");
+    CHECK(orl_fx(&s_live, 5)[2] == 0, "starts where the pedal is, not at %d", orl_fx(&s_live, 5)[2]);
+    int msgs = s_param_msgs, sel = s_selects, steps = 0, last = 0;
+    for (int mv = 270; mv <= 2990; mv += 10) {
+        pedal_at(mv);
+        const int p = orl_fx(&s_live, 5)[2];
+        CHECK(p >= last && p - last <= 2, "smooth: %d after %d", p, last);
+        steps += p != last, last = p;
+    }
+    CHECK(last == 127 && steps > 100, "the whole way: %d, %d steps", last, steps);
+    CHECK(s_param_msgs - msgs == steps && s_selects == sel, "one message a step: %d for %d", s_param_msgs - msgs, steps);
+    CHECK(orl_fx(&s_live, 3)[3] == 90, "the volume stays");
+    pedal_at(1600);
+    msgs = s_param_msgs;
+    for (int i = 0; i < 50; i++) pedal_at(1600 + (i * 7 % 13) - 6);
+    CHECK(s_param_msgs == msgs, "still foot, no messages: %d", s_param_msgs - msgs);
+    orl_fx(&t.st, 5)[0] = 0;                                     // off, as a button does: the position goes on
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "off"); run(200);
+    pedal_at(2990);
+    CHECK(orl_fx(&s_live, 5)[0] == 0 && orl_fx(&s_live, 5)[2] == 127, "off, and at %d", orl_fx(&s_live, 5)[2]);
+    for (int i = 0; i < 3; i++) pedal_at(0);
+    CHECK(orl_fx(&s_live, 5)[2] == 127, "a crackle isn't unplugged");
+    for (int i = 0; i < 4; i++) pedal_at(0);
+    CHECK(orl_fx(&s_live, 5)[2] == 40, "unplugged: the sound's own, not %d", orl_fx(&s_live, 5)[2]);
+    check_edit("unplugged", &t);
+
+    t.st.b[ORL_ST_SPLIT] = 0;                                    // one path: the amps' Output
+    s_exp_a = EXP_VOLUME;
+    pedal_at(2990);
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "volume"); run(300);
+    CHECK(orl_fx(&s_live, 3)[3] == 90 && orl_fx(&s_live, 5)[2] == 40, "toe down: the sound's own");
+    check_edit("toe down", &t);
+    pedal_at(270);
+    CHECK(orl_fx(&s_live, 3)[3] == 0 && orl_fx(&s_live, 4)[3] == 0, "heel down: silent, both amps");
+    orl_fx(&t.st, 3)[2 + 1] = 80;                                // turned in the editor meanwhile
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "Output"); run(200);
+    CHECK(orl_fx(&s_live, 3)[3] == 0, "still silent");
+    CHECK(stage_edit_keep(NULL, &id) == ESP_OK, "saved"); run(5000);
+    CHECK(store_read_tone(path, &back) && back.exp[0] == EXP_VOLUME && orl_fx(&back.st, 3)[3] == 80, "on disk with its level, not the pedal's: %d", orl_fx(&back.st, 3)[3]);
+    js = stage_edit_get(t.id);
+    CHECK(js && strstr(js, "\"exp\":[1,0]"), "the page gets it");
+    free(js);
+
+    orl_state_t one = t.st;                                      // two paths: the mixer's levels, both at once
+    const uint8_t *level = s_live.b + ORL_ST_SPLIT + 3;
+    t.st.b[ORL_ST_SPLIT] = 1, t.st.b[ORL_ST_SPLIT + 3] = 96, t.st.b[ORL_ST_SPLIT + 4] = 48;
+    for (int b = 0; b < ORL_BLOCKS; b++) t.st.b[ORL_ST_LANES + b] = b == 3 ? 1 : b == 4 ? 2 : b < 3 ? 0 : 3;
+    pedal_at(270);
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "two paths"); run(1500);
+    CHECK(!level[0] && !level[1] && orl_fx(&s_live, 3)[3] == 80, "heel down: both levels, not the amp: %d %d %d", level[0], level[1], orl_fx(&s_live, 3)[3]);
+    int split = s_split_msgs, was = 0;
+    steps = 0, msgs = s_param_msgs;
+    for (int mv = 270; mv <= 2990; mv += 10) {
+        pedal_at(mv);
+        CHECK(level[0] >= was && level[0] - was <= 4 && abs(level[0] - 2 * level[1]) <= 1, "smooth, in balance: %d %d after %d", level[0], level[1], was);
+        steps += level[0] != was, was = level[0];
+    }
+    CHECK(level[0] == 96 && level[1] == 48 && steps > 50, "toe down: the sound's own: %d %d, %d steps", level[0], level[1], steps);
+    CHECK(s_param_msgs == msgs && s_split_msgs - split <= 2 * steps, "one message a step: %d for %d", s_split_msgs - split, steps);
+    check_edit("two paths, toe down", &t);
+    pedal_at(270);
+    split = s_split_msgs;                                        // a quick foot, read every 10 ms: a message every 20
+    int64_t began = esp_timer_get_time();
+    for (int i = 0; i <= 60; i++) stage_pedals((const uint16_t[]){ (uint16_t)(270 + i * 45), 700 }), run(10);
+    int most = (int)((esp_timer_get_time() - began) / 18000) + 1;
+    CHECK(s_split_msgs - split > 10 && s_split_msgs - split <= most, "%d messages, %d at most", s_split_msgs - split, most);
+    for (int i = 0; i < 3; i++) stage_pedals((const uint16_t[]){ 2970, 700 }), run(10);
+    CHECK(level[0] == 96 && level[1] == 48, "and it gets where the foot stops: %d %d", level[0], level[1]);
+    pedal_at(270);
+    split = s_split_msgs;
+    t.st.b[ORL_ST_SPLIT + 3] = 90;                               // turned in the editor with the heel down: never heard
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "level A"); run(200);
+    CHECK(!level[0] && !level[1] && s_split_msgs == split, "still silent, nothing sent");
+    pedal_at(2990);
+    CHECK(level[0] == 90, "its new level: %d", level[0]);
+    pedal_at(270);
+    stage_pedals(NULL); run(20);
+    CHECK(level[0] == 90 && level[1] == 48, "without the ADS1115: its own");
+    pedal_at(270);
+    t.st = one;
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "one path again"); run(1500);
+    CHECK(orl_fx(&s_live, 3)[3] == 0, "the amp again: %d", orl_fx(&s_live, 3)[3]);
+    stage_edit_end(); run(300);
+    press(4); run(800);
+    check_sound("a part whose sound has no pedal");
+    press(3); run(800);
+    CHECK(orl_fx(&s_live, 3)[3] == 0, "back in the swell with the heel down: silent, not %d", orl_fx(&s_live, 3)[3]);
+    pedal_at(2990);
+    check_sound("the swell with the toe down");
+    stage_pedals(NULL); run(20);
+    check_sound("without the ADS1115");
+
+    s_exp_a = -1;                                                // a page from before 3.35 doesn't take it away
+    CHECK(edit_send(t.id, &t, true) == ESP_OK && stage_edit_keep(NULL, &id) == ESP_OK, "saved by an older page"); run(5000);
+    CHECK(store_read_tone(path, &back) && back.exp[0] == EXP_VOLUME, "still there");
+    s_exp_a = 9;                                                 // nonsense: nothing
+    CHECK(edit_send(t.id, &old, true) == ESP_OK && stage_edit_keep(NULL, &id) == ESP_OK, "as it was"); run(5000);
+    CHECK(store_read_tone(path, &back) && !back.exp[0] && tone_key(&back, &back.st) == tone_key(&old, &old.st), "as it was on disk");
+    s_exp_a = -1;
+    stage_edit_end(); run(1500);
+    CHECK(!(s_ped_watch & PEDALS_STAGE), "nobody needs them any more");
+    check_sound("after the pedals");
+}
+
 static void own_tempos(void)
 {
     printf("== a sound's own tempo\n");
@@ -1808,6 +1943,7 @@ int main(int argc, char **argv)
         stage_where(&set, &pos);
         own_eqs();
         own_tempos();
+    pedals_in_a_sound();
         new_effects();
         stage_goto(set, pos); run(3000);
     }
@@ -1864,6 +2000,25 @@ int main(int argc, char **argv)
     CHECK(!s_light, "dark again");
     orl_tuner(false); run(100);                         // what any footswitch does (main.c), or the pedal's own
     CHECK(s_light, "a switch lights it");
+
+    printf("== expression pedals: the test page\n");
+    CHECK(!(s_ped_watch & PEDALS_PAGE), "not read outside the page");
+    s_ped_there = false;
+    tap_on("Menu"); tap_on("Expression pedals"); run(100);
+    CHECK(s_ped_watch & PEDALS_PAGE, "read while the page is open");
+    CHECK(find_text(lv_scr_act(), "doesn't answer"), "says that the ADS1115 is missing"); shot("34_pedals_missing");
+    s_ped_there = true; s_ped_mv[0] = 275; s_ped_mv[1] = 540; run(100);
+    CHECK(!find_text(lv_scr_act(), "doesn't answer"), "found later");
+    for (int i = 0; i <= 200; i++) { s_ped_mv[0] = 1650 - (int)(1375 * cos(i * 0.0471)); s_ped_mv[1] = 540 + i % 7 * 5; run(20); }
+    s_ped_mv[0] = 1650; run(60);
+    CHECK(find_text(lv_scr_act(), "50%"), "half way"); CHECK(find_text(lv_scr_act(), "1.65 V now"), "volts");
+    CHECK(find_text(lv_scr_act(), "lowest 0.27 V") && find_text(lv_scr_act(), "highest 3.02 V"), "the throw"); shot("35_pedals");
+    tap_on("Start again"); run(60);
+    CHECK(find_text(lv_scr_act(), "lowest 1.65 V"), "forgotten");
+    tap_on("Close"); run(60);
+    CHECK(!(s_ped_watch & PEDALS_PAGE), "no more reading once closed");
+    tap_on("Menu"); tap_on("Expression pedals"); run(60); tap_on("Close"); tap_on("Menu"); tap_on("Volume and EQ"); run(60);
+    CHECK(!(s_ped_watch & PEDALS_PAGE), "nor on another page"); tap_on("Close"); run(60);
 
     printf("== WiFi page, and changes from the web page\n");
     tap_on("Menu"); tap_on("WiFi and web"); shot("23_wifi_off");

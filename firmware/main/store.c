@@ -192,9 +192,11 @@ typedef struct {
     char         name[TONE_NAME_MAX];
     uint8_t      st[ORL_ST_FXX];
     uint16_t     bpm_x10;
+    uint8_t      exp[EXP_PEDALS];
     tone_asset_t asset[ORL_KINDS];
 } tone_v2_t;
-// The tempo sits in what was padding: the files are as long as before 3.19, and older versions read them too
+// The tempo and the pedals sit in what was padding: the files are as long as before 3.19, and older versions read them
+// too. The oldest form has no room for the pedals.
 _Static_assert(offsetof(tone_v1_t, asset) == 304 && offsetof(tone_v2_t, asset) == 728 && offsetof(tone_t, asset) == 800,
                "the sound files' layout");
 
@@ -223,12 +225,13 @@ esp_err_t store_write_tone(const tone_t *t, uint8_t *const data[ORL_KINDS])
     // In the oldest form that loses nothing, so older versions of the controller can read it too.
     tone_v1_t v1;
     tone_v2_t v2;
-    if (only(t, ORL_STATE_LEN)) {
+    if (only(t, ORL_STATE_LEN) && !t->exp[0] && !t->exp[1]) {
         COPY_TONE(&v1, v1.st, t, t->st.b);
         return write_checked(path, TONE_V1, &v1, sizeof(v1));
     }
     if (only(t, ORL_ST_FXX)) {
         COPY_TONE(&v2, v2.st, t, t->st.b);
+        memcpy(v2.exp, t->exp, sizeof(v2.exp));
         return write_checked(path, TONE_V2, &v2, sizeof(v2));
     }
     return write_checked(path, TONE_MAGIC, t, sizeof(*t));
@@ -245,10 +248,12 @@ bool store_read_tone(const char *path, tone_t *t)
         tone_v2_t v2;
         if (!read_checked(path, TONE_V2, &v2, sizeof(v2))) return false;
         COPY_TONE(t, t->st.b, &v2, v2.st);
+        memcpy(t->exp, v2.exp, sizeof(t->exp));
     } else if (!read_checked(path, TONE_MAGIC, t, sizeof(*t))) {
         return false;
     }
     if (!TONE_BPM_OK(t->bpm_x10)) t->bpm_x10 = 0;
+    for (int i = 0; i < EXP_PEDALS; i++) if (t->exp[i] >= EXP_JOBS) t->exp[i] = EXP_NOTHING;
     tone_knobs_in(&t->st);
     orl_lib_layout(&t->st);                      // saved before 3.7
     return true;

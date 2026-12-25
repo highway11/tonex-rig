@@ -33,4 +33,5 @@ void page_part(void);                            // the sounds in the part playi
 void page_block(int block);                      // one of them
 void page_master(void);
 void page_wifi(void);
+void page_pedals(void);                          // a test: what the expression pedals send
 void pages_refresh(const stage_view_t *v);       // every screen refresh

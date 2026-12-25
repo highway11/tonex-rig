@@ -748,6 +748,6 @@ function viewDesk() {
       h('div', {className: 'grow'}, soundTitle(t), s && h('span', {className: 'small'}, `${s.parts[from.part]?.name}, ${s.name}`)), tempoRow()),
     barBox,
     ed.own && h('p', {}, 'Includes the settings this part had of its own.'),
-    h('div', {className: 'row paths'}, pathsPicker(), h('span', {className: 'small'}, 'Drag a tile to move it, click it for its settings'), h('span', {className: 'grow'}), meterSwitch()),
+    h('div', {className: 'row paths'}, pathsPicker(), h('span', {className: 'small'}, 'Drag a tile to move it, click it for its settings'), pedalRow(), h('span', {className: 'grow'}), meterSwitch()),
     h('div', {className: 'work'}, flow(), levelsBox(), detail())];
 }

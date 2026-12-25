@@ -25,6 +25,7 @@ esp_err_t stage_start(void);     // after store_start and orl_session_init
 void stage_view(stage_view_t *out);
 
 void stage_button(int box, bool down);
+void stage_pedals(const uint16_t *mv);          // the expression pedals' readings; NULL = none
 void stage_step(int by);                        // previous / next in the setlist
 void stage_goto(int set, int pos);              // set -1 = all songs
 void stage_where(int *set, int *pos);

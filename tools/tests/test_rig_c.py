@@ -40,7 +40,7 @@ class ToneAsset(ct.Structure):
 
 
 class Tone(ct.Structure):
-    _fields_ = [("id", ct.c_uint16), ("name", ct.c_char * 24), ("st", State), ("bpm_x10", ct.c_uint16), ("asset", ToneAsset * 4)]
+    _fields_ = [("id", ct.c_uint16), ("name", ct.c_char * 24), ("st", State), ("bpm_x10", ct.c_uint16), ("exp", U8 * 2), ("asset", ToneAsset * 4)]
 
 
 class Master(ct.Structure):
@@ -1309,3 +1309,55 @@ def test_bundle(lib):
     assert check(pb.pack([(0x20220000 + 64 * i, bytes(64)) for i in range(9)], 0x20220000, "x"))
     long = pb.pack([(0x20220000, bytes(64))], 0x20220000, "y" * 100)
     assert check(long) is None and b.label == b"y" * 47
+
+
+def test_expression_pedals(lib):
+    assert [lib.exp_position(mv, -1) for mv in (0, 149, 200, 270, 300, 1600, 2900, 2990, 3300)] == [-1, -1, 0, 0, 0, 64, 127, 127, 127]
+    assert lib.exp_position(100, 50) == -1
+    step = 2600 / 127
+    for was in range(128):                                   # noise leaves it, a real move doesn't, and both ends are reached
+        at = 300 + was * step
+        assert all(lib.exp_position(int(at + d), was) == was for d in (-10, 0, 10))
+        assert was == 127 or lib.exp_position(int(at + step) + 1, was) == was + 1
+    r = random.Random(3)
+    for mv in range(270, 2991):                              # a foot that rests anywhere, read with noise: one position
+        at = lib.exp_position(mv, -1)
+        seen = {at := lib.exp_position(mv + r.randrange(-9, 10), at) for _ in range(60)}
+        assert len(seen) <= 2 and len({at := lib.exp_position(mv + r.randrange(-9, 10), at) for _ in range(60)}) == 1, mv
+    assert lib.exp_position(300, 1) == 0 and lib.exp_position(2900, 126) == 127
+    st, v = State(), U8()
+    fx = lambda b, *x: st.b.__setitem__(slice(18 + b * 6, 18 + b * 6 + len(x)), x)
+    fx(3, 1, 0, 64, 90, 127), fx(4, 1, 0, 64, 50, 127), fx(5, 0, 5 << 3 | 2, 40), fx(6, 1, 5 << 3 | 1, 41)
+
+    def move(b, exp, at):
+        return lib.tone_exp(ct.byref(st), (U8 * 2)(*exp), (ct.c_int * 2)(*at), b, ct.byref(v)), v.value
+
+    assert move(5, (2, 0), (100, 9)) == (0, 100) and move(5, (0, 2), (100, 9)) == (0, 9)
+    assert move(5, (2, 0), (-1, 9)) == (0, 40) and move(5, (1, 0), (100, 9)) == (0, 40)      # not there; moves something else
+    assert [move(3, (1, 0), (p, -1))[1] for p in (0, 64, 127)] == [0, 23, 90] and move(4, (1, 0), (127, 0)) == (1, 50)
+    assert [move(3, (job, 0), (64, -1))[1] for job in (1, 3, 4, 2, 0)] == [23, 45, 12, 90, 90]     # -12, -6, -18 dB; not the volume
+    assert move(3, (1, 1), (127, 0)) == (1, 0)
+    assert all(move(b, (1, 2), (5, 5))[0] == -1 for b in range(14) if b not in (3, 4, 5))   # 6: another filter
+
+    def levels(exp, at):
+        out = (U8 * 2)()
+        lib.tone_exp_levels(ct.byref(st), (U8 * 2)(*exp), (ct.c_int * 2)(*at), out)
+        return list(out)
+
+    # two paths: the mixer's levels instead, unless a delay, reverb or freeze is in one of them
+    lib.tone_exp_mixer.restype = ct.c_bool
+    st.b[119], st.b[120] = 96, 48
+    assert not lib.tone_exp_mixer(ct.byref(st)) and levels((1, 0), (0, 0)) == [96, 48]
+    st.b[116], st.b[102 + 3], st.b[102 + 4], st.b[102 + 5] = 1, 1, 2, 2
+    assert lib.tone_exp_mixer(ct.byref(st)) and move(3, (1, 0), (0, 0)) == (1, 90)
+    assert [levels((1, 0), (p, 0)) for p in (0, 64, 127, -1)] == [[0, 0], [24, 12], [96, 48], [96, 48]]
+    assert levels((2, 0), (0, 0)) == [96, 48] and levels((3, 4), (64, 127)) == [48, 24] and move(5, (2, 0), (100, 9)) == (0, 100)
+    for job in (1, 3, 4):                                    # never back, and the paths stay in balance
+        seen = [levels((job, 0), (p, 0)) for p in range(128)]
+        assert seen == sorted(seen) and all(abs(a - 2 * b) <= 1 for a, b in seen)
+    for cat in (9, 10, 12):
+        fx(7, 0, cat << 3)
+        for lane, mixer in enumerate((True, False, False, True)):
+            st.b[102 + 7] = lane
+            assert lib.tone_exp_mixer(ct.byref(st)) == mixer
+            assert (levels((1, 0), (0, 0)), move(3, (1, 0), (0, 0))[1]) == (([0, 0], 90) if mixer else ([96, 48], 0))

@@ -421,6 +421,7 @@ static void on_menu_item(lv_event_t *e)
         break;
     case 7: page_part(); break;
     case 8: page_wifi(); break;
+    case 9: page_pedals(); break;
     default:
         foot_learn(true);
         ui_close();
@@ -442,6 +443,7 @@ static void on_menu(lv_event_t *e)
     ui_item(LV_SYMBOL_BELL "  Tuner", false, on_menu_item, 6);
     ui_item(LV_SYMBOL_AUDIO "  Sounds", false, on_menu_item, 2);
     ui_item(LV_SYMBOL_WIFI "  WiFi and web page", false, on_menu_item, 8);
+    ui_item(LV_SYMBOL_UP "  Expression pedals: test", false, on_menu_item, 9);
     ui_item(LV_SYMBOL_SETTINGS "  Learn footswitches", false, on_menu_item, 3);
     ui_item(LV_SYMBOL_USB "  Update from a PC", false, on_menu_item, 4);
 }

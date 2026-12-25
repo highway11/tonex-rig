@@ -8,7 +8,7 @@
 #include "orl_session.h"
 #include "ui_parts.h"
 
-static enum { NO_PAGE, PART, BLOCK, MASTER, WIFI } s_page;
+static enum { NO_PAGE, PART, BLOCK, MASTER, WIFI, PEDALS } s_page;
 static lv_obj_t *s_on;                   // the panel s_page belongs to
 static int s_block;
 static bool s_unsaved;                   // what the open page shows
@@ -25,6 +25,7 @@ static void opened(int page)
     s_on = ui_open();
     s_where = v.where;
     s_unsaved = v.unsaved;
+    if (page != PEDALS) board_pedals_watch(PEDALS_PAGE, false);
 }
 
 // ---- a slider with its name and value
@@ -331,6 +332,83 @@ void page_wifi(void)
     }
 }
 
+// ---- expression pedals: a test of the wiring and the throw
+
+#define P_TOP_MV 3300                    // the supply, so the bar's full width
+#define P_POINTS 250                     // the curve: 20 ms each, 5 s
+
+static struct { lv_obj_t *bar, *percent, *volts; lv_chart_series_t *line; int lo, hi; } s_ped[BOARD_PEDALS];
+static lv_obj_t *s_curve, *s_ped_note;
+
+static void pedals_forget(void) { for (int i = 0; i < BOARD_PEDALS; i++) s_ped[i].lo = P_TOP_MV * 2, s_ped[i].hi = 0; }
+
+static void on_again(lv_event_t *e)
+{
+    (void)e;
+    pedals_forget();
+}
+
+void page_pedals(void)
+{
+    static const uint32_t COLOR[BOARD_PEDALS] = { 0x33D17A, 0xB98CFF };
+    lv_obj_t *p = ui_panel("Expression pedals: test");
+    opened(PEDALS);
+    pedals_forget();
+    s_curve = lv_chart_create(p);
+    lv_obj_set_size(s_curve, LCD_W - 40, 140);
+    lv_obj_set_pos(s_curve, 20, 256);
+    lv_obj_set_style_bg_color(s_curve, lv_color_hex(C_DIM), 0);
+    lv_obj_set_style_border_width(s_curve, 0, 0);
+    lv_obj_set_style_line_color(s_curve, lv_color_hex(C_OFF), LV_PART_MAIN);
+    lv_obj_set_style_size(s_curve, 0, LV_PART_INDICATOR);       // a line without dots
+    lv_obj_clear_flag(s_curve, LV_OBJ_FLAG_CLICKABLE);
+    lv_chart_set_range(s_curve, LV_CHART_AXIS_PRIMARY_Y, 0, P_TOP_MV);
+    lv_chart_set_point_count(s_curve, P_POINTS);
+    for (int i = 0; i < BOARD_PEDALS; i++) {
+        const int y = 84 + 84 * i;
+        lv_label_set_text_fmt(ui_label(p, &lv_font_montserrat_28, COLOR[i], LV_ALIGN_TOP_LEFT, 20, y, 0), "Pedal %c", 'A' + i);
+        s_ped[i].bar = lv_bar_create(p);
+        lv_obj_set_size(s_ped[i].bar, 490, 28);
+        lv_obj_set_pos(s_ped[i].bar, 160, y + 3);
+        lv_obj_set_style_bg_color(s_ped[i].bar, lv_color_hex(C_OFF), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(s_ped[i].bar, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(s_ped[i].bar, lv_color_hex(COLOR[i]), LV_PART_INDICATOR);
+        lv_obj_set_style_radius(s_ped[i].bar, 4, LV_PART_MAIN);
+        lv_obj_set_style_radius(s_ped[i].bar, 0, LV_PART_INDICATOR);
+        lv_bar_set_range(s_ped[i].bar, 0, P_TOP_MV);
+        s_ped[i].percent = ui_label(p, &lv_font_montserrat_28, C_TEXT, LV_ALIGN_TOP_RIGHT, -20, y, 0);
+        s_ped[i].volts = ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_TOP_LEFT, 160, y + 40, 0);
+        s_ped[i].line = lv_chart_add_series(s_curve, lv_color_hex(COLOR[i]), LV_CHART_AXIS_PRIMARY_Y);
+    }
+    lv_obj_set_width(ui_button(p, LV_SYMBOL_REFRESH "  Start again", LV_ALIGN_BOTTOM_LEFT, 12, -10, on_again, 0, NULL), 170);
+    s_ped_note = ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_BOTTOM_LEFT, 200, -16, 0);
+    board_pedals_watch(PEDALS_PAGE, true);
+}
+
+static void pedals_refresh(void)
+{
+    uint16_t mv[BOARD_PEDALS];
+    const bool ok = board_pedals(mv);
+    static const char *const NOTE[] = { "The ADS1115 doesn't answer. Switch off, then check\nVDD, GND, SCL and SDA, and that ADDR goes to GND.",
+                                        "Move a pedal all the way both ways, slowly.\nAn unconnected input shows random numbers." };
+    if (strcmp(lv_label_get_text(s_ped_note), NOTE[ok]) != 0) lv_label_set_text_static(s_ped_note, NOTE[ok]);
+    for (int i = 0; i < BOARD_PEDALS; i++) {
+        if (!ok) {
+            lv_bar_set_value(s_ped[i].bar, 0, LV_ANIM_OFF);
+            lv_label_set_text(s_ped[i].percent, "-");
+            lv_label_set_text(s_ped[i].volts, "");
+            continue;
+        }
+        const int v = mv[i], lo = s_ped[i].lo = LV_MIN(s_ped[i].lo, v), hi = s_ped[i].hi = LV_MAX(s_ped[i].hi, v);
+        lv_bar_set_value(s_ped[i].bar, v, LV_ANIM_OFF);
+        lv_chart_set_next_value(s_curve, s_ped[i].line, v);
+        if (hi - lo < 200) lv_label_set_text(s_ped[i].percent, "-");      // not moved yet
+        else lv_label_set_text_fmt(s_ped[i].percent, "%d%%", ((v - lo) * 100 + (hi - lo) / 2) / (hi - lo));
+        lv_label_set_text_fmt(s_ped[i].volts, "%d.%02d V now      lowest %d.%02d V      highest %d.%02d V", v / 1000, v % 1000 / 10,
+                              lo / 1000, lo % 1000 / 10, hi / 1000, hi % 1000 / 10);
+    }
+}
+
 // ---- tuner: shows while the pedal's tuner is on, whoever started it
 
 extern const lv_img_dsc_t *const NOTE_GLYPH[7], *const NOTE_SHARP;
@@ -442,6 +520,11 @@ void pages_refresh(const stage_view_t *v)
     if (s_page == NO_PAGE) return;
     if (ui_open() != s_on) {
         s_page = NO_PAGE;
+        board_pedals_watch(PEDALS_PAGE, false);
+        return;
+    }
+    if (s_page == PEDALS) {
+        pedals_refresh();
         return;
     }
     const bool touched = lv_indev_get_next(NULL) && lv_indev_get_next(NULL)->proc.state == LV_INDEV_STATE_PRESSED;

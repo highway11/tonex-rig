@@ -28,3 +28,12 @@ void board_download_mode(void);
 typedef void (*board_switch_cb_t)(uint8_t pin, bool pressed);
 esp_err_t board_switches_start(board_switch_cb_t cb);
 bool board_switches_ok(void);
+
+// Expression pedals, on an ADS1115. Read only while someone watches: the test page, or the stage when a sound uses one.
+#define BOARD_PEDALS 2
+typedef enum { PEDALS_PAGE = 1, PEDALS_STAGE = 2 } board_pedals_who_t;
+void board_pedals_watch(board_pedals_who_t who, bool on);       // also before the start
+// `cb` runs in the pedals' task with the readings every 10 ms, and with NULL when the ADS1115 doesn't answer or nobody watches.
+typedef void (*board_pedals_cb_t)(const uint16_t *mv);
+esp_err_t board_pedals_start(board_pedals_cb_t cb);
+bool board_pedals(uint16_t mv[BOARD_PEDALS]);      // the last readings; false = the ADS1115 doesn't answer
