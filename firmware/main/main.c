@@ -40,6 +40,10 @@ static void on_switch(uint8_t pin, bool pressed)     // the switch task
         return;
     }
     int n = foot_number(pin);
+    if (stage_swapping()) {
+        if (pressed) stage_swap_press(n);
+        return;
+    }
     if (n == FOOT_PREV || n == FOOT_NEXT) ui_nav(n == FOOT_NEXT, pressed);
     else if (n >= 0) stage_button(n, pressed);
 }

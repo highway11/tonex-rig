@@ -14,7 +14,7 @@
 #define TITLE_W 600
 
 static lv_obj_t *s_note, *s_pos, *s_title, *s_bpm, *s_beat, *s_next, *s_box[SONG_BUTTONS], *s_label[SONG_BUTTONS],
-    *s_sub[SONG_BUTTONS], *s_edit_btn, *s_edit_label, *s_panel, *s_list;
+    *s_sub[SONG_BUTTONS], *s_edit_btn, *s_edit_label, *s_menu_label, *s_panel, *s_list;
 static bool s_edit;
 static bool s_force;                    // redraw although nothing changed
 static int s_edit_box;
@@ -422,6 +422,11 @@ static void on_menu_item(lv_event_t *e)
     case 7: page_part(); break;
     case 8: page_wifi(); break;
     case 9: page_pedals(); break;
+    case 10: page_swap(); break;
+    case 11:
+        foot_learn_extra();
+        ui_close();
+        break;
     default:
         foot_learn(true);
         ui_close();
@@ -431,7 +436,7 @@ static void on_menu_item(lv_event_t *e)
 static void on_menu(lv_event_t *e)
 {
     (void)e;
-    if (foot_learning()) {               // the button reads "Cancel" then
+    if (foot_learning()) {               // the button reads "Cancel" or "Done" then
         foot_learn(false);
         return;
     }
@@ -444,7 +449,9 @@ static void on_menu(lv_event_t *e)
     ui_item(LV_SYMBOL_AUDIO "  Sounds", false, on_menu_item, 2);
     ui_item(LV_SYMBOL_WIFI "  WiFi and web page", false, on_menu_item, 8);
     ui_item(LV_SYMBOL_UP "  Expression pedals: test", false, on_menu_item, 9);
+    ui_item(LV_SYMBOL_SHUFFLE "  Effect swaps: test", false, on_menu_item, 10);
     ui_item(LV_SYMBOL_SETTINGS "  Learn footswitches", false, on_menu_item, 3);
+    ui_item(LV_SYMBOL_PLUS "  Learn the two extra footswitches", false, on_menu_item, 11);
     ui_item(LV_SYMBOL_USB "  Update from a PC", false, on_menu_item, 4);
 }
 
@@ -545,6 +552,7 @@ static void refresh(lv_timer_t *timer)
         if (all || memcmp(&v.box[i], &old.box[i], sizeof(v.box[i])) != 0) draw_box(i, &v.box[i]);
     }
     if (all) {
+        lv_label_set_text(s_menu_label, !learn ? LV_SYMBOL_LIST "  Menu" : foot_learn_done() ? LV_SYMBOL_OK "  Done" : LV_SYMBOL_CLOSE "  Cancel");
         lv_label_set_text(s_edit_label, s_edit ? LV_SYMBOL_OK "  Done" : LV_SYMBOL_EDIT "  Edit");
         lv_obj_set_style_bg_color(s_edit_btn, lv_color_hex(s_edit ? C_WAIT : C_OFF), 0);
     }
@@ -585,7 +593,7 @@ void ui_build(void)
         lv_obj_set_height(s_sub[i], 24);
     }
 
-    ui_button(scr, LV_SYMBOL_LIST "  Menu", LV_ALIGN_BOTTOM_LEFT, 12, -10, on_menu, 0, NULL);
+    ui_button(scr, LV_SYMBOL_LIST "  Menu", LV_ALIGN_BOTTOM_LEFT, 12, -10, on_menu, 0, &s_menu_label);
     s_next = ui_label(scr, &lv_font_montserrat_28, C_SOFT, LV_ALIGN_BOTTOM_MID, 0, -24, 500);
     lv_obj_set_height(s_next, 34);
     lv_obj_set_style_text_align(s_next, LV_TEXT_ALIGN_CENTER, 0);

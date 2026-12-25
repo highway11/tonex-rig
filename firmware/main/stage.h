@@ -63,6 +63,20 @@ void stage_tweak_end(keep_t how);
 void stage_part_reset(void);                                 // drop the part's own settings
 int  stage_box_block(int box);                               // the effect a button switches; -1 = none
 
+// A listening test for Jam mode: effects put into the sound playing at a press, instead of loading another preset.
+// Starts from the amps, gate and EQs of the part playing, its other effects off. Any part or song change ends it.
+#define SWAP_TILES 10            // numbered as the footswitches (foot.h): 0-7 effects, 8 all off, 9 how many blocks they share
+typedef struct {
+    bool on;                     // the test is running
+    int  blocks, most;           // that the effects share, and there are
+    struct { char name[24]; uint8_t cat; bool on; int8_t block; } tile[SWAP_TILES - 2];      // block -1: not loaded
+} stage_swap_t;
+bool stage_swap_start(void);     // false = no part is playing yet
+void stage_swap_end(void);       // back to the part
+void stage_swap_press(int tile);
+bool stage_swapping(void);
+void stage_swap_view(stage_swap_t *out);
+
 // The master EQ on everything. Kept over a restart.
 // Switched off it plays as if flat, so the settings stay to compare.
 void stage_master(master_eq_t *eq, bool *fits, bool *on);    // fits: the part playing has room for it

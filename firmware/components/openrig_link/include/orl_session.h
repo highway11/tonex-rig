@@ -44,6 +44,11 @@ esp_err_t orl_select(uint8_t slot);
 // Changes to what is playing now, forgotten at the next orl_select. Safe from any task.
 esp_err_t orl_block_on(uint8_t block, bool on);
 esp_err_t orl_block_param(uint8_t block, uint8_t index, uint8_t value);
+// Another effect in a block (not 3, 4, 12, 13: the amps and cabs). It keeps the four settings of the old one, and
+// loses the further ones (ORL_ST_EXT_P) when it is of another category: send them after it.
+esp_err_t orl_block_type(uint8_t block, uint8_t model);
+esp_err_t orl_order(const uint8_t order[ORL_BLOCKS]);
+esp_err_t orl_lanes(const uint8_t split[9], const uint8_t lanes[ORL_BLOCKS]);
 // orl_state_msg's message i (1, 3, 6 or 7) of `s`, for the preset playing.
 esp_err_t orl_live_settings(const orl_state_t *s, int i);
 // 1.3.68 and later: the low and high cut of one EQ block other than 5 (as ORL_ST_CUT_*)

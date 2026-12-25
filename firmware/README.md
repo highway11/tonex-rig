@@ -25,6 +25,11 @@ brings its own back.
   firmware before 1.4.16 doesn't glide between the steps: there a moving wah or volume clicks.
 - **Twin Echo**, OpenRig 1.6.2's delay, needs pedal firmware 1.4.16 (or a test build that says it has it). Any other
   pedal gets the Modulated Delay instead.
+- **Ten footswitches** (from 3.38): two extra ones on any free SX1509 input, for the coming Jam mode; they do nothing in
+  songs yet. Teach them with **Menu > Learn the two extra footswitches**, which leaves the other eight as they are. A board
+  with eight is done after eight: press **Done**.
+- **Menu > Effect swaps: test** (from 3.38) is a listening test for Jam mode: eight effects on the footswitches, put into the
+  blocks of the sound playing at the press, without loading a preset. Closing it brings the part back.
 - **Hold a button on the screen** to adjust that part or effect with sliders. You hear it at once; it
   is kept only when you choose this part, the whole song, or everywhere the sound is used.
 - **Menu**: setlists, songs, volume and EQ, tuner, sounds (copy the pedal's presets here), footswitch

@@ -8,7 +8,7 @@
 #include "orl_session.h"
 #include "ui_parts.h"
 
-static enum { NO_PAGE, PART, BLOCK, MASTER, WIFI, PEDALS } s_page;
+static enum { NO_PAGE, PART, BLOCK, MASTER, WIFI, PEDALS, SWAP } s_page;
 static lv_obj_t *s_on;                   // the panel s_page belongs to
 static int s_block;
 static bool s_unsaved;                   // what the open page shows
@@ -409,6 +409,86 @@ static void pedals_refresh(void)
     }
 }
 
+// ---- the effect swap test: a tile for each footswitch, as they lie on the floor
+
+static struct { lv_obj_t *box, *name, *sub; } s_tile[SWAP_TILES];
+static lv_obj_t *s_swap_cpu;
+static stage_swap_t s_swap_was;
+
+static uint32_t cat_color(uint8_t cat)
+{
+    static const uint32_t C[] = { 0x9AA5B1, 0x9AA5B1, 0x2EC4B6, 0xF5A524, 0x8B9DFF, 0x7ED957, 0xB46CFF, 0xD36CFF, 0xFF6FB5, 0x2FA8FF, 0x5B7CFF,
+                                  0xD8B26E, 0x9EE7FF, 0xFF7A45, 0xFF5C8A, 0x5FD0E8 };
+    return C[cat < sizeof(C) / sizeof(C[0]) ? cat : 0];
+}
+
+static void on_tile(lv_event_t *e) { stage_swap_press(DATA(e)); }
+
+static void tiles_draw(const stage_swap_t *v)
+{
+    for (int i = 0; i < SWAP_TILES - 2; i++) {
+        const bool on = v->tile[i].on, there = v->tile[i].block >= 0;
+        lv_obj_set_style_bg_color(s_tile[i].box, lv_color_hex(on ? cat_color(v->tile[i].cat) : there ? C_OFF : C_DIM), 0);
+        lv_obj_set_style_text_color(s_tile[i].name, lv_color_hex(on ? 0 : there ? C_TEXT : C_FAINT), 0);
+        lv_obj_set_style_text_color(s_tile[i].sub, lv_color_hex(on ? 0 : C_SOFT), 0);
+        lv_label_set_text(s_tile[i].name, v->tile[i].name);
+        if (there) lv_label_set_text_fmt(s_tile[i].sub, "%s, block %d", on ? "ON" : "off", v->tile[i].block + 1);
+        else lv_label_set_text(s_tile[i].sub, "not loaded");
+    }
+    lv_label_set_text(s_tile[8].name, "All off");       // not _static: LVGL writes dots into the text of a label with a width
+    lv_label_set_text(s_tile[9].name, "Blocks");
+    lv_label_set_text_fmt(s_tile[9].sub, "%d of %d shared", v->blocks, v->most);
+}
+
+void page_swap(void)
+{
+    if (!stage_swap_start()) {
+        lv_obj_t *l = ui_label(ui_panel("Effect swaps: test"), &lv_font_montserrat_28, C_SOFT, LV_ALIGN_CENTER, 0, 0, 0);
+        lv_label_set_text_static(l, "Play a song part first, then open this again.");
+        return;
+    }
+    lv_obj_t *p = ui_panel("Effect swaps: test");
+    opened(SWAP);
+    for (int i = 0; i < SWAP_TILES; i++) {
+        static const uint8_t COL[SWAP_TILES] = { 0, 1, 2, 0, 1, 2, 3, 3, 2, 3 }, ROW[SWAP_TILES] = { 1, 1, 1, 2, 2, 2, 1, 2, 0, 0 };
+        lv_obj_t *b = s_tile[i].box = lv_obj_create(p);
+        lv_obj_set_size(b, 190, 126);
+        lv_obj_set_pos(b, 8 + 198 * COL[i], 76 + 134 * ROW[i]);
+        lv_obj_set_style_bg_color(b, lv_color_hex(C_OFF), 0);
+        lv_obj_set_style_border_width(b, 0, 0);
+        lv_obj_set_style_radius(b, 6, 0);
+        lv_obj_set_style_pad_all(b, 12, 0);
+        lv_obj_clear_flag(b, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_event_cb(b, on_tile, LV_EVENT_PRESSED, (void *)(intptr_t)i);
+        s_tile[i].name = ui_label(b, &lv_font_montserrat_28, C_TEXT, LV_ALIGN_TOP_LEFT, 0, 8, 170);
+        lv_obj_set_height(s_tile[i].name, 34);
+        s_tile[i].sub = ui_label(b, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_BOTTOM_LEFT, 0, 0, 170);
+    }
+    lv_label_set_text_static(ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_TOP_LEFT, 16, 82, 0),
+                             "Your amps, gate and EQs only.\nHold a chord and press switches.");
+    s_swap_cpu = ui_label(p, &lv_font_montserrat_28, C_TEXT, LV_ALIGN_TOP_LEFT, 16, 158, 0);
+    stage_swap_view(&s_swap_was);
+    tiles_draw(&s_swap_was);
+}
+
+static void swap_refresh(void)
+{
+    stage_swap_t v;
+    orl_status_t st;
+    static int cpu;
+    stage_swap_view(&v);
+    if (!v.on) {                         // a part change from the web page, or the pedal went away
+        stage_swap_end();
+        s_page = NO_PAGE;
+        ui_close();
+        return;
+    }
+    orl_get_status(&st);
+    if (cpu != st.ping.cpu || !lv_label_get_text(s_swap_cpu)[0]) lv_label_set_text_fmt(s_swap_cpu, "CPU %d%%", cpu = st.ping.cpu);
+    if (memcmp(&v, &s_swap_was, sizeof(v)) != 0) tiles_draw(&v);
+    s_swap_was = v;
+}
+
 // ---- tuner: shows while the pedal's tuner is on, whoever started it
 
 extern const lv_img_dsc_t *const NOTE_GLYPH[7], *const NOTE_SHARP;
@@ -519,12 +599,17 @@ void pages_refresh(const stage_view_t *v)
     tuner_refresh();
     if (s_page == NO_PAGE) return;
     if (ui_open() != s_on) {
+        if (s_page == SWAP) stage_swap_end();
         s_page = NO_PAGE;
         board_pedals_watch(PEDALS_PAGE, false);
         return;
     }
     if (s_page == PEDALS) {
         pedals_refresh();
+        return;
+    }
+    if (s_page == SWAP) {
+        swap_refresh();
         return;
     }
     const bool touched = lv_indev_get_next(NULL) && lv_indev_get_next(NULL)->proc.state == LV_INDEV_STATE_PRESSED;

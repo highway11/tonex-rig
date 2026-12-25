@@ -317,6 +317,16 @@ esp_err_t orl_block_param(uint8_t block, uint8_t index, uint8_t value)
     return live(0x30, (const uint8_t[]){ block, index, value }, 3);
 }
 
+esp_err_t orl_block_type(uint8_t block, uint8_t model) { return live(0x37, (const uint8_t[]){ block, model }, 2); }
+esp_err_t orl_order(const uint8_t order[ORL_BLOCKS]) { return live(0x32, order, ORL_BLOCKS); }
+esp_err_t orl_lanes(const uint8_t split[9], const uint8_t lanes[ORL_BLOCKS])
+{
+    uint8_t p[9 + ORL_BLOCKS];
+    memcpy(p, split, 9);
+    memcpy(p + 9, lanes, ORL_BLOCKS);
+    return live(0x38, p, sizeof(p));
+}
+
 esp_err_t orl_split(const uint8_t split[9]) { return live(0x38, split, 9); }
 
 esp_err_t orl_live_settings(const orl_state_t *s, int i)

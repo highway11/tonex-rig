@@ -83,7 +83,18 @@ bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint32_t sound
 
     // Changes to the sound being played
     if (ONE_OF(cmd, 0x18, 0x27, 0x30, 0x31)) return level >= ORL_LIVE;
-    if (cmd == 0x38) return level >= ORL_LIVE && n == 9;                               // split, without the lanes
+    // The split, also with each block's lane; the chain's order; another effect in a block (0x37, without the
+    // pedal's own rules and memory of 0x18). All RAM only (dsp_set_split_cfg, dsp_set_chain_order, dsp_set_fx_model).
+    if (cmd == 0x38) {
+        for (size_t i = 9; i < n; i++) if (p[i] > 3) return false;
+        return level >= ORL_LIVE && (n == 9 || n == 9 + ORL_BLOCKS);
+    }
+    if (cmd == 0x32) {
+        uint32_t seen = 0;
+        for (size_t i = 0; i < n; i++) seen |= p[i] < ORL_BLOCKS ? 1u << p[i] : 0;
+        return level >= ORL_LIVE && n == ORL_BLOCKS && seen == (1u << ORL_BLOCKS) - 1;
+    }
+    if (cmd == 0x37) return level >= ORL_LIVE && n == 2 && p[0] < 12 && p[0] != 3 && p[0] != 4;     // not the amps and cabs
     // Others persist (29, Trails: RAM only). So do 42 and 43, the output limiter, when the pedal runs from its flash:
     // the one exception, which the user chose. It rewrites the pedal's settings, never its presets (persist_save_header_settings).
     if (cmd == 0x26) return level >= ORL_LIVE && n == 2 && ONE_OF(p[0], 18, 23, 29, 30, ORL_P_LIMITER, ORL_P_CEILING);

@@ -80,6 +80,11 @@ def lib(tmp_path_factory):
               "orl_band_eq", "orl_eq_cut", "orl_is_eq", "orl_parse_fxx", "orl_parse_ping", "tone_new_fx", "tone_follows_tempo"):
         getattr(lib, f).restype = ct.c_bool
     lib.orl_category.restype = ct.c_uint8
+    lib.jam_free.restype = ct.c_uint16
+    lib.jam_free.argtypes = [ct.c_void_p, ct.c_int]
+    lib.jam_pick.argtypes = [ct.c_void_p, ct.c_void_p, ct.c_uint16, ct.c_void_p]
+    lib.jam_put.argtypes = [ct.c_void_p, ct.c_int, ct.c_void_p, ct.c_bool]
+    lib.jam_put.restype = lib.jam_empty.restype = None
     lib.fx_model_name.restype = lib.fx_category_name.restype = lib.fx_param_name.restype = ct.c_char_p
     lib.tone_base.restype = ct.c_uint64
     lib.master_band_db.restype = lib.master_band_hz.restype = ct.c_float
@@ -1404,3 +1409,104 @@ def test_expression_pedals(lib):
             st.b[102 + 7] = lane
             assert lib.tone_exp_mixer(ct.byref(st)) == mixer
             assert (levels((1, 0), (0, 0)), move(3, (1, 0), (0, 0))[1]) == (([0, 0], 90) if mixer else ([96, 48], 0))
+
+
+class Fav(ct.Structure):
+    _fields_ = [("name", ct.c_char * 24), ("model", U8), ("p", U8 * 4), ("ext", U8 * 4), ("before", ct.c_bool)]
+
+
+def fav(cat, sub, before=False, ext=(0, 0, 0, 0)):
+    return Fav(b"x", cat << 3 | sub, (U8 * 4)(1, 2, 3, 4), (U8 * 4)(*ext), before)
+
+
+HOLDS = [b for b in range(14) if b not in (3, 4, 12, 13)]
+
+
+def chain_state(r, base, two):
+    s = State(tuple(lib_body(base)))
+    order = list(range(14))
+    r.shuffle(order)
+    s.b[4:18] = order
+    s.b[116] = two
+    amps = [3, 4, 12, 13]
+    for b in range(14):
+        s.b[102 + b] = (1 if b in (3, 12) else 2) if b in amps else r.randrange(4)
+        if b not in amps:
+            s.b[18 + b * 6 + 1] = r.choice([1, 2, 3, 4, 5, 6, 7, 13]) << 3
+            s.b[18 + b * 6] = r.randrange(2)
+    return s
+
+
+def heard(s, two):
+    """The blocks in the order the sound passes them; with two paths each lane by itself."""
+    order = list(s.b[4:18])
+    return [[b for b in order if s.b[102 + b] == lane] for lane in range(4)] if two else [order]
+
+
+def test_jam_put_places_an_effect(lib, presets):
+    r = random.Random(38)
+    rank = {1: 0, 5: 1, 2: 2, 8: 3, 11: 4, 13: 5, 3: 6, 14: 7, 6: 8, 7: 9, 15: 10, 9: 11, 12: 12, 10: 13}
+    cats = lambda s, b: lib.orl_category(b, s.b[18 + b * 6 + 1])
+    for n in range(600):
+        two = n % 2
+        s = chain_state(r, presets[0][0], two)
+        was, block, before = State(tuple(s.b)), r.choice(HOLDS), bool(r.randrange(2))
+        f = fav(r.choice([3, 6, 7, 8, 9, 10]), 0, before, (9, 8, 7, 6))
+        lib.jam_put(ct.byref(s), block, ct.byref(f), n % 3 > 0)
+        assert sorted(s.b[4:18]) == list(range(14))
+        assert list(s.b[18 + block * 6:24 + block * 6]) == [n % 3 > 0, f.model, 1, 2, 3, 4]
+        assert list(s.b[711 + block * 4:715 + block * 4]) == [9, 8, 7, 6]
+        others = lambda x: [b for b in x.b[4:18] if b != block]
+        assert others(s) == others(was)                          # nothing else moved or changed
+        for b in range(14):
+            if b != block:
+                assert s.b[18 + b * 6:24 + b * 6] == was.b[18 + b * 6:24 + b * 6] and s.b[102 + b] == was.b[102 + b]
+        if two:
+            lane = heard(s, True)[0 if before else 3]
+            assert block in lane
+        else:
+            lane = heard(s, False)[0]
+            amps = [lane.index(b) for b in (3, 4, 12, 13)]
+            at = lane.index(block)
+            assert at < min(amps) if before else at > max(amps)
+            lane = lane[:min(amps)] if before else lane[max(amps) + 1:]
+        mine = rank[cats(s, block)]
+        after = [rank.get(cats(s, b), 99) for b in lane[lane.index(block) + 1:]]
+        assert all(x > mine for x in after)                      # behind everything that belongs in front of it
+
+
+def test_jam_pick(lib, presets):
+    s = State(tuple(lib_body(presets[0][0])))
+    used = (ct.c_uint32 * 14)(*range(100, 114))
+    empty = lambda *blocks: [lib.jam_empty(ct.byref(s), b) for b in blocks]
+    put = lambda b, f, on: lib.jam_put(ct.byref(s), b, ct.byref(f), on)
+    pick = lambda f, pool: lib.jam_pick(ct.byref(s), ct.byref(f), sum(1 << b for b in pool), used)
+    empty(*HOLDS)
+    assert pick(fav(3, 2), HOLDS) == 0 and pick(fav(3, 2), []) == -1 and pick(fav(3, 2), [3, 4, 12]) == -1
+    used[7] = 1
+    assert pick(fav(3, 2), HOLDS) == 7                           # off for longest
+    put(7, fav(9, 0), True)
+    assert pick(fav(3, 2), HOLDS) == 0                           # rather than one that is on
+    assert pick(fav(3, 2), [7]) == 7                             # but if there is no other
+    put(8, fav(9, 1), False)
+    assert pick(fav(9, 3), HOLDS) == 8                           # a third delay: one of the two, the one that is off
+    put(8, fav(9, 1), True)
+    assert pick(fav(9, 3), HOLDS) == 7                           # both on: the older
+    assert pick(fav(9, 3), [0, 1, 2]) == -1                      # both are somewhere else
+    s.b[18 + 8 * 6 + 1] = 11                                     # the Twin Echo is a delay
+    assert pick(fav(9, 3), HOLDS) == 7 and pick(Fav(b"t", 11), HOLDS) == 7
+    assert pick(fav(10, 6), HOLDS) == 0                          # reverbs have their own two
+    put(0, fav(15, 1), True), put(1, fav(15, 1), True)
+    assert pick(fav(15, 1), HOLDS) == 0 and pick(fav(15, 2), HOLDS) == 2      # two of each type there
+    assert lib.tone_ok(ct.byref(s))
+
+
+def test_jam_free(lib, presets):
+    s = State(tuple(lib_body(presets[0][0])))
+    for b in HOLDS:
+        lib.jam_empty(ct.byref(s), b)
+    bits = lambda *blocks: sum(1 << b for b in blocks)
+    assert lib.jam_free(ct.byref(s), -1) == bits(*HOLDS)
+    s.b[18 + 5 * 6] = 1                                          # an EQ that is on, a gate that is on, one that is off
+    s.b[18 + 0 * 6], s.b[18 + 0 * 6 + 1], s.b[18 + 1 * 6 + 1] = 1, 1 << 3, 1 << 3
+    assert lib.jam_free(ct.byref(s), 10) == bits(1, 2, 6, 7, 8, 9, 11)

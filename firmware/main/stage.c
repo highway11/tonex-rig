@@ -19,6 +19,7 @@
 #include "orl_slots.h"
 #include "pedalfw.h"
 #include "rig_beat.h"
+#include "rig_jam.h"
 #include "rig_window.h"
 #include "tempo.h"
 
@@ -95,6 +96,9 @@ static bool s_twin = true;              // and has the Twin Echo
 // own: opened by itself, not from a song part, so it is heard at its own tempo if it has one.
 static struct { bool open, heard, own; uint8_t solo; tone_t t; } s_edit;
 static int s_eq_block = -1;              // where the master EQ sits in the part playing
+
+// The effect swap test. st: what should play; owner: which effect is in a block, -1 = none.
+static struct { bool on; orl_state_t st; uint16_t free, pool; int8_t owner[ORL_BLOCKS]; uint32_t used[ORL_BLOCKS], clock; } s_swap;
 
 // The pedal's slots
 static win_t s_slot[WIN_SLOTS];
@@ -353,9 +357,39 @@ static void sync_live(const orl_state_t *want)
     exp_follow(true);                                    // sends the split too
 }
 
+// The same for a state with other effects, or another order, but the same amps and cabs.
+#define SWAP_FADE_MS 10                  // the pedal's fade, where it has one, before the effect in a block goes
+static void sync_chain(const orl_state_t *want)
+{
+    uint16_t other = 0;
+    bool sounding = false;
+    for (int b = 0; b < ORL_BLOCKS; b++) {
+        if (orl_fx_c(want, b)[1] == orl_fx_c(&s_live, b)[1]) continue;
+        other |= (uint16_t)(1u << b);
+        if (!orl_fx_c(&s_live, b)[0]) continue;
+        sounding = true;
+        orl_block_on(b, false);
+    }
+    if (sounding) vTaskDelay(pdMS_TO_TICKS(SWAP_FADE_MS));
+    for (int b = 0; b < ORL_BLOCKS; b++) {
+        if (!(other >> b & 1)) continue;
+        uint8_t *was = orl_fx(&s_programmed, b), *live = orl_fx(&s_live, b);
+        const uint8_t model = orl_fx_c(want, b)[1];
+        orl_block_type(b, model);
+        if (orl_category(b, model) != orl_category(b, live[1])) memset(s_programmed.b + ORL_ST_EXT_P + b * 4, 0, 4);
+        was[0] = live[0] = 0;
+        was[1] = live[1] = model;
+        memset(was + 2, 0xFF, 4);        // sync_live sends all four
+    }
+    if (take(want, ORL_ST_LANES, ORL_BLOCKS)) orl_lanes(s_live.b + ORL_ST_SPLIT, want->b + ORL_ST_LANES);
+    if (take(want, ORL_ST_ORDER, ORL_BLOCKS)) orl_order(want->b + ORL_ST_ORDER);
+    sync_live(want);                     // and what it switches on, last
+}
+
 static void play(int part)
 {
     const song_t *s = stage_song();
+    s_swap.on = false;
     memset(s_held, 0, sizeof(s_held));
     s_pending = false;
     if (!s || part >= s->parts) return;
@@ -390,7 +424,7 @@ static void update_live(void)
     const song_t *s = stage_song();
     orl_state_t st;
     s_load_after = esp_timer_get_time() + SETTLE_US;
-    if (!s) return;
+    if (!s || (s_swap.on && s_live_ok)) return;
     if (s_pending || !s_live_ok) {       // still loading: it is this we want now
         play(s_part);
         return;
@@ -607,6 +641,109 @@ void stage_button(int box, bool down)
         default:
             break;
         }
+    }
+    unlock();
+}
+
+// ---- the effect swap test
+
+static const fav_t SWAP[SWAP_TILES - 2] = {              // as the switches lie: top row, bottom row, the two on the right
+    { "RAT", FAV_MODEL(FX_DRIVE, 2), { 72, 58, 76, 0 }, { 0 }, true },
+    { "Chorus", FAV_MODEL(FX_MOD1, 0), { 28, 52, 48, 24 }, { 0 }, false },
+    { "Tremolo", FAV_MODEL(FX_MOD2, 3), { 44, 74, 86, 12 }, { 0 }, false },
+    { "Ping-Pong", FAV_MODEL(FX_DELAY, 1), { 46, 46, 36, 72 }, { 0 }, false },
+    { "Twin Echo", ORL_MODEL_TWIN, { 52, 58, 52, 40 }, { 0 }, false },
+    { "Cloud", FAV_MODEL(FX_REVERB, 6), { 90, 50, 60, 127 }, { 0 }, false },
+    { "Drop Tune", FAV_MODEL(FX_PITCH, 5), { 11, 32, 108, 127 }, { 0 }, true },
+    { "Shimmer", FAV_MODEL(FX_REVERB, 4), { 98, 36, 58, 86 }, { 0 }, false },
+};
+
+static void swap_play(void)
+{
+    orl_state_t st = s_swap.st;
+    tone_fx_fit(&st, s_new_fx);
+    tone_twin_fit(&st, s_twin);
+    tone_knobs_out(&st);
+    sync_chain(&st);
+}
+
+static void swap_pool(int blocks)        // the effects share this many, all empty now
+{
+    s_swap.pool = 0;
+    for (int b = 0; b < ORL_BLOCKS; b++) {
+        s_swap.owner[b] = -1;
+        s_swap.used[b] = 0;
+        if (!(s_swap.free >> b & 1)) continue;
+        jam_empty(&s_swap.st, b);
+        if (blocks > 0) s_swap.pool |= (uint16_t)(1u << b), blocks--;
+    }
+}
+
+bool stage_swap_start(void)
+{
+    lock();
+    const bool ok = s_live_ok && !s_pending && s_writable && stage_song();
+    if (ok) {
+        for (int b = 0; b < ORL_BLOCKS; b++) orl_fx(&s_programmed, b)[0] = orl_fx_c(&s_live, b)[0];      // switched by foot
+        s_swap.st = s_programmed;
+        s_swap.free = jam_free(&s_programmed, s_eq_block);
+        s_swap.clock = 0;
+        s_swap.on = true;
+        swap_pool(ORL_BLOCKS);
+        swap_play();
+    }
+    unlock();
+    return ok;
+}
+
+void stage_swap_end(void)
+{
+    lock();
+    if (s_swap.on) play(s_part);
+    unlock();
+}
+
+bool stage_swapping(void) { return s_swap.on; }
+
+void stage_swap_press(int tile)
+{
+    lock();
+    const int n = __builtin_popcount(s_swap.pool), most = __builtin_popcount(s_swap.free);
+    if (!s_swap.on || !s_live_ok) {
+        // nothing to change
+    } else if (tile == 8) {
+        for (int b = 0; b < ORL_BLOCKS; b++) if (s_swap.pool >> b & 1) orl_fx(&s_swap.st, b)[0] = 0;
+        swap_play();
+    } else if (tile == 9) {
+        swap_pool(n >= most ? 1 : n == 1 && most > 3 ? 3 : most);       // 1, 3, all of them
+        swap_play();
+    } else if (tile >= 0 && tile < 8) {
+        const int8_t *at = memchr(s_swap.owner, tile, ORL_BLOCKS);
+        int b = at ? (int)(at - s_swap.owner) : jam_pick(&s_swap.st, &SWAP[tile], s_swap.pool, s_swap.used);
+        if (b >= 0) {
+            if (at) orl_fx(&s_swap.st, b)[0] ^= 1;
+            else jam_put(&s_swap.st, b, &SWAP[tile], true);
+            s_swap.owner[b] = (int8_t)tile;
+            s_swap.used[b] = ++s_swap.clock;
+            swap_play();
+        }
+    }
+    unlock();
+}
+
+void stage_swap_view(stage_swap_t *o)
+{
+    memset(o, 0, sizeof(*o));
+    lock();
+    o->on = s_swap.on && s_live_ok;
+    o->blocks = __builtin_popcount(s_swap.pool);
+    o->most = __builtin_popcount(s_swap.free);
+    for (int i = 0; i < SWAP_TILES - 2; i++) {
+        const int8_t *at = memchr(s_swap.owner, i, ORL_BLOCKS);
+        strcpy(o->tile[i].name, SWAP[i].name);
+        o->tile[i].cat = fav_category(&SWAP[i]);
+        o->tile[i].block = at ? (int8_t)(at - s_swap.owner) : -1;
+        o->tile[i].on = at && orl_fx_c(&s_swap.st, o->tile[i].block)[0];
     }
     unlock();
 }

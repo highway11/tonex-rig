@@ -126,7 +126,7 @@ typedef struct { bool filled; orl_state_t st; orl_asset_t a[4]; uint8_t data[4][
 static pslot_t s_flash[16], s_ram[16];
 static orl_state_t s_live;
 static int s_active, s_old = -1, s_writes, s_selects, s_fail_next, s_live_msgs, s_param_msgs, s_split_msgs;
-static int s_lim_msgs;
+static int s_lim_msgs, s_types;
 static int s_trails = 1, s_trails_sel = -1;   // the pedal's Trails (on by default), and what it was at the last change
 static bool s_fw68;                      // the pedal runs 1.3.68 or later ("fw68", "fw73", "fw81" or "fw141" on the command line)
 static bool s_fw73;                      // the pedal runs 1.3.73 or later
@@ -453,7 +453,16 @@ static size_t pedal(uint8_t cmd, const uint8_t *p, size_t n, uint8_t *r)
     case 0x31: orl_fx(&s_live, p[0])[0] = p[1]; return 0;
     case 0x30: s_param_msgs++; if (p[1] == 0) s_live.b[ORL_ST_TEMPO_DIV + p[0]] = 0;          // by hand: off the tempo
         orl_fx(&s_live, p[0])[2 + p[1]] = p[2]; tone_knobs_out(&s_live); return 0;
-    case 0x38: s_split_msgs++; memcpy(s_live.b + ORL_ST_SPLIT, p, 9); return 0;
+    case 0x38: s_split_msgs++; memcpy(s_live.b + ORL_ST_SPLIT, p, 9); if (n > 9) memcpy(s_live.b + ORL_ST_LANES, p + 9, 14); return 0;
+    case 0x32: memcpy(s_live.b + ORL_ST_ORDER, p, 14); return 0;
+    case 0x37: {                         // dsp_set_fx_model: the four settings stay, the further ones only within a category
+        uint8_t *fx = orl_fx(&s_live, p[0]);
+        CHECK(!fx[0], "block %d gets another effect while it is on", p[0]);
+        if (s_fw141 && orl_category(p[0], fx[1]) != orl_category(p[0], p[1])) memset(s_live_v16 + 17 + p[0] * 4, 0, 4);
+        fx[1] = p[1];
+        s_types++;
+        return 0;
+    }
     default: CHECK(0, "unexpected command %02x", cmd);
     }
     r[k++] = 0xF7;
@@ -491,6 +500,14 @@ esp_err_t orl_select(uint8_t slot) { return s_ram[slot].filled ? talk(ORL_LIVE, 
 esp_err_t orl_block_on(uint8_t b, bool on) { return talk(ORL_LIVE, 0x31, (uint8_t[]){ b, on }, 2, NULL, NULL); }
 esp_err_t orl_block_param(uint8_t b, uint8_t i, uint8_t v) { return talk(ORL_LIVE, 0x30, (uint8_t[]){ b, i, v }, 3, NULL, NULL); }
 
+esp_err_t orl_block_type(uint8_t b, uint8_t m) { return talk(ORL_LIVE, 0x37, (uint8_t[]){ b, m }, 2, NULL, NULL); }
+esp_err_t orl_order(const uint8_t *o) { return talk(ORL_LIVE, 0x32, o, 14, NULL, NULL); }
+esp_err_t orl_lanes(const uint8_t *split, const uint8_t *lanes)
+{
+    uint8_t p[23];
+    memcpy(p, split, 9), memcpy(p + 9, lanes, 14);
+    return talk(ORL_LIVE, 0x38, p, 23, NULL, NULL);
+}
 esp_err_t orl_split(const uint8_t *p) { return talk(ORL_LIVE, 0x38, p, 9, NULL, NULL); }
 esp_err_t orl_live_settings(const orl_state_t *s, int i)     // as orl_session.c
 {
@@ -1264,6 +1281,114 @@ static void pedals_in_a_sound(void)
     check_sound("after the pedals");
 }
 
+static int at_order(int b) { for (int i = 0; i < 14; i++) if (s_live.b[ORL_ST_ORDER + i] == b) return i; return -1; }
+static int swap_block(int tile)          // where the pedal should have it, on
+{
+    static const uint8_t MODEL[8] = { 3 << 3 | 2, 6 << 3, 7 << 3 | 3, 9 << 3 | 1, ORL_MODEL_TWIN, 10 << 3 | 6, 8 << 3 | 5, 10 << 3 | 4 };
+    stage_swap_t v;
+    stage_swap_view(&v);
+    const int b = v.tile[tile].block;
+    if (b < 0) return -1;
+    const uint8_t *fx = orl_fx(&s_live, b), model = tile == 4 && !s_status.twin ? 9 << 3 | 4 : MODEL[tile];     // the Twin Echo's stand-in
+    CHECK(fx[1] == model && fx[0] == v.tile[tile].on, "tile %d, block %d: plays %02x %d", tile, b, fx[1], fx[0]);
+    return b;
+}
+
+static void swaps(void)
+{
+    printf("== effect swap test\n");
+    stage_goto(0, 4); run(3000);
+    press(3); run(1500);
+    check_sound("before the swaps");
+    const orl_state_t was = s_live;
+    const int sel = s_selects, writes = s_writes;
+    tap_on("Menu"); tap_on("Effect swaps"); run(100);
+    CHECK(stage_swapping(), "started");
+    stage_swap_t v;
+    stage_swap_view(&v);
+    CHECK(v.on && v.blocks == v.most && v.most >= 5 && v.most <= 9, "%d of %d blocks", v.blocks, v.most);
+    for (int b = 0; b < 14; b++) {
+        const uint8_t cat = orl_category(b, orl_fx(&s_live, b)[1]);
+        CHECK(!orl_fx(&s_live, b)[0] || !cat || cat == 1 || cat == FX_EQ, "block %d still on", b);
+        if (!cat) CHECK(!memcmp(orl_fx(&s_live, b), orl_fx_c(&was, b), 6), "amps and cabs stay");
+    }
+    shot("16_swaps");
+    for (int i = 0; i < 6; i++) stage_swap_press(i);
+    run(60);
+    int on = 0;
+    stage_swap_view(&v);
+    for (int i = 0; i < 8; i++) swap_block(i), on += v.tile[i].on;
+    CHECK(on == (v.most < 6 ? v.most : 6), "%d on at once of %d blocks", on, v.most);
+    const int amp = at_order(3), rat = swap_block(0), cloud = swap_block(5), ping = swap_block(3);
+    CHECK(cloud >= 0 && at_order(cloud) > amp, "the reverb after the amp");
+    if (rat >= 0) CHECK(at_order(rat) < amp && orl_fx(&s_live, rat)[2] == 72 && orl_fx(&s_live, rat)[5] == 0, "the RAT before it, with its settings");
+    if (ping >= 0) CHECK(at_order(ping) < at_order(cloud), "the delay before the reverb");
+    shot("16b_swaps_on");
+    stage_swap_press(7); run(30);        // a second reverb
+    CHECK(swap_block(7) >= 0, "shimmer");
+    stage_swap_press(8); run(30);
+    stage_swap_view(&v);
+    for (int i = 0; i < 8; i++) CHECK(!v.tile[i].on, "all off");
+    int types = s_types;
+    stage_swap_press(5); run(30); stage_swap_press(5); run(30);
+    CHECK(s_types == types && swap_block(5) >= 0, "one that is loaded only goes on and off");
+
+    stage_swap_press(9); run(30);        // one block for all
+    stage_swap_view(&v);
+    CHECK(v.blocks == 1, "%d blocks", v.blocks);
+    for (int i = 0; i < 8; i++) {
+        stage_swap_press(i); run(30);
+        stage_swap_view(&v);
+        on = 0;
+        for (int k = 0; k < 8; k++) on += v.tile[k].block >= 0;
+        CHECK(on == 1 && v.tile[i].on && swap_block(i) >= 0, "only the last one: %d", on);
+    }
+    stage_swap_press(9); stage_swap_view(&v); CHECK(v.blocks == 3, "%d blocks", v.blocks);
+    stage_swap_press(9); stage_swap_view(&v); CHECK(v.blocks == v.most, "%d blocks", v.blocks);
+    stage_swap_press(3); run(30);
+    CHECK(s_selects == sel && s_writes == writes, "no preset was loaded for any of it: %d, %d", s_selects - sel, s_writes - writes);
+    tap_on("Close"); run(300);
+    CHECK(!stage_swapping(), "ended");
+    check_sound("back to the part");
+    CHECK(!memcmp(s_live.b + ORL_ST_ORDER, was.b + ORL_ST_ORDER, 14) && !memcmp(s_live.b + ORL_ST_LANES, was.b + ORL_ST_LANES, 14), "its chain");
+
+    tap_on("Menu"); tap_on("Effect swaps"); run(100);
+    stage_swap_press(0); run(30);
+    stage_step(1); run(1500);            // a song change ends it, and closes the page
+    CHECK(!stage_swapping(), "ended by a song change");
+    check_sound("the next song");
+    tap_on("Menu"); tap_on("Effect swaps"); run(100);
+    unplug(); run(300); plug(); run(3000);
+    CHECK(!stage_swapping(), "ended without the pedal");
+    check_sound("after replugging");
+}
+
+static void extra_switches(void)
+{
+    printf("== learning the footswitches\n");
+    size_t n = 8;
+    uint8_t p[10];
+    CHECK(foot_number(8) == 8 && foot_number(9) == 9 && nvs_get_blob(1, "pins", p, &n) == ESP_OK && n == 8, "ten, eight of them where older versions look");
+    foot_learn_extra();
+    CHECK(!strcmp(foot_learning(), "EXTRA 1") && !foot_learn_done(), "%s", foot_learning());
+    CHECK(foot_learn_press(3) && !strcmp(foot_learning(), "EXTRA 1"), "one that is in use doesn't count");
+    foot_learn(false);
+    CHECK(foot_number(8) == 8 && foot_number(9) == 9, "stopped: as before");
+    foot_learn_extra(); foot_learn_press(12); foot_learn_press(11);
+    CHECK(!foot_learning() && foot_number(12) == 8 && foot_number(11) == 9 && foot_number(8) == -1 && foot_number(5) == 5, "the two new ones");
+    foot_learn(true);
+    for (int i = 0; i < 8; i++) { CHECK(!foot_learn_done(), "not yet"); foot_learn_press((uint8_t)i); }
+    CHECK(foot_learning() && foot_learn_done(), "a board with eight can stop here");
+    run(60); shot("17_learn_extra");
+    tap_on("Done"); run(60);
+    CHECK(!foot_learning() && foot_number(7) == 7 && foot_number(12) == -1, "eight");
+    foot_load();
+    CHECK(!foot_learning() && foot_number(7) == 7 && foot_number(12) == -1, "and after a restart");
+    foot_learn_extra(); foot_learn_press(8); foot_learn_press(9);
+    foot_load();
+    CHECK(foot_number(8) == 8 && foot_number(9) == 9, "ten after a restart");
+}
+
 static void own_tempos(void)
 {
     printf("== a sound's own tempo\n");
@@ -1996,6 +2121,14 @@ int main(int argc, char **argv)
     WaitForSingleObject(s_pm, INFINITE); s_status.params.volume = 100; ReleaseSemaphore(s_pm, 1, 0);   // the pedal's knob
     shot("20_master_knob");
     tap_on("Close");
+    run(300);
+    {
+        int set, pos;
+        stage_where(&set, &pos);
+        swaps();
+        extra_switches();
+        stage_goto(set, pos); run(3000);
+    }
     {
         int set, pos;
         stage_where(&set, &pos);

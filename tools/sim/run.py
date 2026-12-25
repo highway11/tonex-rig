@@ -41,6 +41,8 @@ def play(exe, d):
     for args in RUNS[d]:
         r = subprocess.run([exe, *args], cwd=OUT / d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         print(f"######## {d} {' '.join(args)}\n" + r.stdout.decode(errors="replace"), flush=True)
+        if r.returncode not in (0, 1):
+            print(f"FAIL {d}: crashed, {r.returncode & 0xFFFFFFFF:#x}", flush=True)
         ok &= r.returncode == 0
     return ok
 

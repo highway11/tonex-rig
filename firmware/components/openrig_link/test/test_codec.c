@@ -40,7 +40,7 @@ int main(void)
 
     // Safety gate: every command that is not on the list is refused at every level
     static const uint8_t known[] = { 0x01, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x22,
-                                     0x25, 0x26, 0x27, 0x28, 0x2A, 0x2C, 0x2D, 0x30, 0x31, 0x33, 0x35, 0x36, 0x38,
+                                     0x25, 0x26, 0x27, 0x28, 0x2A, 0x2C, 0x2D, 0x30, 0x31, 0x32, 0x33, 0x35, 0x36, 0x37, 0x38,
                                      0x3B, 0x3C, 0x3F, 0x4B, 0x4C, 0x4F, 0x55, 0x56, 0x6B };
     for (int cmd = 0; cmd < 128; cmd++) {
         if (memchr(known, cmd, sizeof(known))) continue;
@@ -80,6 +80,15 @@ int main(void)
     CHECK(OK(ORL_LIVE, 0, 0x27, 3) && !OK(ORL_READ, 1, 0x27, 3));
     CHECK(OK(ORL_LIVE, 1, 0x38, 1, 0, 44, 96, 96, 0, 127, 0, 64) && !OK(ORL_READ, 1, 0x38, 1, 0, 44, 96, 96, 0, 127, 0, 64));
     CHECK(!OK(ORL_LIVE, 1, 0x38, 1, 0, 44));
+    CHECK(OK(ORL_LIVE, 1, 0x38, 1, 0, 44, 96, 96, 0, 127, 0, 64, 0, 0, 0, 1, 2, 1, 3, 3, 3, 0, 0, 3, 1, 2));            // with the lanes
+    CHECK(!OK(ORL_LIVE, 1, 0x38, 1, 0, 44, 96, 96, 0, 127, 0, 64, 0, 0, 0, 1, 2, 1, 3, 3, 3, 0, 0, 3, 1, 4));
+    CHECK(!OK(ORL_LIVE, 1, 0x38, 1, 0, 44, 96, 96, 0, 127, 0, 64, 0, 0));
+    CHECK(OK(ORL_LIVE, 1, 0x32, 0, 1, 2, 9, 10, 3, 4, 5, 12, 13, 6, 11, 7, 8) && !OK(ORL_READ, 1, 0x32, 0, 1, 2, 9, 10, 3, 4, 5, 12, 13, 6, 11, 7, 8));
+    CHECK(!OK(ORL_LIVE, 1, 0x32, 0, 1, 2, 9, 10, 3, 4, 5, 12, 13, 6, 11, 7, 7) && !OK(ORL_LIVE, 1, 0x32, 0, 1, 2));     // each block once
+    for (int b = 0; b < 128; b++) {                               // another effect: only in blocks that hold one
+        CHECK(OK(ORL_LIVE, 1, 0x37, (uint8_t)b, 74) == (b < 12 && b != 3 && b != 4) && !OK(ORL_READ, 1, 0x37, (uint8_t)b, 74));
+        CHECK(!OK(ORL_LIVE, 1, 0x37, (uint8_t)b) && !OK(ORL_LIVE, 1, 0x37, (uint8_t)b, 74, 1));
+    }
     for (int a = 0; a < 128; a++) CHECK(OK(ORL_READ, 1, 0x53, (uint8_t)a) == (a < ORL_BLOCKS || a == 0x7F));   // live spectrum
     CHECK(!OK(ORL_SLOT, 1, 0x53, 5, 5) && !ok(ORL_SLOT, 1, 0x53, NULL, 0));
 

@@ -417,3 +417,23 @@ PARAMS 42 (on from 64) and 43 (ceiling, 0-127 = -12.7 to 0 dB). A change is save
 `persist_save_header_settings`: only when the pedal runs from its flash (`g_booted_from_flash`), and only the settings
 sector, not the presets. Started in RAM it writes nothing and forgets the setting. 3.37 lets these two through
 `orl_allowed`, sends them only when they differ from what the pedal said (`0x2D`), and only once the user has set them.
+
+## Another effect in a block while it plays (from the source of 1.4.14), 2026-12-25
+
+For Jam mode: 10 footswitches with a favourite effect each, but 7 free blocks (6 beside the master EQ). All RAM only:
+
+| Message | What it does |
+|---|---|
+| `0x37 <block> <type>` | `dsp_set_fx_model`: only the type changes. The four settings stay; the further ones go when the category is another. `0x18` does the same with the pedal's own rules and its memory of earlier settings, which we don't want |
+| `0x32 <14 blocks>` | The order of the chain. Any order with each block once |
+| `0x38 <9> <14 lanes>` | The split, and which path each block is in (0 before, 1 A, 2 B, 3 after) |
+
+3.38 switches the block off, waits 10 ms, then sends type, lane, order and settings, and switches it on last. No preset is
+loaded, so the amps play on. At most 2 delays, reverbs, pitch and Mod 1 effects have memory, on or off: a third takes over
+the block of one of them (`jam_pick`). A delay's echoes end when its block gets another effect.
+
+**On and off have no fade on the ToneX One.** Upstream compiles its 5 ms crossfade (`FX_CLICKLESS_BLOCKS`) for the full-size
+pedal only, "until it is tried on a ToneX One". Our branch `pedal-jam-fade` (local, on `pedal-sweep4`) has it on:
+`firmware/updates/pedal-1.4.14-sweep4-fade.orb`. The image was full, so the fade and three other functions moved to the part
+that is loaded into ITCM or SDRAM at the start (2.4 KB of ITCM left). Three host tests fail with the fade on, with our moves or
+without: they send a pulse in the first millisecond, which the fade mutes. Neither build has been listened to for this yet.
