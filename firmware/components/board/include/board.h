@@ -15,6 +15,7 @@
 esp_err_t board_init(void);
 void board_lvgl_lock(void);
 void board_lvgl_unlock(void);
+esp_err_t board_backlight(bool on);      // the picture and touch carry on without it
 
 i2c_master_bus_handle_t board_i2c(void);
 

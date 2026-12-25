@@ -36,13 +36,14 @@ asm(".section .rdata,\"dr\"\n.globl _binary_starter_bin_start\n_binary_starter_b
 
 // ---- system
 
+static int64_t s_ahead;          // time skipped, us
 int64_t esp_timer_get_time(void)
 {
     static LARGE_INTEGER f;
     LARGE_INTEGER t;
     if (!f.QuadPart) QueryPerformanceFrequency(&f);
     QueryPerformanceCounter(&t);
-    return (int64_t)((double)t.QuadPart * 1e6 / (double)f.QuadPart);
+    return s_ahead + (int64_t)((double)t.QuadPart * 1e6 / (double)f.QuadPart);
 }
 const char *esp_err_to_name(esp_err_t e) { static char b[16]; sprintf(b, "error %x", e); return b; }
 int sim_rename(const char *a, const char *b) { return MoveFileExA(a, b, MOVEFILE_REPLACE_EXISTING) ? 0 : -1; }
@@ -95,6 +96,8 @@ esp_err_t nvs_get_blob(nvs_handle_t h, const char *k, void *out, size_t *n)
     return ESP_ERR_NOT_FOUND;
 }
 bool board_switches_ok(void) { return true; }
+static bool s_light = true, s_light_fails;
+esp_err_t board_backlight(bool on) { if (s_light_fails) return ESP_FAIL; s_light = on; return ESP_OK; }
 void board_download_mode(void) { CHECK(0, "update mode by accident"); }
 
 static net_info_t s_wifi = { .pass = "kd7mwp3xqa", .code = "482913" };
@@ -546,6 +549,12 @@ static void run(int ms)
         }
         Sleep(2);
     } while (esp_timer_get_time() < end);
+}
+static void tuner_hears(bool string)
+{
+    WaitForSingleObject(s_pm, INFINITE);
+    s_status.tuner = (orl_tuner_t){ .on = true, .locked = string, .note = 45 };
+    ReleaseSemaphore(s_pm, 1, 0);
 }
 static void shot(const char *name)
 {
@@ -1830,6 +1839,31 @@ int main(int argc, char **argv)
     CHECK(!s_status.tuner.on, "a touch leaves it");
     run(100);
     CHECK(find_text(lv_scr_act(), "In tune") == NULL, "page gone");
+
+    printf("== the screen goes dark while nobody tunes\n");
+    s_ahead += 400 * 1000000LL; run(100);
+    CHECK(s_light, "only in the tuner");
+    ui_nav(true, true); run(800); ui_nav(true, false); run(100);
+    s_ahead += 290 * 1000000LL; run(100);
+    CHECK(s_light, "not before 5 minutes");
+    tuner_hears(true); run(100); tuner_hears(false); run(100);
+    s_ahead += 290 * 1000000LL; run(100);
+    CHECK(s_light, "a string starts the 5 minutes again");
+    s_ahead += 20 * 1000000LL; run(100);
+    CHECK(!s_light, "dark after 5 minutes");
+    CHECK(s_status.tuner.on, "the pedal stays in its tuner");
+    tuner_hears(true); run(100); tuner_hears(false); run(100);
+    CHECK(!s_light, "a noise doesn't light it");
+    s_light_fails = true;
+    touch(400, 100); run(100);
+    CHECK(!s_status.tuner.on, "a touch leaves the dark tuner");
+    s_light_fails = false; run(100);
+    CHECK(s_light, "and lights the screen, also when the first try fails");
+    ui_nav(true, true); run(800); ui_nav(true, false); run(100);
+    s_ahead += 310 * 1000000LL; run(100);
+    CHECK(!s_light, "dark again");
+    orl_tuner(false); run(100);                         // what any footswitch does (main.c), or the pedal's own
+    CHECK(s_light, "a switch lights it");
 
     printf("== WiFi page, and changes from the web page\n");
     tap_on("Menu"); tap_on("WiFi and web"); shot("23_wifi_off");

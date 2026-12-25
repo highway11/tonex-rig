@@ -83,7 +83,8 @@ The songs and sounds shown are examples.
 - Master volume (the pedal's own knob) and a master EQ on every sound: OpenRig's 5-band parametric with
   its own low and high cut, edited on a curve like the sound editor's EQ (gains on the touchscreen too), with
   an on/off switch to compare that keeps the settings.
-- Tuner (hold NEXT).
+- Tuner (hold NEXT), which is also the standby: the pedal is muted and hardly works, and the screen goes dark after
+  5 minutes without a string. Any footswitch or a touch brings back the screen and your sound.
 
 **Web page** (the controller's own WiFi, or your home network at `http://tonex.local`)
 - Edit songs, parts, footswitches and setlists.

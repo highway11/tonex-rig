@@ -349,6 +349,13 @@ say "songs are off" on all three.
 `firmware/updates/pedal-1.4.5-beat-clock.orb` is rc.8 plus the beat clock (fork branch `beat-clock-rc8`). The full-size pedal
 has 0.5 ms audio blocks since 1.4.2: the first version of the beat clock would have run at twice the tempo there.
 
+## The tuner as standby (from the source of 1.4.14, not measured), 2026-12-24
+
+With the tuner on and muted, `dsp.c` returns before the looper, the amps and the effects; its comment says about 5% CPU.
+3.34 turns the screen's backlight off after 5 minutes without a string. The main LED's slow pulse while the tuner is on
+is drawn by the pedal (`draw_normal_leds` in `pedal_ui.c`). The LEDs can be dimmed (64 steps), but no message sets
+them, so changing that takes a change in the pedal's firmware.
+
 ## Tempo on tremolos, and the beat clock, 2026-12-19
 
 The user's recording of the Optical Tremolo, 1/8 at 113 BPM, 36 s: 113.635 BPM, steady within about 3 ms. Not drift:

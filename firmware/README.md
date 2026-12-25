@@ -13,6 +13,8 @@ current, next and previous song. It never writes the pedal's flash: switching th
 brings its own presets back.
 
 - PREV / NEXT change song. Hold PREV for the song list, hold NEXT for the tuner (any switch leaves it).
+- **Standby** is the tuner: while it is on and muted (OpenRig's default) the pedal skips all amps and effects. After
+  5 minutes without a string the screen's backlight goes off. Any footswitch or a touch leaves the tuner and lights it.
 - **Hold a button on the screen** to adjust that part or effect with sliders. You hear it at once; it
   is kept only when you choose this part, the whole song, or everywhere the sound is used.
 - **Menu**: setlists, songs, volume and EQ, tuner, sounds (copy the pedal's presets here), footswitch

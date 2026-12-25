@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "crash.h"
+#include "esp_timer.h"
 #include "net.h"
 #include "orl_session.h"
 #include "ui_parts.h"
@@ -335,6 +336,7 @@ void page_wifi(void)
 extern const lv_img_dsc_t *const NOTE_GLYPH[7], *const NOTE_SHARP;
 #define T_HALF  360                      // pixels for 50 cents
 #define T_OK    3                        // cents
+#define DARK_US (300 * 1000000LL)        // no string for this long: the screen goes dark until the tuner is left
 
 static lv_obj_t *s_tuner, *s_note, *s_sharp, *s_octave, *s_cents, *s_mark;
 
@@ -378,6 +380,17 @@ static void tuner_build(void)
                       "Press any switch to leave");
 }
 
+// The muted pedal hardly works while its tuner is on, so with the screen dark this is the rig's standby.
+static void tuner_light(const orl_tuner_t *t)
+{
+    static bool dark;
+    static int64_t heard;                // the last string, or when the tuner came on
+    const int64_t now = esp_timer_get_time();
+    if (!t->on || !s_tuner || (t->locked && !dark)) heard = now;       // a noise doesn't light it again
+    const bool want = now - heard > DARK_US;
+    if (want != dark && board_backlight(!want) == ESP_OK) dark = want;       // failed: again at the next refresh
+}
+
 static void tuner_refresh(void)
 {
     static const uint8_t LETTER[12] = { 0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6 };
@@ -386,6 +399,7 @@ static void tuner_refresh(void)
     orl_status_t st;
     orl_get_status(&st);
     const orl_tuner_t t = st.tuner;
+    tuner_light(&t);
     if (t.on == (s_tuner != NULL) && (!t.on || (t.locked == old.locked && t.note == old.note && t.cents == old.cents))) return;
     old = t;
     if (!t.on) {

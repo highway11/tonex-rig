@@ -26,6 +26,7 @@ static const char *TAG = "board";
 #define CH422G_MODE   0x24       // 0x01 = IO pins are outputs
 #define CH422G_OUT    0x38
 #define EXIO_TOUCH_RST 0x02
+#define EXIO_LIGHT     0x04
 #define EXIO_ALL       0xFF      // backlight on, resets released, SD card not selected
 
 #define DRAW_LINES    24
@@ -41,6 +42,8 @@ void board_lvgl_lock(void) { xSemaphoreTakeRecursive(s_lvgl, portMAX_DELAY); }
 void board_lvgl_unlock(void) { xSemaphoreGiveRecursive(s_lvgl); }
 
 static esp_err_t exio_write(uint8_t v) { return i2c_master_transmit(s_exio_out, &v, 1, 50); }
+
+esp_err_t board_backlight(bool on) { return exio_write(on ? EXIO_ALL : EXIO_ALL & ~EXIO_LIGHT); }
 
 static esp_err_t i2c_start(void)
 {
