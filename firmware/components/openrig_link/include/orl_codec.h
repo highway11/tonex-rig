@@ -127,6 +127,9 @@ int orl_spectrum_loud(const orl_spectrum_t *in, uint32_t since, int16_t out[ORL_
 bool orl_parse_params(const uint8_t *m, size_t len, orl_params_t *io);      // changes only what it finds
 bool orl_parse_tuner(const uint8_t *m, size_t len, orl_tuner_t *out);
 bool orl_parse_beat(const uint8_t *m, size_t len);   // the answer to hello: it has the beat clock (0x4F 04)
+bool orl_parse_twin(const uint8_t *m, size_t len);   // likewise: a test build of ours that has the Twin Echo
+// The Twin Echo came with 1.4.16. Our test build has it too, and reports 1.4.14 like the official one without it: `says`.
+bool orl_has_twin(const uint8_t fw[3], bool says);
 bool orl_parse_ping(const uint8_t *m, size_t len, orl_ping_t *out);
 bool orl_parse_presets(const uint8_t *m, size_t len, orl_presets_t *out);
 

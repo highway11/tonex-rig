@@ -285,8 +285,26 @@ sends or reads changed, so 3.33 takes both as it takes 1.4.5. 1.4.15 was never p
 - **The pedal's own MIDI map** can move an effect's other sliders (action 28), and one controller several of them. The map
   is changed with `0x36`, which `orl_allowed` refuses; the controller can send the values itself.
 - `0x6B` sub 9, the footswitch options, is written to flash when set: refused by `orl_allowed`.
-- New delay, Twin Echo: model byte 11 (a number of the Gate). The editor doesn't offer it. Older firmware plays it as a Gate.
+- New delay, Twin Echo: model byte 11 (a number of the Gate). Older firmware plays it as a Gate. In the editor from 3.36 on, see below.
 - 1.4.17 changes only the Input Pad, which the controller doesn't use.
+
+## Twin Echo, and our test build that has it, 2026-12-25
+
+Two echoes in a row, the second repeating the first (OpenRig 1.6.2, pedal 1.4.16). Its type byte is 11 in every effect block:
+category 1 (Gate), type 3, which no Gate uses. `orl_category` and `orl_sub` (C), `catOf` and `subOf` (page) turn it into
+Delay type 8; nothing else should take the byte apart. Its settings besides the knobs are `fx_ext_p` 1 to 3: Mod Rate
+(0 = unset, plays as 45, 0.5 Hz), Saturation (0 = unset, 39, 30%), Spacing (0 to 3: 3/4, 2/3, 1/2, 0.618). The first,
+`fx_ext_p[0]`, is any delay's own Kill Dry; the controller has one Kill Dry per sound and keeps it at 0.
+
+A pedal without it gets the Modulated Delay instead, with the same time, feedback and mix (`tone_twin_fit`). The library
+keeps the Twin Echo.
+
+Our branch `pedal-sweep4` (local; 1.4.14 with the second harmony voice, our Drop Tune, the pedal glides) has it too.
+It reports 1.4.14 like the official one, so it says so in the answer to HELLO: feature bit 13 (`m[15] & 0x40`), which
+counts only together with 1.4.14 (`orl_has_twin`). OpenRig gives those bits out from the low end; 7 was the last.
+`fx_twin.c` is OpenRig's, unchanged, but 1.4.14's delay code around it is older: a change between the Twin Echo and
+another type clears the line (up to 25 ms), and a tail that never dies ends after 10 s without 1.4.16's fade. The looper's
+longest loop is 3 s shorter. OCRAM is exactly full. Not on the pedal yet: neither its sound nor its CPU cost is known there.
 
 ## The Harmonizer's second voice (our test build), 2026-12-22
 

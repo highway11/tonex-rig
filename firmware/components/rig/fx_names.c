@@ -79,6 +79,7 @@ static const model_t CAT9[] = {
     { "Slapback Dly", { "Time", "Fdbk", "Mix", "Tone" } },
     { "4-Tap Mod Dly", { "Time", "Fdbk", "Mix", "Mod" } },
     { "Reverse Delay", { "Time", "Fdbk", "Mix", "Tone" } },
+    { "Twin Echo", { "Time", "Fdbk", "Mix", "Mod" } },
 };
 static const model_t CAT10[] = {
     { "Hall Reverb", { "Decay", "Damp", "Mix", "Width" } },
@@ -179,7 +180,7 @@ static const struct { const char *name; const model_t *model; uint8_t models; } 
     [6] = { "Mod 1", CAT6, 5 },
     [7] = { "Mod 2", CAT7, 7 },
     [8] = { "Pitch", CAT8, 8 },
-    [9] = { "Delay", CAT9, 8 },
+    [9] = { "Delay", CAT9, 9 },
     [10] = { "Reverb", CAT10, 8 },
     [11] = { "Acoustic Sim", CAT11, 6 },
     [12] = { "Audio Freeze", CAT12, 4 },

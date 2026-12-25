@@ -79,6 +79,7 @@ def lib(tmp_path_factory):
               "tweak_put", "tone_ok", "orl_parse_params", "orl_parse_tuner", "master_eq_flat",
               "orl_band_eq", "orl_eq_cut", "orl_is_eq", "orl_parse_fxx", "orl_parse_ping", "tone_new_fx", "tone_follows_tempo"):
         getattr(lib, f).restype = ct.c_bool
+    lib.orl_category.restype = ct.c_uint8
     lib.fx_model_name.restype = lib.fx_category_name.restype = lib.fx_param_name.restype = ct.c_char_p
     lib.tone_base.restype = ct.c_uint64
     lib.master_band_db.restype = lib.master_band_hz.restype = ct.c_float
@@ -666,7 +667,7 @@ def test_tone_ok(lib, presets):
     assert ok(put(m5=9 << 3)) and not ok(put(m5=9 << 3, m6=9 << 3))                    # delays
     assert ok(put(m5=7 << 3 | 5, m6=7 << 3 | 5)) and not ok(put(m5=7 << 3 | 5, m6=7 << 3 | 5, m11=5))
     assert ok(put(m0=12 << 3)) and not ok(put(m0=12 << 3, m1=12 << 3))                  # freeze
-    assert ok(put(m3=16)) and not ok(put(m3=17)) and not ok(put(m0=1 << 3 | 3))
+    assert ok(put(m3=16)) and not ok(put(m3=17)) and not ok(put(m0=1 << 3 | 4))
     assert not ok(lambda b: b.__setitem__(4, b[5]))                                      # a block twice in the chain
     assert not ok(lambda b: b.__setitem__(102, 4)) and not ok(lambda b: b.__setitem__(120, 200))
 
@@ -1241,6 +1242,48 @@ def test_harmonizer_keeps_its_second_voice(lib, presets):
         x.b[at:at + 4] = (ct.c_uint8 * 4)(3, 90, 40, 9)
         lib.orl_eq_tidy(ct.byref(x))
         assert list(x.b[at:at + 4]) == kept, model
+
+
+def test_twin_echo(lib, presets):
+    twin = 11                                                 # the Delay's ninth type, by a number of the Gate
+    s = State.from_buffer_copy(lib_body(presets[0][0]))
+    assert lib.fx_model_name(9, 8) == b"Twin Echo" and lib.fx_model_name(9, 9) == b"?"
+    for b in range(14):                                       # in any effect block; in an amp or cab 11 is one of its models
+        assert lib.orl_category(b, twin) == (0 if b in (3, 4, 12, 13) else 9), b
+        assert lib.orl_ext_used(b, twin) == (0 if b in (3, 4, 12, 13) else 4), b
+    assert lib.orl_category(0, 10) == lib.orl_category(0, 12) == 1
+
+    def put(*blocks):
+        x = State.from_buffer_copy(s)
+        for b in range(12):
+            if b not in (3, 4):
+                x.b[18 + b * 6:24 + b * 6] = [0, 4 << 3, 64, 64, 64, 42]
+        for b in blocks:
+            x.b[18 + b * 6:24 + b * 6] = [1, twin, 52, 58, 52, 40]
+        return x
+    assert lib.tone_ok(ct.byref(put(0, 7))) and not lib.tone_ok(ct.byref(put(0, 1, 7)))      # two delays
+    assert not lib.tone_new_fx(7, twin)
+
+    x = put(7)
+    at = 711 + 7 * 4
+    x.b[at:at + 4] = (ct.c_uint8 * 4)(2, 90, 40, 3)           # the first is the pedal's Kill Dry for this block
+    lib.orl_eq_tidy(ct.byref(x))
+    assert list(x.b[at:at + 4]) == [0, 90, 40, 3]
+    x.b[252 + 7] = 2                                          # dotted eighths at 120: 375 ms
+    lib.tone_tempo(ct.byref(x), ct.byref(Tempo(1200, 0, False)))
+    n = x.b[18 + 44] / 127
+    assert abs(20 + 1980 * (.2 * n + .8 * n * n) - 375) < 10
+
+    here, gone = State.from_buffer_copy(x), State.from_buffer_copy(x)
+    lib.tone_twin_fit(ct.byref(here), True), lib.tone_twin_fit(ct.byref(gone), False)
+    assert bytes(here) == bytes(x)
+    assert list(gone.b[60:66]) == [1, 9 << 3 | 4, x.b[62], 58, 52, 40] and not any(gone.b[at:at + 4])      # the Modulated Delay
+    assert sum(a != b for a, b in zip(bytes(gone), bytes(x))) == 4                                          # nothing else
+    amp = State.from_buffer_copy(s)
+    amp.b[19 + 3 * 6] = amp.b[19 + 12 * 6] = twin
+    was = bytes(amp)
+    lib.tone_twin_fit(ct.byref(amp), False)
+    assert bytes(amp) == was
 
 
 def test_sounds_without_141_settings_keep_their_key(lib, presets):

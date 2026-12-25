@@ -37,6 +37,8 @@ How it works:
 - OpenRig 1.6's settings are the last 72 bytes, from 695 (`AT.fxx`, `AT.vol`, `AT.ext` in `extras.js`; the layout is in
   `orl_preset.h`): flags, the looper's place (kept, no control for it), an output level per block and four further settings
   per block. 0 is the default of each.
+- The Twin Echo goes by a number the Gate doesn't use (11): `catOf` and `subOf` in `editor.js` make it Delay type 8. `twin` in
+  `/api/now` says whether the pedal has it; without it the pedal gets the Modulated Delay and the editor says so.
 - Each EQ's own bands and cuts are 35 bytes per block from byte 275 (`orl_preset.h`). While a sound is open every band
   EQ has its bands there (`spreadEqs`); what is sent and kept is tidied as the controller does it (`tidyEqs`).
 - Behind the EQ's curve, the live spectrum of what goes into the block (grey) and comes out (blue): the page asks

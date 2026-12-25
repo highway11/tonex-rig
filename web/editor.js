@@ -22,8 +22,11 @@ const split = () => ed.st.subarray(AT.split, AT.split + 9);         // on, cross
 const order = () => [...ed.st.subarray(AT.order, AT.order + 14)];
 const isAmp = b => AMP.includes(b), isCab = b => CAB.includes(b);
 const kindOf = b => isAmp(b) ? b - 3 : isCab(b) ? b - 10 : -1;      // its place in ed.a
-const catOf = (b, model) => isAmp(b) ? 32 : isCab(b) ? 33 : (model >> 3 & 15) || OWN_CAT[b];
-const modelOf = b => EFFECTS[catOf(b, fx(b)[1])][1][isAmp(b) || isCab(b) ? fx(b)[1] : fx(b)[1] & 7];
+// The Twin Echo is the Delay's ninth type and goes by a number the Gate doesn't use (orl_sub)
+const TWIN = 11, subOf = model => model === TWIN ? 8 : model & 7, typeOf = (cat, sub) => cat === 9 && sub === 8 ? TWIN : cat << 3 | sub;
+const kindIn = model => model === TWIN ? 9 : model >> 3 & 15;         // the kind a type's number names, 0: the block's own
+const catOf = (b, model) => isAmp(b) ? 32 : isCab(b) ? 33 : kindIn(model) || OWN_CAT[b];
+const modelOf = b => EFFECTS[catOf(b, fx(b)[1])][1][isAmp(b) || isCab(b) ? fx(b)[1] : subOf(fx(b)[1])];
 const hex = a => [...a].map(x => x.toString(16).padStart(2, '0')).join('');
 const unhex = s => Uint8Array.from(s.match(/../g), x => parseInt(x, 16));
 const snapshot = () => ({st: hex(tidyEqs(ed.st)), a: [...ed.a], bpm: ed.bpm, exp: [...ed.exp]});
@@ -77,7 +80,7 @@ const NEW_MEANING = {                        // pedal firmware 1.4.1's effects, 
   '15/6/1': v => time(2 * 2 ** (v * 7.965784 / 127)),
 };
 function meaning(b, i, v) {
-  const cat = catOf(b, fx(b)[1]), sub = fx(b)[1] & 7, own = NEW_MEANING[[cat, sub, i].join('/')];
+  const cat = catOf(b, fx(b)[1]), sub = subOf(fx(b)[1]), own = NEW_MEANING[[cat, sub, i].join('/')];
   if (own) return own(v);
   if (cat === 8) return pitch(sub, i, v);
   if (cat === 9 && i === 0) return Math.round(delayMs(sub, v)) + ' ms';
@@ -133,13 +136,13 @@ function undo() {
 }
 
 function setType(b, model) {                 // an effect block; `model` with its category
-  const cat = model >> 3, was = catOf(b, fx(b)[1]), [most, counts] = limitOf(cat, model & 7);
-  if (effectBlocks(cat).filter(o => o !== b && counts(fx(o)[1] & 7)).length >= most) {
+  const cat = kindIn(model), was = catOf(b, fx(b)[1]), [most, counts] = limitOf(cat, subOf(model));
+  if (effectBlocks(cat).filter(o => o !== b && counts(subOf(fx(o)[1]))).length >= most) {
     toast(`The pedal can't run more than ${most} of those in one sound`);
     return redraw();
   }
   change(() => {
-    fx(b).set([1, model, ...EFFECTS[cat][1][model & 7][2].map(p => p[1])]);
+    fx(b).set([1, model, ...EFFECTS[cat][1][subOf(model)][2].map(p => p[1])]);
     if (cat !== was || cat === 15) ed.st[AT.div + b] = 0;
     if (cat !== was) ed.st[AT.vol + b] = 0;
     if (fourTap(b) && !ed.st[AT.div + b]) ed.st[AT.div + b] = 1;       // its taps are notes
@@ -202,10 +205,10 @@ function typePicker(b) {
       h('optgroup', {label: 'Built into the pedal'}, EFFECTS[isAmp(b) ? 32 : 33][1].slice(1).map((m, i) => opt('m' + (i + 1), m[0])))].filter(Boolean),
     empty(b) ? '' : model ? 'm' + model : 'c' + ed.a[k], v => setSource(b, v), 'Type');
   }
-  const cat = catOf(b, model), now = cat << 3 | model & 7;
+  const cat = catOf(b, model), now = typeOf(cat, subOf(model));
   const kinds = select(CATS.map(c => opt(c, EFFECTS[c][0])), cat, v => setType(b, v << 3 | (+v === 15 ? 1 : 0)), 'Kind of effect');
-  const models = select(EFFECTS[cat][1].map((m, i) => [cat << 3 | i, m[0]]).filter(([v]) => v !== DYNEQ || now === DYNEQ)
-    .map(([v, name]) => opt(v, name + (isNew(v) && !has14() ? ' (needs OpenRig 1.6)' : ''))),
+  const models = select(EFFECTS[cat][1].map((m, i) => [typeOf(cat, i), m[0]]).filter(([v]) => v !== DYNEQ || now === DYNEQ)
+    .map(([v, name]) => opt(v, name + (isNew(v) && !has14() ? ' (needs OpenRig 1.6)' : v === TWIN && !hasTwin() ? ' (needs OpenRig 1.6.2)' : ''))),
     now, v => setType(b, +v), 'Type');
   return h('div', {className: 'row'}, h('div', {className: 'grow'}, kinds), h('div', {className: 'grow'}, models));
 }

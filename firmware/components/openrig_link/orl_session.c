@@ -100,6 +100,7 @@ static void handle(const uint8_t *m, size_t len)
         orl_presets_t names;
         if (m[4] == ORL_RX_HELLO) {
             s_st.beat = orl_parse_beat(m, len);
+            s_st.twin = orl_parse_twin(m, len);
         } else if (m[4] == ORL_RX_PING && orl_parse_ping(m, len, &g)) {
             bool first = s_st.link != ORL_READY;
             s_st.ping = g;
@@ -194,7 +195,7 @@ static void set_link(orl_link_t link)
     xSemaphoreTake(s_mux, portMAX_DELAY);
     s_st.link = link;
     if (link == ORL_CONNECTING) s_st.epoch++;
-    s_st.beat = false;
+    s_st.beat = s_st.twin = false;
     answer(NULL, 0);
     memset(&s_st.presets, 0, sizeof(s_st.presets));
     memset(&s_st.params, 0, sizeof(s_st.params));

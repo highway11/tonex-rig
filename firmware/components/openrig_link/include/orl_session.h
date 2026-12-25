@@ -17,6 +17,7 @@ typedef struct {
     orl_presets_t presets;
     orl_params_t  params;
     bool          beat;          // it keeps tempo-following LFOs on a beat clock (orl_beat)
+    bool          twin;          // a test build that has the Twin Echo: orl_has_twin
     orl_tuner_t   tuner;         // also when it was started on the pedal itself
     uint8_t       playing;       // slot we asked for last, else what the pedal reports (16-149: not one of ours)
     uint32_t      version;       // goes up with every change

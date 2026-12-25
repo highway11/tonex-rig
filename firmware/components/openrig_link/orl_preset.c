@@ -8,14 +8,15 @@ uint8_t orl_category(int block, uint8_t model)
 {
     static const uint8_t DEFAULT[ORL_BLOCKS] = { 1, 2, 3, 0, 0, 4, 6, 9, 10, 8, 5, 7, 0, 0 };   // fx.h
     const uint8_t cat = model >> 3 & 0x0F;
-    return DEFAULT[block] == 0 ? 0 : cat ? cat : DEFAULT[block];
+    return DEFAULT[block] == 0 ? 0 : model == ORL_MODEL_TWIN ? 9 : cat ? cat : DEFAULT[block];
 }
 
 int orl_ext_used(int block, uint8_t model)
 {
-    const int m = model & 7;
+    const int m = orl_sub(model);
     switch (orl_category(block, model)) {
     case 1:  return m == 2;                              // the Expander's Max reduction (1.4.4)
+    case 9:  return m == ORL_SUB_TWIN ? 4 : 0;           // the Twin Echo's Mod Rate, Saturation and Spacing, from the second
     case 10: return m == 2 || m >= 5;                    // Spring, the plates and Cloud: their modulation (1.4.4)
     case 7:  return m == 3 || m == 4 || m == 6;          // the tremolos' and the Pattern Slicer's shape
     case 8:  return m == 6 ? 3 : 0;                      // the Harmonizer's second voice: interval, balance, spread
@@ -116,6 +117,8 @@ void orl_eq_tidy(orl_state_t *s)
     for (int b = 0; b < ORL_BLOCKS; b++) {
         if (s->b[ORL_ST_OUT_VOL + b] == 64) s->b[ORL_ST_OUT_VOL + b] = 0;
         for (int i = orl_ext_used(b, orl_fx_c(s, b)[1]); i < 4; i++) s->b[ORL_ST_EXT_P + b * 4 + i] = 0;
+        // A delay's first is a Kill Dry of its own. Here that is one switch for the sound, as with the other types.
+        if (orl_category(b, orl_fx_c(s, b)[1]) == 9) s->b[ORL_ST_EXT_P + b * 4] = 0;
     }
 }
 

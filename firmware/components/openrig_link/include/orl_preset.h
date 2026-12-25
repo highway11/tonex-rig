@@ -74,6 +74,10 @@ void orl_eq_set_cut(orl_state_t *s, int block, const uint8_t *cut);       // NUL
 void orl_eq_tidy(orl_state_t *s);
 
 uint8_t orl_category(int block, uint8_t model);          // the effect's, numbered as OpenRig does; 0 for amps and cabs
+// The type within its category: 0..7, and 8 for the Twin Echo, the Delay's ninth. Its number is one the Gate doesn't use.
+#define ORL_MODEL_TWIN 11
+#define ORL_SUB_TWIN    8
+static inline uint8_t orl_sub(uint8_t model) { return model == ORL_MODEL_TWIN ? ORL_SUB_TWIN : model & 7; }
 int orl_ext_used(int block, uint8_t model);              // how many of its four further settings an effect has
 
 static inline uint8_t *orl_fx(orl_state_t *s, int block) { return s->b + ORL_ST_FX + block * 6; }

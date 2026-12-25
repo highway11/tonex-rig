@@ -86,6 +86,7 @@ static bool s_master_on = true;         // off: plays as if flat, the settings k
 static eq_own_t s_eq_own = EQ_OWN_CUTS; // what the pedal keeps for each EQ block
 static bool s_new_fx = true;            // it has 1.4.0's effects and settings
 static bool s_loud_taps = true;         // and plays 4-tap delays on the louder scale (1.4.2)
+static bool s_twin = true;              // and has the Twin Echo
 
 // The sound open in the web page's editor. While heard it plays instead of the part we are on.
 // solo: 1 or 2 = only path A or B is heard, in the centre (the page's audition). Only what plays has it:
@@ -208,6 +209,7 @@ static const tone_t *resolve(const song_t *s, int part, bool current, orl_state_
         const tone_tempo_t tempo = tempo_of(s, part, current);
         tone_tempo(out, &tempo);
         tone_fx_fit(out, s_new_fx);
+        tone_twin_fit(out, s_twin);
         tone_taps_fit(out, s_loud_taps);
         tone_eq_fit(out, s_eq_own);
         master_eq_t off;
@@ -552,7 +554,7 @@ static int effect(const orl_state_t *st, uint8_t cat, bool *on, uint8_t *model)
     for (int b = 0; b < ORL_BLOCKS; b++) {
         const uint8_t *fx = orl_fx_c(st, b);
         if (b == s_eq_block || tone_category(b, fx[1]) != cat) continue;
-        if (n++ == 0 || (fx[0] && !*on)) *model = fx[1] & 7;
+        if (n++ == 0 || (fx[0] && !*on)) *model = orl_sub(fx[1]);
         if (fx[0]) *on = true;
     }
     return n;
@@ -639,7 +641,7 @@ static void block_name(const tone_t *t, stage_fx_t *f)
                  f->model == 0 && t->asset[kind].a.present ? t->asset[kind].a.name : fx_model_name(f->cat, f->model));
     } else {
         f->cat = tone_category(f->block, f->model);
-        f->model &= 7;
+        f->model = orl_sub(f->model);
         snprintf(f->name, sizeof(f->name), "%s: %s", fx_category_name(f->cat), fx_model_name(f->cat, f->model));
     }
 }
@@ -961,6 +963,7 @@ char *stage_now(void)
     char fw[16] = "";                                    // the pedal's firmware, "" while not connected
     if (link.link == ORL_READY) snprintf(fw, sizeof(fw), "%d.%d.%d", link.ping.fw[0], link.ping.fw[1], link.ping.fw[2]);
     cJSON_AddStringToObject(o, "pedal", fw);
+    cJSON_AddBoolToObject(o, "twin", link.link != ORL_READY || orl_has_twin(link.ping.fw, link.twin));
     cJSON_AddStringToObject(o, "note", v.note);
     cJSON_AddStringToObject(o, "eq", hex);                   // master_eq_t
     cJSON_AddBoolToObject(o, "eqFits", fits);
@@ -1599,6 +1602,7 @@ static esp_err_t look_at_pedal(void)
     lock();
     s_new_fx = orl_fw(fw) >= ORL_FW_141;
     s_loud_taps = orl_fw(fw) >= ORL_FW_142;
+    s_twin = orl_has_twin(fw, st.twin);
     s_clocked = st.beat;
     s_trails = -1;
     s_pedal_bpm = -1;

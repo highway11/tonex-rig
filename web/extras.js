@@ -35,6 +35,7 @@ function tidyEqs(old) {
   st[AT.fxx + 1] &= 1;                      // the looper before the chain: no control for it here, kept as it came
   for (let b = 0; b < 14; b++) {
     if (st[AT.vol + b] === 64) st[AT.vol + b] = 0;
+    if (!isAmp(b) && !isCab(b) && catOf(b, st[AT.fx + b * 6 + 1]) === 9) st[AT.ext + b * 4] = 0;      // a delay's own Kill Dry: here it is the sound's
     st.fill(0, AT.ext + b * 4 + further(b, st[AT.fx + b * 6 + 1]).length, AT.ext + b * 4 + 4);
   }
   return st;
@@ -42,7 +43,7 @@ function tidyEqs(old) {
 // ---- pedal firmware 1.4.1 (OpenRig 1.6)
 
 const LOG_MIX = 1, UNITY = 2;                // bits of the sound's switches
-const has14 = () => pedalAtLeast(1, 4, 1);
+const has14 = () => pedalAtLeast(1, 4, 1), hasTwin = () => now.twin !== false;
 const isNew = model => { const cat = model >> 3, m = model & 7; return (cat === 7 && m > 5) || (cat === 12 && m > 1) || (cat === 13 && m > 2) || (cat === 15 && m > 0); };
 const isLofi = model => (model >> 3 & 15) === 15 && (model & 7) === 3;
 // An effect's settings beyond its four knobs: [name, what 0 stands for, how to show it or the choices, hover]. A row of
@@ -54,6 +55,9 @@ const BODY = [['Body chamber', 64, v => percent(v), 'How big the guitar\'s body 
 const REV_MOD = [['Modulation', 0, v => v ? Math.round((v - 1) * 100 / 126) + '%' : 'Usual', 'How much the reverb\'s tail moves', NEWER]];
 const FURTHER = {
   '1/2': [['Max reduction', 0, v => v ? Math.round((v - 1) * 54 / 126 - 60) + ' dB' : 'No limit', 'The most it turns down: less makes for a smoother decay', NEWER]],
+  '9/8': [null, ['Mod rate', 45, v => (0.1 * 100 ** ((v - 1) / 126)).toFixed(v < 65 ? 2 : 1) + ' Hz', 'How fast Mod Depth sways the two echoes'],
+    ['Saturation', 39, v => Math.round((v - 1) * 100 / 126) + '%', 'Presses loud notes together and darkens the echoes, as tape does'],
+    ['Spacing', 0, ['3/4', '2/3', '1/2', 'Golden'], 'Where the first echo falls before the second, which is at the delay time. Golden is 0.618']],
   '10/2': REV_MOD, '10/5': REV_MOD, '10/6': REV_MOD, '10/7': REV_MOD,
   '7/3': SHAPE, '7/4': SHAPE,
   '7/6': [['Attack', 64, v => percent(v), 'How hard each slice starts and stops: low is smooth, high is sharp']],
@@ -79,15 +83,17 @@ const HARMONIZER = 8 << 3 | 6;
 function further(b, model) {
   if (isAmp(b) || isCab(b)) return [];
   const cat = catOf(b, model);
-  return cat === 11 ? BODY : FURTHER[cat + '/' + (model & 7)] || [];
+  return cat === 11 ? BODY : FURTHER[cat + '/' + subOf(model)] || [];
 }
 function from1(slide) { slide.querySelector('input').min = 1; return slide; }
 function furtherRows(b) {
-  const model = catOf(b, fx(b)[1]) << 3 | fx(b)[1] & 7, at = AT.ext + b * 4, fresh = isNew(model), ok = has14(), ok4 = pedalAtLeast(...NEWER), lost = [], lost4 = [];
+  const cat = catOf(b, fx(b)[1]), m = subOf(fx(b)[1]), model = typeOf(cat, m), at = AT.ext + b * 4, fresh = isNew(model), twin = model === TWIN, ok = has14(), ok4 = pedalAtLeast(...NEWER), lost = [], lost4 = [];
   const oneVoice = model === HARMONIZER && !ed.st[at];
-  const rows = further(b, fx(b)[1]).map(([name, usual, show, hover, since], i) => {
+  const rows = further(b, fx(b)[1]).map((what, i) => {
+    if (!what) return null;                                  // the pedal keeps something here that has its control elsewhere
+    const [name, usual, show, hover, since] = what;
     if (oneVoice && i) return null;                          // Balance and Spread: only with a second voice
-    if (!(since ? ok4 : ok || fresh)) {                      // an older pedal: only what is set already
+    if (!(since ? ok4 : ok || fresh || twin)) {                      // an older pedal: only what is set already
       if (!ed.st[at + i]) return null;
       (since ? lost4 : lost).push(name);
     }
@@ -97,7 +103,6 @@ function furtherRows(b) {
     return usual ? from1(row) : row;
   });
   if (model === HARMONIZER && !oneVoice) rows.push(h('p', {}, 'Voice 2 needs pedal firmware that has it (a test build for now). Any other plays voice 1 alone.'));
-  const cat = model >> 3, m = model & 7;
   const flag = (bit, name, hover) => {
     if (!ok && !(ed.st[AT.fxx] & bit)) return;
     if (!ok) lost.push(name);
@@ -117,6 +122,7 @@ function furtherRows(b) {
     row.title = 'This block\'s level while it is on, -18 to +12 dB: to match it with the sound when it is off';
     rows.push(from1(row));
   }
+  if (twin && !hasTwin()) rows.unshift(h('p', {className: 'warn'}, `The pedal has firmware ${now.pedal}, which has no Twin Echo: it plays this as a Modulated Delay until it gets 1.4.16 or later (OpenRig 1.6.2).`));
   if (!ok && fresh) rows.unshift(h('p', {className: 'warn'}, `The pedal has firmware ${now.pedal}: it leaves this effect out until it gets 1.4.1 or later (OpenRig 1.6).`));
   if (lost.length) rows.push(h('p', {className: 'warn'}, `The pedal has firmware ${now.pedal}: until it gets 1.4.1 or later (OpenRig 1.6) it plays this without ${lost.join(', ')}.`));
   if (lost4.length) rows.push(h('p', {className: 'warn'}, `The pedal has firmware ${now.pedal}: until it gets 1.4.4 or later it plays this without ${lost4.join(', ')}.`));
@@ -160,7 +166,7 @@ function choice(title, items, value, set) {  // items: [value, text, hover]
 // What setType did to block b: an EQ with bands nobody has touched gets the new model's, and a
 // block that is no longer a 4-tap delay lets go of its taps.
 function retyped(b, model) {
-  const cat = model >> 3, m = model & 7;
+  const cat = kindIn(model), m = subOf(model);
   ed.st.fill(0, AT.ext + b * 4, AT.ext + b * 4 + 4);
   if (cat !== 4) ed.st.fill(0, AT.eqOwn + b * EQ_OWN, AT.eqOwn + (b + 1) * EQ_OWN);
   else if (m >= 4 && untouched(b)) {

@@ -1437,6 +1437,47 @@ def test_settings_of_pedal_firmware_144(wide):
     assert heard(page)[208:210] == bytes([7, 3])                   # fixed times, the louder scale kept
 
 
+def test_twin_echo(wide):
+    page = wide
+    dev.S["pedal"] = "1.4.14"
+    pick(page, "Lead Boost")
+    tile(page, 8).locator(".face").click()
+    page.get_by_label("Kind of effect").select_option("9")
+    expect(page.get_by_label("Type", exact=True).locator("option", has_text="Twin Echo")).to_have_text("Twin Echo (needs OpenRig 1.6.2)")
+    page.get_by_label("Type", exact=True).select_option("11")
+    expect(page.get_by_text("which has no Twin Echo: it plays this as a Modulated Delay")).to_be_visible()
+    expect(page.get_by_label("Kind of effect")).to_have_value("9")
+    expect(page.get_by_label("Type", exact=True)).to_have_value("11")
+    st = heard(page)
+    assert list(st[66:72]) == [1, 11, 52, 58, 52, 40] and not any(st[743:747])
+    dev.S["twin"] = True                                             # our test build: 1.4.14 too
+    for _ in range(80):
+        if page.evaluate("now.twin"):
+            break
+        page.wait_for_timeout(100)
+    page.get_by_label("Type", exact=True).select_option(str(9 << 3 | 2))
+    page.get_by_label("Type", exact=True).select_option("11")
+    expect(page.get_by_text("which has no Twin Echo")).to_have_count(0)
+    expect(page.get_by_label("Type", exact=True).locator("option", has_text="Twin Echo")).to_have_text("Twin Echo")
+    for name, value in ("Time", 52), ("Feedback", 58), ("Mix", 52), ("Mod Depth", 40), ("Mod rate", 45), ("Saturation", 39):
+        expect(page.get_by_role("slider", name=name, exact=True)).to_have_value(str(value))
+    expect(page.get_by_text("0.50 Hz", exact=True)).to_be_visible()
+    expect(page.get_by_text("30%", exact=True)).to_be_visible()
+    slide(page, "Mod rate", 127)
+    expect(page.get_by_text("10.0 Hz", exact=True)).to_be_visible()
+    slide(page, "Saturation", 1)
+    page.get_by_role("group", name="Spacing", exact=True).get_by_role("button", name="Golden").click()
+    page.get_by_label("Delay time").select_option("2")
+    st = heard(page)
+    assert list(st[743:747]) == [0, 127, 1, 3] and st[67] == 11 and st[252 + 8] == 2
+    page.screenshot(path=OUT / "wide_twin.png")
+    page.get_by_label("Type", exact=True).select_option(str(9 << 3 | 7))        # another delay lets go of them
+    st = heard(page)
+    assert not any(st[743:747]) and st[67] == 9 << 3 | 7
+    page.get_by_label("Kind of effect").select_option("1")                      # and the Gate has its own three
+    expect(page.get_by_label("Type", exact=True).locator("option")).to_have_count(3)
+
+
 def test_harmonizer_second_voice(wide):
     page = wide
     dev.S["pedal"] = "1.4.12"

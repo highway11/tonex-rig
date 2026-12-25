@@ -70,7 +70,7 @@ void tone_tempo(orl_state_t *st, const tone_tempo_t *tempo)
 {
     for (int b = 0; b < ORL_BLOCKS; b++) {
         uint8_t *fx = orl_fx(st, b), d = division(st, b, tempo);
-        if (d != TEMPO_FREE) fx[2] = tempo_block_p0(tempo_kind(tone_category(b, fx[1]), fx[1]), fx[1] & 7, 1, d, tempo->bpm_x10);
+        if (d != TEMPO_FREE) fx[2] = tempo_block_p0(tempo_kind(tone_category(b, fx[1]), fx[1]), orl_sub(fx[1]), 1, d, tempo->bpm_x10);
         const uint8_t kind = tempo_kind(tone_category(b, fx[1]), fx[1]);
         st->b[ORL_ST_TEMPO_DIV + b] = tempo->clock && (kind == TEMPO_KIND_MOD || kind == TEMPO_KIND_MOD2) ? d : TEMPO_FREE;
     }
@@ -171,6 +171,16 @@ void tone_fx_fit(orl_state_t *st, bool new_fx)
         if (tone_new_fx(b, fx[1])) memcpy(fx, (const uint8_t[]){ 0, FX_EQ << 3, 64, 64, 64, 42 }, 6);
     }
     memset(st->b + ORL_ST_FXX, 0, ORL_STATE_FULL - ORL_ST_FXX);
+}
+
+void tone_twin_fit(orl_state_t *st, bool twin)
+{
+    for (int b = 0; b < ORL_BLOCKS && !twin; b++) {
+        uint8_t *fx = orl_fx(st, b);
+        if (tone_category(b, fx[1]) != FX_DELAY || orl_sub(fx[1]) != ORL_SUB_TWIN) continue;
+        fx[1] = FX_DELAY << 3 | 4;
+        memset(st->b + ORL_ST_EXT_P + b * 4, 0, 4);
+    }
 }
 
 void tone_taps_fit(orl_state_t *st, bool loud)
@@ -275,7 +285,7 @@ bool tone_ok(const orl_state_t *st)
         const uint8_t cat = tone_category(b, fx[1]);
         if (at >= ORL_BLOCKS || fx[0] > 1 || st->b[ORL_ST_LANES + b] > 3) return false;
         seen |= (uint16_t)(1u << at);
-        if (cat == 0 ? fx[1] > 16 : fx_model_name(cat, fx[1] & 7)[0] == '?') return false;
+        if (cat == 0 ? fx[1] > 16 : fx_model_name(cat, orl_sub(fx[1]))[0] == '?') return false;
         n[cat]++;
         rotary += cat == FX_MOD2 && (fx[1] & 7) == 5;
         freeze += cat == FX_FREEZE && (fx[1] & 7) < 2;

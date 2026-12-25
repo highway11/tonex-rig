@@ -23,6 +23,8 @@ brings its own presets back.
   to ground, and 1M from its input to ground: without that, an unplugged pedal sends random positions. Unplugged, the
   sound plays with its own settings. **Menu > Expression pedals: test** shows what they send. Pedal
   firmware before 1.4.16 doesn't glide between the steps: there a moving wah or volume clicks.
+- **Twin Echo**, OpenRig 1.6.2's delay, needs pedal firmware 1.4.16 (or a test build that says it has it). Any other
+  pedal gets the Modulated Delay instead.
 - **Hold a button on the screen** to adjust that part or effect with sliders. You hear it at once; it
   is kept only when you choose this part, the whole song, or everywhere the sound is used.
 - **Menu**: setlists, songs, volume and EQ, tuner, sounds (copy the pedal's presets here), footswitch

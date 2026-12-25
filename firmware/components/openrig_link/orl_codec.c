@@ -163,6 +163,17 @@ bool orl_parse_beat(const uint8_t *m, size_t len)
     return len >= 18 && m[4] == ORL_RX_HELLO && (m[15] & 1);         // features: 7 bits each, this is the eighth
 }
 
+bool orl_parse_twin(const uint8_t *m, size_t len)
+{
+    return len >= 18 && m[4] == ORL_RX_HELLO && (m[15] & 0x40);      // the fourteenth
+}
+
+bool orl_has_twin(const uint8_t fw[3], bool says)
+{
+    if (fw[0] != 1 || fw[1] != 4) return fw[0] > 1 || (fw[0] == 1 && fw[1] > 4);
+    return fw[2] >= 16 || (fw[2] == 14 && says);
+}
+
 bool orl_parse_presets(const uint8_t *m, size_t len, orl_presets_t *out)
 {
     if (len < 8 || m[4] != ORL_RX_PRESETS || m[5] >= ORL_SLOTS || m[6] != ORL_SLOTS) return false;

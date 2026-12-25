@@ -65,6 +65,13 @@ int main(void)
     CHECK(!orl_parse_beat(hi, 18));
     hi[15] = 1;
     CHECK(orl_parse_beat(hi, 18) && !orl_parse_beat(hi, 17));
+    CHECK(!orl_parse_twin(hi, 18));
+    hi[15] = 0x41;                                                // our 1.4.14 with the Twin Echo
+    CHECK(orl_parse_twin(hi, 18) && orl_parse_beat(hi, 18) && !orl_parse_twin(hi, 17));
+    static const struct { uint8_t fw[3]; bool says, has; } TWIN[] = {
+        { { 1, 4, 14 }, false, false }, { { 1, 4, 14 }, true, true }, { { 1, 4, 16 }, false, true }, { { 1, 4, 17 }, false, true },
+        { { 1, 4, 12 }, true, false }, { { 1, 3, 83 }, false, false }, { { 1, 5, 0 }, false, true }, { { 2, 0, 0 }, false, true } };
+    for (size_t i = 0; i < sizeof(TWIN) / sizeof(TWIN[0]); i++) CHECK(orl_has_twin(TWIN[i].fw, TWIN[i].says) == TWIN[i].has);
     CHECK(!OK(ORL_SLOT, (1 << 4) | (1 << 5), 0x35, 5));           // both slots of a part change
     CHECK(!OK(ORL_SLOT, (1 << 4) | (1 << 5), 0x35, 4));
     CHECK(OK(ORL_SLOT, (1 << 4) | (1 << 5), 0x35, 6));

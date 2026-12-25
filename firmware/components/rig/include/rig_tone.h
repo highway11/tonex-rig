@@ -118,6 +118,9 @@ void tone_fx_fit(orl_state_t *st, bool new_fx);
 // 4-tap taps on the louder scale (pedal firmware 1.4.2, up to 2 instead of 0.6), back onto the old one for an
 // older pedal, as far as it goes.
 void tone_taps_fit(orl_state_t *st, bool loud);
+// The Twin Echo, for a pedal that doesn't have it (it would play a noise gate): the Modulated Delay, the nearest one,
+// with the same time, feedback and mix. After tone_tempo.
+void tone_twin_fit(orl_state_t *st, bool twin);
 bool tone_new_fx(int block, uint8_t model);               // an effect that came with 1.4.0
 // Places it, after tone_eq_fit. `keep`: categories (bits) the song's buttons can switch on. Returns that
 // block, or -1 when there is no room and nothing was changed.

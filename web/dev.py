@@ -57,7 +57,7 @@ def reset():                                              # captures: hash, name
             at += 31 + n
     S.update(rev=1, temp=0, tones=tones, lib=json.loads((LIB / "starter.json").read_text(encoding="utf-8")), set=0, pos=0,
              part=0, build="aaaaaaaa", restored={}, trial=0, away=0, home="", bad_update=False, captures=captures, edit=None, sent=0, data={},
-             eq=MASTER_FLAT, eq_on=True, late=50, eq_block=10, fits=True, levels=None, asked=0, spectrum=None, spec_block=-1, tempo=None, pedal="1.3.73",
+             eq=MASTER_FLAT, eq_on=True, late=50, eq_block=10, fits=True, levels=None, asked=0, spectrum=None, spec_block=-1, tempo=None, pedal="1.3.73", twin=False,
              volume=64, loud=None, loud_asked=[], loud_n=0,
              pfw={"file": None, "auto": False, "state": "idle", "progress": 0, "why": "", "running": "", "installed": True,
                   "loader": False}, pfw_fail=False, restart_cleared=False)
@@ -85,6 +85,8 @@ def tidy(st):
             st[697 + b] = 0
         used = ext_used(b, st[19 + b * 6])
         st[711 + b * 4 + used:715 + b * 4] = bytes(4 - used)
+        if st[19 + b * 6] == 11 and OWN_CAT[b]:             # the Twin Echo's first is a Kill Dry of its own
+            st[711 + b * 4] = 0
     return bytes(st)
 
 
@@ -95,6 +97,8 @@ def ext_used(b, model):
     """orl_ext_used: how many of 1.4.0's four further settings an effect has."""
     if not OWN_CAT[b]:
         return 0
+    if model == 11:                                         # the Twin Echo
+        return 4
     cat = model >> 3 & 15 or OWN_CAT[b]
     return {1: {2: 1}, 10: {2: 1, 5: 1, 6: 1, 7: 1}, 7: {3: 1, 4: 1, 6: 1}, 8: {6: 3}, 11: dict.fromkeys(range(8), 2), 12: {2: 1, 3: 1}, 13: {3: 1, 4: 2, 5: 2},
             15: {1: 1, 2: 1, 3: 2, 4: 1, 5: 1, 6: 1}}.get(cat, {}).get(model & 7, 0)
@@ -190,7 +194,7 @@ class Handler(BaseHTTPRequestHandler):
                     "part": S["part"], "note": "Pedal CPU 81%", "cpu": 81, "temp": S["temp"], "bpm": e["bpm"] if e else own[1] if own else s["bpm"] if s else 0,
                     "tempo": "sound" if e else "set" if own else "song",
                     "edit": S["edit"]["id"] if S["edit"] and S["edit"]["hear"] else 0, "eq": S["eq"], "eqFits": S["fits"], "eqOn": S["eq_on"], "oneLate": S["late"], "eqBlock": S["eq_block"] if S["fits"] else -1,
-                    "pedal": S["pedal"], "volume": S["volume"]})
+                    "pedal": S["pedal"], "twin": S["twin"] or tuple(map(int, (S["pedal"] or "9.9").split("."))) >= (1, 4, 16), "volume": S["volume"]})
 
     def get_meters(self, q, body):                          # strums, unless a test says what
         S["asked"] += 1

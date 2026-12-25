@@ -668,7 +668,8 @@ static void check_sound(const char *where)
             song_buttons(s, bt);
             for (int k = 0; k < 6; k++) if (bt[k].type == BTN_TOGGLE || bt[k].type == BTN_HOLD) keep |= 1 << bt[k].arg;
             tone_fx_fit(&want, s_fw141);
-            tone_taps_fit(&want, s_fw145);
+            tone_twin_fit(&want, false);
+    tone_taps_fit(&want, s_fw145);
             tone_eq_fit(&want, eq_own());
             // 1.3.60 shares the cuts between all EQs: with cuts the master EQ steps aside where another one plays
             const bool cuts = s_eq.cut[0] != 0 || s_eq.cut[1] != 127;
@@ -742,6 +743,7 @@ static orl_state_t played(const tone_t *t)      // the sound being edited, as th
     song_buttons(s, bt);
     for (int k = 0; k < 6; k++) if (bt[k].type == BTN_TOGGLE || bt[k].type == BTN_HOLD) keep |= 1 << bt[k].arg;
     tone_fx_fit(&want, s_fw141);
+    tone_twin_fit(&want, false);
     tone_taps_fit(&want, s_fw145);
     tone_eq_fit(&want, eq_own());
     tone_master_eq(&want, &s_eq, keep, eq_own());
