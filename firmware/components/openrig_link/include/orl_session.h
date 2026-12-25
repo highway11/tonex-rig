@@ -58,11 +58,14 @@ void orl_live_fxx(const orl_state_t *s, const orl_state_t *was);
 esp_err_t orl_beat(uint8_t what, uint16_t bpm_x10);
 esp_err_t orl_live_div(uint8_t block, uint8_t div);      // the note value a block's speed follows (ORL_ST_TEMPO_DIV)
 
-// For the whole pedal, not a preset. None of these are written to the pedal's flash.
+// For the whole pedal, not a preset. Only orl_limiter can be written to the pedal's flash.
 esp_err_t orl_split(const uint8_t split[9]);       // of the sound playing, as in orl_state_t
 esp_err_t orl_volume(uint8_t value);
 esp_err_t orl_trails(bool on);        // delays and reverbs ring on through a preset change (OpenRig's Trails); RAM only
 esp_err_t orl_tuner(bool on);         // the pedal mutes itself meanwhile, unless set otherwise in OpenRig
+// The output limiter: ceiling 0-127 in steps of 0.1 dB, 127 = 0 dB. Sends only what the pedal doesn't have yet: with
+// OpenRig installed it saves a change to its flash a second later. Started in RAM it writes nothing.
+esp_err_t orl_limiter(bool on, uint8_t ceiling);
 
 // Restarts the pedal: to_loader into its boot ROM loader (orl_usb_loader_run then starts a firmware in
 // its RAM), else into the firmware installed in its flash. Neither writes flash. The link drops.

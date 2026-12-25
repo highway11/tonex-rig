@@ -68,6 +68,8 @@ int  stage_box_block(int box);                               // the effect a but
 void stage_master(master_eq_t *eq, bool *fits, bool *on);    // fits: the part playing has room for it
 void stage_master_set(const master_eq_t *eq);
 void stage_master_on(bool on);
+// The pedal's output limiter (orl_limiter), on everything. Kept over a restart; left as the pedal has it until set here.
+void stage_limiter_set(bool on, uint8_t ceiling);
 
 // ---- for the web page
 // The whole library apart from the tones' contents. `rev` goes up with every change made anywhere.

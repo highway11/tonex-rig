@@ -77,14 +77,14 @@ void xTaskNotifyGive(TaskHandle_t t) { SetEvent(t); }
 uint32_t ulTaskNotifyTake(int c, uint32_t ms) { (void)c; return WaitForSingleObject(t_event, ms) == WAIT_OBJECT_0; }
 void vTaskDelay(uint32_t ms) { Sleep(ms); }
 
-static struct { char key[16]; uint8_t v[64]; size_t n; } s_nvs[4];
+static struct { char key[16]; uint8_t v[64]; size_t n; } s_nvs[8];
 esp_err_t nvs_open(const char *ns, int m, nvs_handle_t *h) { (void)ns; (void)m; *h = 1; return ESP_OK; }
 esp_err_t nvs_commit(nvs_handle_t h) { (void)h; return ESP_OK; }
 void nvs_close(nvs_handle_t h) { (void)h; }
 esp_err_t nvs_set_blob(nvs_handle_t h, const char *k, const void *in, size_t n)
 {
     (void)h;
-    for (int i = 0; i < 4; i++) if (!s_nvs[i].key[0] || !strcmp(s_nvs[i].key, k)) {
+    for (int i = 0; i < 8; i++) if (!s_nvs[i].key[0] || !strcmp(s_nvs[i].key, k)) {
         strcpy(s_nvs[i].key, k); memcpy(s_nvs[i].v, in, n); s_nvs[i].n = n; return ESP_OK;
     }
     return ESP_FAIL;
@@ -92,7 +92,7 @@ esp_err_t nvs_set_blob(nvs_handle_t h, const char *k, const void *in, size_t n)
 esp_err_t nvs_get_blob(nvs_handle_t h, const char *k, void *out, size_t *n)
 {
     (void)h;
-    for (int i = 0; i < 4; i++) if (!strcmp(s_nvs[i].key, k)) { memcpy(out, s_nvs[i].v, s_nvs[i].n); *n = s_nvs[i].n; return ESP_OK; }
+    for (int i = 0; i < 8; i++) if (!strcmp(s_nvs[i].key, k)) { memcpy(out, s_nvs[i].v, s_nvs[i].n); *n = s_nvs[i].n; return ESP_OK; }
     return ESP_ERR_NOT_FOUND;
 }
 bool board_switches_ok(void) { return true; }
@@ -126,6 +126,7 @@ typedef struct { bool filled; orl_state_t st; orl_asset_t a[4]; uint8_t data[4][
 static pslot_t s_flash[16], s_ram[16];
 static orl_state_t s_live;
 static int s_active, s_old = -1, s_writes, s_selects, s_fail_next, s_live_msgs, s_param_msgs, s_split_msgs;
+static int s_lim_msgs;
 static int s_trails = 1, s_trails_sel = -1;   // the pedal's Trails (on by default), and what it was at the last change
 static bool s_fw68;                      // the pedal runs 1.3.68 or later ("fw68", "fw73", "fw81" or "fw141" on the command line)
 static bool s_fw73;                      // the pedal runs 1.3.73 or later
@@ -226,7 +227,7 @@ static void plug(void)                   // power on: RAM is what flash holds
     s_fw_bpm = 1200, s_fw_one = -1;
     s_status.ping.cpu = 81;
     s_status.ping.temp = s_fw81 ? 48 : 0;
-    s_status.params = (orl_params_t){ true, 80, true };
+    s_status.params = (orl_params_t){ .known = true, .volume = 80, .one_volume = true, .has_limiter = true, .ceiling = 117 };
     ReleaseSemaphore(s_pm, 1, 0);
 }
 static void unplug(void) { WaitForSingleObject(s_pm, INFINITE); s_status.link = ORL_NO_PEDAL; ReleaseSemaphore(s_pm, 1, 0); }
@@ -445,6 +446,8 @@ static size_t pedal(uint8_t cmd, const uint8_t *p, size_t n, uint8_t *r)
         if (p[0] == 18) s_status.params.volume = p[1];
         else if (p[0] == 30) s_status.tuner = (orl_tuner_t){ .on = p[1] >= 64 };
         else if (p[0] == 29) s_trails = p[1] >= 64;
+        else if (p[0] == 42) s_status.params.limiter = p[1] >= 64, s_lim_msgs++;
+        else if (p[0] == 43) s_status.params.ceiling = p[1], s_lim_msgs++;
         else CHECK(0, "pedal setting %d", p[0]);
         return 0;
     case 0x31: orl_fx(&s_live, p[0])[0] = p[1]; return 0;
@@ -515,6 +518,15 @@ esp_err_t orl_beat(uint8_t what, uint16_t bpm) { return talk(ORL_LIVE, 0x4F, (ui
 esp_err_t orl_live_div(uint8_t b, uint8_t d) { return talk(ORL_LIVE, 0x4F, (uint8_t[]){ 2, 0x7F, b, d }, 4, NULL, NULL); }
 esp_err_t orl_volume(uint8_t v) { return talk(ORL_LIVE, 0x26, (uint8_t[]){ 18, v }, 2, NULL, NULL); }
 esp_err_t orl_tuner(bool on) { return talk(ORL_LIVE, 0x26, (uint8_t[]){ 30, on ? 127 : 0 }, 2, NULL, NULL); }
+esp_err_t orl_limiter(bool on, uint8_t ceiling)          // as in orl_session.c
+{
+    orl_status_t st;
+    orl_get_status(&st);
+    if (st.link != ORL_READY || !st.params.has_limiter) return ESP_ERR_INVALID_STATE;
+    if (st.params.ceiling != ceiling) talk(ORL_LIVE, 0x26, (uint8_t[]){ 43, ceiling }, 2, NULL, NULL);
+    if (st.params.limiter != on) talk(ORL_LIVE, 0x26, (uint8_t[]){ 42, on ? 127 : 0 }, 2, NULL, NULL);
+    return ESP_OK;
+}
 esp_err_t orl_trails(bool on) { return talk(ORL_LIVE, 0x26, (uint8_t[]){ 29, on ? 127 : 0 }, 2, NULL, NULL); }
 
 // ---- screen
@@ -1092,6 +1104,37 @@ static void cut_tails(void)
     check_sound("after cut tails");
 }
 
+static bool now_says(const char *what)
+{
+    char *js = stage_now();
+    const bool yes = js && strstr(js, what);
+    free(js);
+    return yes;
+}
+
+// The pedal's output limiter: its own until set here, then ours on every pedal that connects
+static void limiter(bool second)
+{
+    printf("== limiter\n");
+    const orl_params_t *p = &s_status.params;
+    if (second) {
+        CHECK(p->limiter && p->ceiling == 97 && now_says("\"limiter\":[1,97]"), "kept over a restart: %d %d", p->limiter, p->ceiling);
+        return;
+    }
+    CHECK(!s_lim_msgs && now_says("\"limiter\":[0,117]"), "the pedal's own, not touched: %d", s_lim_msgs);
+    stage_limiter_set(true, 97); run(300);
+    CHECK(p->limiter && p->ceiling == 97 && s_lim_msgs == 2 && now_says("\"limiter\":[1,97]"), "set: %d %d, %d", p->limiter, p->ceiling, s_lim_msgs);
+    stage_limiter_set(true, 97); run(4000);
+    uint8_t kept[2] = { 0 };
+    CHECK(nvs_get_blob(1, "limiter", kept, &(size_t){ 2 }) == ESP_OK && kept[0] == 1 && kept[1] == 97, "saved: %d %d", kept[0], kept[1]);
+    CHECK(s_lim_msgs == 2, "sent once: %d", s_lim_msgs);
+    unplug(); run(500);
+    CHECK(now_says("\"limiter\":[1,97]"), "known without a pedal");
+    plug(); run(4000);
+    CHECK(p->limiter && p->ceiling == 97 && s_lim_msgs == 4, "again after a reconnect: %d %d, %d", p->limiter, p->ceiling, s_lim_msgs);
+    check_sound("after the limiter");
+}
+
 // The tempo a sound is usually played at: kept with it, heard only while it is edited by itself
 static void pedal_at(int mv) { stage_pedals((const uint16_t[]){ (uint16_t)mv, 700 }); run(20); }
 
@@ -1593,6 +1636,7 @@ int main(int argc, char **argv)
     foot_load();
     if (foot_learning()) for (int i = 0; i < SWITCHES; i++) foot_learn_press((uint8_t)i);
     CHECK(!foot_learning() && foot_number(7) == 7, "learning");
+    if (second) nvs_set_blob(1, "limiter", (uint8_t[]){ 1, 97 }, 2);       // what an earlier run saved
     CHECK(store_start() == ESP_OK && stage_start() == ESP_OK, "start");
 
     lv_init();
@@ -1957,6 +2001,7 @@ int main(int argc, char **argv)
         stage_where(&set, &pos);
         beat_clock();
         cut_tails();
+        limiter(second);
         stage_goto(set, pos); run(3000);
     }
 

@@ -11,7 +11,7 @@ WIDE.addEventListener('change', () => { if (lib && !paused) redraw(); });
 const HUE = {1: '#e0b040', 2: '#e0b040', 3: '#ff8550', 13: '#ff8550', 4: '#5fcf80', 5: '#e58fd0', 6: '#6aa5ff', 7: '#6aa5ff', 8: '#c5a3ff',
   9: '#45d0c5', 10: '#b794ff', 11: '#d8b08a', 12: '#8fd3ff', 14: '#ff9d9d', 15: '#7fd6a8', 32: '#ff7373', 33: '#d0a980'};
 const UNDO_KEPT = 30;
-let shown = 3;                               // the tile whose settings are open: a block, 'mix' or 'master'. Stays between sounds
+let shown = 3;                               // the tile whose settings are open: a block, 'mix', 'master' or 'out'. Stays between sounds
 
 // ---- drafts: {s: the changed sound, base: what was saved then, name, undo, own, from, part}
 
@@ -175,7 +175,7 @@ let masterSending = false, masterAgain = false;
 const masterEq = () => master || (now.eq && now.eq.length === M_LEN * 2 ? unhex(now.eq) : null);
 const masterFlat = e => [0, 1, 2, 3, 4].every(i => e[i * 3 + 1] === 64) && e[30] === 64 && e[M_CUT] === 0 && e[M_CUT + 1] === 127;
 const masterOn = () => now.eqOn !== false;
-const eqSeen = () => JSON.stringify([now.eq, now.eqFits, now.eqOn]);
+const eqSeen = () => JSON.stringify([now.eq, now.eqFits, now.eqOn, now.limiter]);
 function masterState() {
   const eq = masterEq();
   return !eq ? '...' : !masterOn() ? 'Off' : masterFlat(eq) ? 'Flat' : now.eqFits ? 'On' : 'No room here';
@@ -255,6 +255,42 @@ function masterPanel() {
       'It isn\'t part of this sound and is saved by itself. The pedal only works on the bands that boost or cut.'),
     eq && masterOn() && !now.eqFits && !masterFlat(eq) && h('p', {className: 'warn'}, `The master EQ doesn't reach this sound: ${why}.`),
     eq && h('div', {className: 'knobs'}, eqGraph(src), eqSlider(src, 'EQ level', eq[30], signedDb, v => { src.own()[30] = v; }), ...cutRows(src)));
+}
+
+// ---- the pedal's output limiter: the last thing every sound goes through. `now.limiter`: [on, ceiling in steps of
+// 0.1 dB, 127 = 0 dB], null while the controller doesn't know (never set here, and no pedal connected).
+
+let limEdits = 0, limBusy = false;
+const limiterName = () => now.limiter && now.limiter[0] ? 'Limiter on' : 'Pedal';
+async function setLimiter(on, ceiling, dragging) {
+  now.limiter = [on ? 1 : 0, ceiling];
+  seenEq = eqSeen();
+  limEdits++;
+  if (dragging) { if ($('#outname')) $('#outname').textContent = limiterName(); } else render();
+  if (limBusy) return;
+  limBusy = true;
+  try {
+    for (let sent; sent !== '' + now.limiter;) {             // always the newest; one at a time
+      sent = '' + now.limiter;
+      await api('POST', `limiter?on=${now.limiter[0]}&ceil=${now.limiter[1]}`);
+    }
+  } catch (e) {
+    if (e.status !== 401) toast('The limiter was not changed: ' + e.message);
+    seenEq = '';                                             // the next look at the controller puts it back
+  }
+  limBusy = false;
+  limEdits++;
+}
+function outPanel() {
+  const [on, ceiling] = now.limiter || [0, 117];
+  return h('div', {className: 'panel', style: '--hue:#8fa3b5'},
+    h('div', {className: 'row'}, h('h2', {className: 'grow'}, h('b', {}, 'Every sound'), 'Output limiter'),
+      btn(on ? 'ON' : 'off', () => setLimiter(!on, now.limiter[1]), on ? 'go' : '', on ? 'Turn the limiter off' : 'Turn the limiter on', !now.limiter)),
+    h('p', {}, 'Catches peaks at the pedal\'s output that would clip, like echoes piling up at high feedback. Meanwhile it turns everything down, ' +
+      'not only the echoes. If the output still says CLIPPING, lower the ceiling. It can\'t undo distortion made earlier, in an amp or inside a delay.'),
+    metersOn && h('div', {className: 'level'}, 'Output level', meter(OUT), meterNumber(OUT)),
+    now.limiter ? h('div', {className: 'knobs'}, range('Ceiling', ceiling, v => ((v - 127) / 10).toFixed(1) + ' dB', v => setLimiter(now.limiter[0], v, true), () => {}))
+      : h('p', {className: 'warn'}, 'Connect the pedal to set the limiter.'));
 }
 
 // ---- level meters. What the pedal sends is in steps of 0.5 dB: 127 = 0 dB or more, 0 = -63.5 dB or less.
@@ -618,8 +654,9 @@ function takeLoud(s) {
 const chosenTile = () => shown === 'mix' && !split()[0] ? 3 : shown;
 function pick(x) { shown = x; render(); }
 function fixed(id, kind, name, hue, end) {   // a tile that stays where it is; `id`: what it opens, if anything
+  const at = id === 'out' ? OUT : id ? -1 : IN;                                       // the level it shows
   return h(id ? 'button' : 'div', {className: 'node fixed' + (end ? ' end' : '') + (id && chosenTile() === id ? ' here' : ''), style: '--hue:' + hue,
-    ...id && {type: 'button', onclick: () => pick(id)}}, h('b', {}, kind), name, id ? '' : [meterNumber(end ? OUT : IN), meter(end ? OUT : IN)]);
+    ...id && {type: 'button', onclick: () => pick(id)}}, h('b', {}, kind), name, at < 0 ? '' : [meterNumber(at), meter(at)]);
 }
 function tile(b) {
   const [kind, name] = blockTitle(b), on = !!fx(b)[0] && !empty(b);
@@ -637,7 +674,7 @@ function flow() {
   const tiles = n => order().filter(b => n < 0 || ed.st[AT.lane + b] === n).map(tile);
   const input = fixed('', 'Input', 'Guitar', '#8fa3b5'), eq = fixed('master', 'Master EQ', h('span', {id: 'master'}, masterState()), '#5fcf80', true);
   eq.classList.toggle('off', !masterOn());
-  const out = fixed('', 'Output', 'Pedal', '#8fa3b5', true);
+  const out = fixed('out', 'Output', h('span', {id: 'outname'}, limiterName()), '#8fa3b5', true);
   out.classList.add('out');
   const box = h('div', {className: 'flow'}, two ? [
     lane(0, 'Before', [input, ...tiles(0), fixed('mix', 'Split', split()[1] ? 'Lows / highs' : 'A + B', '#45d0c5', true)]),
@@ -697,6 +734,7 @@ function dragTiles(box, two) {
 function detail() {
   const x = chosenTile();
   if (x === 'master') return masterPanel();
+  if (x === 'out') return outPanel();
   if (x === 'mix') {
     return h('div', {className: 'panel', style: '--hue:#e0b040'}, h('h2', {}, h('b', {}, 'Two paths'), 'Mixer'), h('div', {className: 'knobs'}, pathSettings()));
   }

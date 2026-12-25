@@ -369,6 +369,23 @@ esp_err_t orl_volume(uint8_t value)
 esp_err_t orl_tuner(bool on) { return live(0x26, (const uint8_t[]){ ORL_P_TUNER, on ? 127 : 0 }, 2); }
 esp_err_t orl_trails(bool on) { return live(0x26, (const uint8_t[]){ ORL_P_TRAILS, on ? 127 : 0 }, 2); }
 
+esp_err_t orl_limiter(bool on, uint8_t ceiling)
+{
+    xSemaphoreTake(s_mux, portMAX_DELAY);
+    orl_params_t *p = &s_st.params;
+    esp_err_t err = s_st.link == ORL_READY && p->has_limiter ? ESP_OK : ESP_ERR_INVALID_STATE;
+    if (err == ESP_OK && p->ceiling != ceiling) {        // first, so it never works at the old one
+        err = send_locked(ORL_LIVE, 0x26, (const uint8_t[]){ ORL_P_CEILING, ceiling }, 2);
+        if (err == ESP_OK) p->ceiling = ceiling, changed();
+    }
+    if (err == ESP_OK && p->limiter != on) {
+        err = send_locked(ORL_LIVE, 0x26, (const uint8_t[]){ ORL_P_LIMITER, on ? 127 : 0 }, 2);
+        if (err == ESP_OK) p->limiter = on, changed();
+    }
+    xSemaphoreGive(s_mux);
+    return err;
+}
+
 uint32_t orl_sounding(void)
 {
     xSemaphoreTake(s_mux, portMAX_DELAY);

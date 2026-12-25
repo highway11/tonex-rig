@@ -26,14 +26,15 @@ enum {                           // replies
     ORL_RX_SPECTRUM = 0x7A,      // 25 times a second for 3 s after each 0x53 <block> (1.3.54)
 };
 
-enum { ORL_P_VOLUME = 18, ORL_P_ONE_VOLUME = 23, ORL_P_TRAILS = 29, ORL_P_TUNER = 30 };    // pedal settings we use
+enum { ORL_P_VOLUME = 18, ORL_P_ONE_VOLUME = 23, ORL_P_TRAILS = 29, ORL_P_TUNER = 30,
+       ORL_P_LIMITER = 42, ORL_P_CEILING = 43 };    // pedal settings we use
 
 // ORL_RESTART: only the pedal's two restarts, "into its boot ROM loader" (to start a firmware in RAM,
 // orl_bundle.h) and "into the firmware installed in its flash". Neither writes flash.
 typedef enum { ORL_READ = 0, ORL_LIVE = 1, ORL_SLOT = 2, ORL_RESTART = 3 } orl_level_t;
 
-// The safety gate. True only for messages we may send: nothing that writes flash or installs
-// firmware, and no slot writes to a slot in `sounding` (bit n = slot n, ORL_ELSEWHERE) or while it is 0.
+// The safety gate. True only for messages we may send: nothing that writes flash (but the output limiter's
+// settings, on a pedal with OpenRig installed) or installs firmware, and no slot writes to a slot in `sounding` (bit n = slot n, ORL_ELSEWHERE) or while it is 0.
 bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint32_t sounding);
 
 // Builds F0 7D 4E 32 <cmd> <payload> F7. Returns the length, 0 if it does not fit or a payload
@@ -71,6 +72,9 @@ typedef struct {
     bool    known;
     uint8_t volume;
     bool    one_volume;          // one volume for all presets, the pedal's knob (OpenRig's default)
+    bool    has_limiter;         // it told us these two
+    bool    limiter;             // the output limiter, at the very end of every sound (off by default)
+    uint8_t ceiling;             // steps of 0.1 dB, 127 = 0 dB
 } orl_params_t;
 
 typedef struct {

@@ -6,8 +6,9 @@ Gig Performer for a cover band: pick a song and the footswitches play that song'
 tempo-synced delays, effect switches and tap tempo. Songs, setlists and sounds are edited
 from a web page on your phone or desktop.
 
-It never writes the pedal's flash. Songs are loaded into the pedal's RAM presets as you go, and
-switching the pedal off and on brings its own presets back.
+It never writes your presets or firmware in the pedal's flash. Songs are loaded into the pedal's RAM presets as
+you go, and switching the pedal off and on brings its own presets back. (One setting can be saved in the pedal: its
+output limiter, and only if you change it here.)
 
 ![The prototype: a pedalboard with six labelled footswitches and two more, the Waveshare touchscreen in the middle, and the ToneX One on the right](docs/images/hardware-prototype.jpg)
 
@@ -109,7 +110,8 @@ The songs and sounds shown are examples.
   installed: switching the pedal off, or "Back to installed firmware", brings back the one in its flash.
 
 **Safety**
-- Every message to the pedal passes a gate that refuses anything that would write its flash or firmware.
+- Every message to the pedal passes a gate that refuses anything that would write its presets or firmware. The one
+  setting it lets through that a pedal with OpenRig installed saves in its flash is the output limiter.
   The only restarts it lets through are into the boot ROM loader (which can only write RAM) and into the
   installed firmware.
 - A slot that may be playing is never written. Loading runs in small slices, so a footswitch press

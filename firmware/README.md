@@ -9,8 +9,8 @@ smaller blocks and stutters on high-CPU sounds; 1.4.12 is the one to use until 1
 
 Plays songs. Each song has up to 6 parts, a tempo and 6 buttons (part, effect on/off,
 effect while held, tap tempo). The controller keeps the pedal's 16 presets in RAM loaded with the
-current, next and previous song. It never writes the pedal's flash: switching the pedal off and on
-brings its own presets back.
+current, next and previous song. It never writes presets to the pedal's flash: switching the pedal off and on
+brings its own back.
 
 - PREV / NEXT change song. Hold PREV for the song list, hold NEXT for the tuner (any switch leaves it).
 - **Standby** is the tuner: while it is on and muted (OpenRig's default) the pedal skips all amps and effects. After
@@ -161,7 +161,8 @@ those checks fail with the example one.
 ## Layout
 
 - `components/openrig_link`: messages (`orl_codec.c`, plain C), USB link, pedal session. Every send
-  goes through `orl_allowed`, which refuses anything that writes the pedal's flash.
+  goes through `orl_allowed`, which refuses anything that writes the pedal's flash, except
+  the output limiter's two settings (`orl_limiter`), which an installed OpenRig saves.
 - `components/board`: screen, touch, footswitches.
 - `components/rig`: songs, tones, tempo and the slot planner (plain C).
 - `main`: the app. `stage.c` plays songs and loads slots, `store.c` keeps the library, `ui.c` draws,

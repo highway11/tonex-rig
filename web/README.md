@@ -50,6 +50,9 @@ How it works:
   low and high cut and their slopes), with `eqFits` and `eqBlock`, where it plays (its spectrum); the page sends
   the whole of it back as the body of `POST /api/master`, the newest one at a time. `eqOn` false: switched off to
   compare (plays as if flat, the settings kept); the body `on` or `off` switches it.
+- The Output tile opens the pedal's output limiter (`outPanel` in `desk.js`): `limiter` in `/api/now`, `[on, ceiling]` with
+  the ceiling in steps of 0.1 dB (127 = 0 dB) or `null` when not known, changed at once by `POST /api/limiter?on=&ceil=`.
+  Until it is set here the controller leaves the pedal's own setting alone; then every pedal that connects gets it.
 - How long after Beat 1 tremolos start (`viewLate`, on the page of a song with that switch) is one setting for all
   songs: `oneLate` in `/api/now`, changed at once by `POST /api/late?ms=` (0 to 150).
 - The 4-tap timeline snaps a dragged tap to note values (Alt places it between them). A tap is a note of the

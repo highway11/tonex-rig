@@ -226,6 +226,15 @@ static esp_err_t post_late(httpd_req_t *r)                // how long after beat
     return done(r);
 }
 
+static esp_err_t post_limiter(httpd_req_t *r)             // the pedal's output limiter
+{
+    if (!allowed(r)) return ESP_FAIL;
+    const int on = query_int(r, "on", -1), ceiling = query_int(r, "ceil", -1);
+    if (on < 0 || on > 1 || ceiling < 0 || ceiling > 127) return fail(r, BAD, "The page sent nonsense");
+    stage_limiter_set(on, (uint8_t)ceiling);
+    return done(r);
+}
+
 // The page asks about 10 times a second while its meters show. With spec=<block>&ss=<number> it also gets the
 // loudness of that block's input and output (orl_loudness): "s": {"b": block, "n": newest, "e": [[in, out], ...]}
 static esp_err_t get_meters(httpd_req_t *r)
@@ -644,6 +653,7 @@ void web_start(void)
         { .uri = "/api/master", .method = HTTP_POST, .handler = post_master },
         { .uri = "/api/tempo", .method = HTTP_POST, .handler = post_tempo },
         { .uri = "/api/late", .method = HTTP_POST, .handler = post_late },
+        { .uri = "/api/limiter", .method = HTTP_POST, .handler = post_limiter },
         { .uri = "/api/tone", .method = HTTP_POST, .handler = post_tone },
         { .uri = "/api/tone", .method = HTTP_PUT, .handler = put_tone },
         { .uri = "/api/tone", .method = HTTP_DELETE, .handler = delete_tone },

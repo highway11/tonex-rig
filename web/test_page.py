@@ -1192,6 +1192,42 @@ def test_wide_master_eq(wide):
     assert eq[6] > 68 and eq[34] == 3                                # the bands stay where they are
 
 
+def test_wide_limiter(wide):
+    page = wide
+    pick(page, "Lead Boost")
+    before, errors = heard(page), []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    out = page.locator("button.node", has_text="Output")
+    expect(out).to_contain_text("Pedal")
+    out.click()
+    ceiling = page.get_by_role("slider", name="Ceiling")
+    expect(ceiling).to_have_value("117")
+    expect(page.locator(".panel .slide")).to_contain_text("-1.0 dB")
+    page.get_by_role("button", name="Turn the limiter on").click()
+    expect(out).to_contain_text("Limiter on")
+    page.wait_for_timeout(300)
+    assert dev.S["limiter"] == [1, 117]
+    slide(page, "Ceiling", 97)
+    expect(page.locator(".panel .slide")).to_contain_text("-3.0 dB")
+    page.wait_for_timeout(300)
+    assert dev.S["limiter"] == [1, 97] and heard(page) == before and dots(page) == []     # not part of the sound
+    dev.S["levels"] = [0, 100] + [0] * 14 + [6]
+    expect(page.locator(".panel .level")).to_contain_text("-13.5 dB, limited")
+    page.screenshot(path=OUT / "desk_limiter.png")
+    page.wait_for_timeout(1700)                                       # still ours after a look at the controller
+    expect(ceiling).to_have_value("97")
+    dev.S["limiter"] = [0, 107]                                      # changed in another browser
+    expect(out).to_contain_text("Pedal")
+    expect(ceiling).to_have_value("107")
+    dev.S["limiter"] = None                                          # never set, and no pedal
+    expect(page.get_by_text("Connect the pedal to set the limiter")).to_be_visible()
+    expect(page.get_by_role("button", name="Turn the limiter on")).to_be_disabled()
+    dev.S["limiter"] = [0, 117]
+    page.get_by_role("button", name="Turn the limiter on").click()
+    expect(out).to_contain_text("Limiter on")
+    assert not errors
+
+
 def test_wide_for_one_part(wide):
     page = wide
     p = song("Jolene")["parts"][0]

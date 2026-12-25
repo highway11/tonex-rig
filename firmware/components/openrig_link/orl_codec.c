@@ -84,7 +84,9 @@ bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint32_t sound
     // Changes to the sound being played
     if (ONE_OF(cmd, 0x18, 0x27, 0x30, 0x31)) return level >= ORL_LIVE;
     if (cmd == 0x38) return level >= ORL_LIVE && n == 9;                               // split, without the lanes
-    if (cmd == 0x26) return level >= ORL_LIVE && n == 2 && ONE_OF(p[0], 18, 23, 29, 30);   // others persist (29, Trails: RAM only)
+    // Others persist (29, Trails: RAM only). So do 42 and 43, the output limiter, when the pedal runs from its flash:
+    // the one exception, which the user chose. It rewrites the pedal's settings, never its presets (persist_save_header_settings).
+    if (cmd == 0x26) return level >= ORL_LIVE && n == 2 && ONE_OF(p[0], 18, 23, 29, 30, ORL_P_LIMITER, ORL_P_CEILING);
     // EQ bands and cuts, delay and reverb settings, 4-tap taps of the preset playing (0x7F): RAM only
     // (dsp_set_eq_ext, dsp_set_fx_tone, dsp_set_mtap with -1 in OpenRig's dsp.c), gone at the next change
     // (0x3F has 9 bytes since 3.9: the 9th, the Shimmer Plate's interval, is ignored before 1.3.71)
@@ -244,6 +246,8 @@ bool orl_parse_params(const uint8_t *m, size_t len, orl_params_t *io)
     for (int i = 0; i < n; i++) {
         if (first + i == ORL_P_VOLUME) io->volume = v[i];
         else if (first + i == ORL_P_ONE_VOLUME) io->one_volume = v[i] >= 64;
+        else if (first + i == ORL_P_LIMITER) io->limiter = v[i] >= 64;
+        else if (first + i == ORL_P_CEILING) io->ceiling = v[i], io->has_limiter = true;
     }
     if (m[4] == ORL_RX_PARAMS) io->known = true;
     return true;

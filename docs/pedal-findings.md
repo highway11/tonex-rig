@@ -405,3 +405,15 @@ the sound, and has a button type Beat 1. A new song forgets beat one. On other f
 the average of several presses, and the player's own delay (50 ms by default, NVS `one_late`), because the user likes
 the loud part slightly behind the beat. In their two recordings the pulses started about 50 ms after the beat (liked)
 and about 50 to 60 ms before it, read off a screenshot; recording latency may be part of both.
+
+## The output limiter (from the source of 1.4.14), 2026-12-25
+
+Since 1.3.60. The last thing in the audio block: after the master volume, the mix of tails and the looper, before the
+outputs' own rounding (`limit_clean`, from 0.45 dB below the top). One gain for left and right; attack about 0.1 ms, held
+2 ms, release about 65 ms. Off by default, ceiling -1 dB. The user heard clipping at 100% feedback on the Twin Echo and
+the page's output level said CLIPPING, so this is where it clips. What a delay's own ceiling does comes earlier.
+
+PARAMS 42 (on from 64) and 43 (ceiling, 0-127 = -12.7 to 0 dB). A change is saved a second later by
+`persist_save_header_settings`: only when the pedal runs from its flash (`g_booted_from_flash`), and only the settings
+sector, not the presets. Started in RAM it writes nothing and forgets the setting. 3.37 lets these two through
+`orl_allowed`, sends them only when they differ from what the pedal said (`0x2D`), and only once the user has set them.

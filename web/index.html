@@ -311,8 +311,9 @@ const typing = () => main.contains(document.activeElement) && document.activeEle
 async function poll() {
   if (key && lib && !document.hidden && !paused) {
     try {
-      const was = now.song + '/' + now.part, n = masterEdits, l = lateEdits, got = await api('GET', 'now');
+      const was = now.song + '/' + now.part, n = masterEdits, l = lateEdits, m = limEdits, got = await api('GET', 'now');
       if (l !== lateEdits || lateBusy) got.oneLate = now.oneLate;          // asked before our last change
+      if (m !== limEdits || limBusy) got.limiter = now.limiter;
       now = n === masterEdits ? got : {...got, eq: now.eq};
       showLate();
       if (now.rev !== rev && !unsaved && !saving && !typing() && !paused) { await load(); if (!editing()) redraw(); else if (desk()) fillSide(); }

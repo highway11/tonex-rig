@@ -57,7 +57,7 @@ def reset():                                              # captures: hash, name
             at += 31 + n
     S.update(rev=1, temp=0, tones=tones, lib=json.loads((LIB / "starter.json").read_text(encoding="utf-8")), set=0, pos=0,
              part=0, build="aaaaaaaa", restored={}, trial=0, away=0, home="", bad_update=False, captures=captures, edit=None, sent=0, data={},
-             eq=MASTER_FLAT, eq_on=True, late=50, eq_block=10, fits=True, levels=None, asked=0, spectrum=None, spec_block=-1, tempo=None, pedal="1.3.73", twin=False,
+             eq=MASTER_FLAT, eq_on=True, late=50, limiter=[0, 117], eq_block=10, fits=True, levels=None, asked=0, spectrum=None, spec_block=-1, tempo=None, pedal="1.3.73", twin=False,
              volume=64, loud=None, loud_asked=[], loud_n=0,
              pfw={"file": None, "auto": False, "state": "idle", "progress": 0, "why": "", "running": "", "installed": True,
                   "loader": False}, pfw_fail=False, restart_cleared=False)
@@ -193,7 +193,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply({"rev": S["rev"], "set": S["set"], "pos": S["pos"], "song": s["id"] if s else 0,
                     "part": S["part"], "note": "Pedal CPU 81%", "cpu": 81, "temp": S["temp"], "bpm": e["bpm"] if e else own[1] if own else s["bpm"] if s else 0,
                     "tempo": "sound" if e else "set" if own else "song",
-                    "edit": S["edit"]["id"] if S["edit"] and S["edit"]["hear"] else 0, "eq": S["eq"], "eqFits": S["fits"], "eqOn": S["eq_on"], "oneLate": S["late"], "eqBlock": S["eq_block"] if S["fits"] else -1,
+                    "edit": S["edit"]["id"] if S["edit"] and S["edit"]["hear"] else 0, "eq": S["eq"], "eqFits": S["fits"], "eqOn": S["eq_on"], "oneLate": S["late"], "limiter": S["limiter"], "eqBlock": S["eq_block"] if S["fits"] else -1,
                     "pedal": S["pedal"], "twin": S["twin"] or tuple(map(int, (S["pedal"] or "9.9").split("."))) >= (1, 4, 16), "volume": S["volume"]})
 
     def get_meters(self, q, body):                          # strums, unless a test says what
@@ -245,6 +245,13 @@ class Handler(BaseHTTPRequestHandler):
         if not 0 <= ms <= 150:
             return self.fail(400, "Tremolos can start 0 to 150 ms after Beat 1")
         S["late"] = ms
+        self.reply({})
+
+    def post_limiter(self, q, body):                        # stage_limiter_set
+        on, ceiling = int(q.get("on", -1)), int(q.get("ceil", -1))
+        if on not in (0, 1) or not 0 <= ceiling <= 127:
+            return self.fail(400, "The page sent nonsense")
+        S["limiter"] = [on, ceiling]
         self.reply({})
 
     def post_master(self, q, body):                         # master_eq_t as hex; or on / off

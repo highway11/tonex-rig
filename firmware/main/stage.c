@@ -82,6 +82,7 @@ static uint16_t s_tw_song;               // 0 = none
 static uint8_t s_tw_part, s_tweaks;
 static tweak_t s_tweak[TWEAKS_MAX];
 static master_eq_t s_master;
+static struct { bool ours, on; uint8_t ceiling; } s_limiter;     // ours: set here; until then the pedal's own stays
 static bool s_master_on = true;         // off: plays as if flat, the settings kept to compare
 static eq_own_t s_eq_own = EQ_OWN_CUTS; // what the pedal keeps for each EQ block
 static bool s_new_fx = true;            // it has 1.4.0's effects and settings
@@ -825,6 +826,21 @@ void stage_master_on(bool on)
     unlock();
 }
 
+// Every pedal that connects gets our setting, once we have one. Sends nothing if the pedal has it already.
+static void limiter_sync(void) { if (s_limiter.ours) orl_limiter(s_limiter.on, s_limiter.ceiling); }
+
+void stage_limiter_set(bool on, uint8_t ceiling)
+{
+    lock();
+    s_limiter.ours = true;
+    s_limiter.on = on;
+    s_limiter.ceiling = ceiling;
+    s_master_dirty = true;               // saved with the master EQ's settings
+    s_master_at = esp_timer_get_time();
+    limiter_sync();
+    unlock();
+}
+
 // ---- for the web page
 
 static void add_hash(cJSON *a, const tone_asset_t *x)
@@ -955,6 +971,8 @@ char *stage_now(void)
     cJSON_AddNumberToObject(o, "bpm", bpm_now() / 10.0);
     cJSON_AddStringToObject(o, "tempo", own_tempo() ? "sound" : s_tapped ? "tapped" : s_bpm_set ? "set" : "song");
     cJSON_AddNumberToObject(o, "edit", s_edit.heard ? s_edit.t.id : 0);
+    const bool ours = s_limiter.ours;
+    int lim[2] = { s_limiter.on, s_limiter.ceiling };
     unlock();
     orl_status_t link;
     orl_get_status(&link);
@@ -972,6 +990,9 @@ char *stage_now(void)
     // The pedal's volume, 0-127: the page's level column takes it out of what it measures
     if (link.link == ORL_READY && link.params.known) cJSON_AddNumberToObject(o, "volume", link.params.volume);
     else cJSON_AddNullToObject(o, "volume");
+    if (!ours) lim[0] = link.params.limiter, lim[1] = link.params.ceiling;
+    if (ours || (link.link == ORL_READY && link.params.has_limiter)) cJSON_AddItemToObject(o, "limiter", cJSON_CreateIntArray(lim, 2));
+    else cJSON_AddNullToObject(o, "limiter");            // not set here, and no pedal to ask
     char *out = cJSON_PrintUnformatted(o);
     cJSON_Delete(o);
     return out;
@@ -1758,6 +1779,8 @@ static void save_if_due(void)
     const bool master = s_master_dirty && now - s_master_at > SAVE_AFTER_US;
     const master_eq_t eq = s_master;
     const uint8_t off = !s_master_on, late = (uint8_t)s_one_late;
+    const uint8_t limiter[2] = { s_limiter.on, s_limiter.ceiling };
+    const bool ours = s_limiter.ours;
     if (master) s_master_dirty = false;
     s_saving = json || moved || master;
     unlock();
@@ -1782,6 +1805,7 @@ static void save_if_due(void)
     if (master) save_blob("master_eq", &eq, sizeof(eq));
     if (master) save_blob("master_off", &off, 1);
     if (master) save_blob("one_late", &late, 1);
+    if (master && ours) save_blob("limiter", limiter, sizeof(limiter));
     s_saving = false;
 }
 
@@ -1813,6 +1837,7 @@ static void loader_task(void *arg)
         lock();
         bool copy = s_copy, writable = s_writable;
         s_copy = false;
+        limiter_sync();
         unlock();
         if (copy) copy_presets();
         while (writable && load_one()) {
@@ -1856,6 +1881,13 @@ esp_err_t stage_start(void)
         n = 1;
         if (nvs_get_blob(h, "one_late", &late, &n) == ESP_OK && n == 1 && late <= ONE_LATE_MAX) s_one_late = late;
         s_master_on = !off;
+        uint8_t limiter[2];
+        n = sizeof(limiter);
+        if (nvs_get_blob(h, "limiter", limiter, &n) == ESP_OK && n == sizeof(limiter) && limiter[1] <= 127) {
+            s_limiter.ours = true;
+            s_limiter.on = limiter[0];
+            s_limiter.ceiling = limiter[1];
+        }
         nvs_close(h);
     }
     stage_goto(at[0], at[1]);

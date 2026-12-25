@@ -49,7 +49,7 @@ int main(void)
     }
     for (int a = 0; a < 128; a++) {
         CHECK(OK(ORL_SLOT, 1, 0x36, (uint8_t)a, 100) == (a == 5));
-        CHECK(OK(ORL_LIVE, 1, 0x26, (uint8_t)a, 64) == (a == 18 || a == 23 || a == 29 || a == 30));   // 29: Trails, RAM only
+        CHECK(OK(ORL_LIVE, 1, 0x26, (uint8_t)a, 64) == (a == 18 || a == 23 || a == 29 || a == 30 || a == 42 || a == 43));   // 29: Trails, RAM only; 42, 43: the limiter
         CHECK(OK(ORL_SLOT, 1, 0x12, (uint8_t)a) == (a > 0x40 && a < 0x50));
         CHECK(OK(ORL_SLOT, 1, 0x3F, (uint8_t)a, 0, 127, 0, 127, 0) == (a > 0 && a < 16));
         uint8_t div[16] = { (uint8_t)a, 5 };
@@ -207,6 +207,16 @@ int main(void)
     orl_presets_t ps;
     CHECK(orl_parse_presets(pr, i, &ps) && ps.active == 2 && !strcmp(ps.name[3], "Vox/M") && !ps.name[4][0]);
     for (size_t cut = 1; cut < i; cut++) CHECK(!orl_parse_presets(pr, i - cut, &ps));
+
+    {   // the pedal's settings: all of them (30 values before 1.3.71), and one that changed
+        uint8_t m[64] = { 0xF0, 0x7D, 0x4E, 0x32, ORL_RX_PARAMS, 14, 30 };
+        orl_params_t p = { 0 };
+        m[7 + ORL_P_VOLUME - 14] = 80, m[7 + ORL_P_LIMITER - 14] = 127, m[7 + ORL_P_CEILING - 14] = 117, m[37] = 0xF7;
+        CHECK(orl_parse_params(m, 38, &p) && p.known && p.volume == 80 && !p.one_volume && p.has_limiter && p.limiter && p.ceiling == 117);
+        memset(&p, 0, sizeof(p));
+        m[6] = 28, m[35] = 0xF7;                         // a pedal without them
+        CHECK(orl_parse_params(m, 36, &p) && p.known && !p.has_limiter && !p.limiter);
+    }
 
     printf("%s: %d checks, %d failed\n", fails ? "FAILED" : "ok", checks, fails);
     return fails != 0;
