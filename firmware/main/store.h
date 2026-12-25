@@ -12,6 +12,7 @@
 #define MAX_TONES 200
 #define MAX_CAPTURES 250
 #define MAX_FAVS  60
+#define MAX_BOARDS 20
 
 typedef struct {                 // a capture or IR added from the web page: it stays without a tone that uses it
     tone_asset_t x;
@@ -24,7 +25,8 @@ typedef struct {
     tone_t    *tone;
     capture_t *capture;
     fav_t     *fav;              // favourite effects, as the player sorted them
-    int        songs, sets, tones, captures, favs;
+    board_t   *board;            // jam boards, likewise
+    int        songs, sets, tones, captures, favs, boards;
     uint16_t   role[ROLES];      // tone for parts that follow their role
     uint16_t   order[MAX_TONES]; // tone ids as the player sorted them; 0 = nothing. Tones not in it come last
 } library_t;

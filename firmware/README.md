@@ -26,13 +26,23 @@ brings its own back.
 - **Twin Echo**, OpenRig 1.6.2's delay, needs pedal firmware 1.4.16 (or a test build that says it has it). Any other
   pedal gets the Modulated Delay instead.
 - **Amp presets and favorites** (from 3.39, web page): a pair of amps with cabs, gate, EQs and mix, and single effects with
-  their settings, to load into any sound. Both are for the coming Jam mode too. Going back to a version before 3.39 shows amp
-  presets among the sounds, and drops the favorites at its first change to a song: save a backup first.
-- **Ten footswitches** (from 3.38): two extra ones on any free SX1509 input, for the coming Jam mode; they do nothing in
-  songs yet. Teach them with **Menu > Learn the two extra footswitches**, which leaves the other eight as they are. A board
+  their settings, to load into any sound. Both are for Jam mode too. Going back to a version before 3.39 shows amp
+  presets among the sounds, and drops the favorites at its first change to a song: save a backup first. Going back to one before
+  3.40 drops the jam boards the same way.
+- **Ten footswitches** (from 3.38): two extra ones on any free SX1509 input, for Jam mode; they do nothing in
+  songs. Teach them with **Menu > Learn the two extra footswitches**, which leaves the other eight as they are. A board
   with eight is done after eight: press **Done**.
-- **Menu > Effect swaps: test** (from 3.38) is a listening test for Jam mode: eight effects on the footswitches, put into the
-  blocks of the sound playing at the press, without loading a preset. Closing it brings the part back.
+- **Jam mode** (from 3.40; **Menu > Jam mode**, back with **Song mode**): no songs, but a jam board that says what each of
+  the ten footswitches does: a favorite effect on or off, the next or previous amp preset, tap tempo, the tuner. The screen
+  shows the switches as they are on the floor, the two expression pedals, and the pedal's CPU load. A pedal can move one
+  control of an effect or of the amps, the blend of the two amps, the volume or a wah. Boards are made on the web page
+  (**Jam**), up to 20; without one, the first eight favorites are on the switches. Effects stay as they are when the amps change.
+  - An effect that isn't loaded is put into a free block at the press. The pedal has memory for two delays, two reverbs, two
+    pitch effects and so on: a third one replaces the one switched on longest ago.
+  - A press that would take the pedal over 95% CPU is refused, with a message. The guess is OpenRig's table of what each block
+    costs, corrected by what the pedal says. If the pedal still gets to 97%, the last press is undone.
+  - It works with any pedal firmware listed above. With 1.4.14 as released an effect can click a little when it goes on;
+    the test build `sweep4-fade` of it fades effects in and out.
 - **Hold a button on the screen** to adjust that part or effect with sliders. You hear it at once; it
   is kept only when you choose this part, the whole song, or everywhere the sound is used.
 - **Menu**: setlists, songs, volume and EQ, tuner, sounds (copy the pedal's presets here), footswitch

@@ -81,6 +81,10 @@ The songs and sounds shown are examples.
   while the pedal plays both.
 - Hold a button on the touchscreen to adjust that part or effect with sliders. Keep the change for
   this part, the whole song, or everywhere the sound is used.
+- **Jam mode**, for playing without songs: each of ten footswitches (two extra ones are optional) turns a favorite effect
+  on or off, or steps through your amp presets, pairs of amps with their EQs. The screen shows what every switch and
+  pedal does. A press that would overload the pedal is refused instead of making it stutter. Up to 20 boards, made on the
+  web page.
 - Master volume (the pedal's own knob) and a master EQ on every sound: OpenRig's 5-band parametric with
   its own low and high cut, edited on a curve like the sound editor's EQ (gains on the touchscreen too), with
   an on/off switch to compare that keeps the settings.
@@ -96,6 +100,7 @@ The songs and sounds shown are examples.
   the OpenRig app's, with level meters on each block and a gain reduction meter on compressors.
 - Level matching on a wide screen: audition either amp alone, compare left and right (peaks and loudness)
   with a one-click fix for the louder amp, and match every sound to a loudness target in LUFS.
+- Save an effect with its settings as a favorite, or a pair of amps as a preset, and load them into any sound.
 - Save a sound with the BPM you usually play it at, and hear it at that tempo while you edit it. In a song
   the song's tempo counts.
 - Sort sounds by dragging them, delete them, and leave song parts without a sound until you get to them: the

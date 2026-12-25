@@ -104,6 +104,7 @@ static void handle(const uint8_t *m, size_t len)
         } else if (m[4] == ORL_RX_PING && orl_parse_ping(m, len, &g)) {
             bool first = s_st.link != ORL_READY;
             s_st.ping = g;
+            s_st.pings++;
             if (first) {
                 s_st.link = ORL_READY;
                 ESP_LOGI(TAG, "Pedal ready: firmware %d.%d.%d, %s, slot %d", g.fw[0], g.fw[1], g.fw[2],
@@ -130,6 +131,9 @@ static void handle(const uint8_t *m, size_t len)
     }
     xSemaphoreGive(s_mux);
 }
+
+static volatile bool s_ping_soon;
+void orl_ping_soon(void) { s_ping_soon = true; }
 
 static void session_task(void *arg)
 {
@@ -173,7 +177,8 @@ static void session_task(void *arg)
             want_params = false;
             send_read(0x2D, NULL, 0);
         }
-        if (now >= next_ping) {
+        if (now >= next_ping || s_ping_soon) {
+            s_ping_soon = false;
             next_ping = now + PING_EVERY_US;
             send_read(0x01, NULL, 0);
         }

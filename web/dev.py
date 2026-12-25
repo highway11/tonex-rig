@@ -55,7 +55,7 @@ def reset():                                              # captures: hash, name
                 captures.setdefault(key, [key, raw[at + 7:at + 31].split(b"\0")[0].decode(), n, None, 0])
             t["a"].append(key)
             at += 31 + n
-    S.update(rev=1, temp=0, tones=tones, lib=json.loads((LIB / "starter.json").read_text(encoding="utf-8")), set=0, pos=0,
+    S.update(rev=1, temp=0, tones=tones, lib=json.loads((LIB / "starter.json").read_text(encoding="utf-8")), set=0, pos=0, jam=None,
              part=0, build="aaaaaaaa", restored={}, trial=0, away=0, home="", bad_update=False, captures=captures, edit=None, sent=0, data={},
              eq=MASTER_FLAT, eq_on=True, late=50, limiter=[0, 117], eq_block=10, fits=True, levels=None, asked=0, spectrum=None, spec_block=-1, tempo=None, pedal="1.3.73", twin=False,
              volume=64, loud=None, loud_asked=[], loud_n=0,
@@ -142,7 +142,7 @@ class Handler(BaseHTTPRequestHandler):
         path = u.path.removeprefix("/api/")
         if u.path == "/":
             return self.reply((ROOT / "web/index.html").read_bytes(), kind="text/html; charset=utf-8")
-        if u.path in ("/editor.js", "/extras.js", "/effects.js", "/import.js", "/desk.js", "/presets.js"):
+        if u.path in ("/editor.js", "/extras.js", "/effects.js", "/import.js", "/desk.js", "/presets.js", "/jam.js"):
             return self.reply((ROOT / "web" / u.path[1:]).read_bytes(), kind="text/javascript; charset=utf-8")
         if path == "pair":
             return self.reply(KEY, kind="text/plain") if body == b"123456" else self.fail(403, "no")
@@ -166,7 +166,7 @@ class Handler(BaseHTTPRequestHandler):
         order = S["lib"].get("order", [])                   # lib_tone_order: those not in it come last
         tones = sorted(S["tones"], key=lambda t: order.index(t["id"]) if t["id"] in order else len(order))
         self.reply({"rev": S["rev"], "tones": [{k: t[k] for k in ("id", "name", "a", "amp") if k in t} for t in tones],
-                    "captures": list(S["captures"].values()), "lib": {**S["lib"], "favs": S["lib"].get("favs", []), "order": [t["id"] for t in tones]}})
+                    "captures": list(S["captures"].values()), "lib": {**S["lib"], "favs": S["lib"].get("favs", []), "boards": S["lib"].get("boards", []), "order": [t["id"] for t in tones]}})
 
     def post_library(self, q, body):
         if int(q["rev"]) != S["rev"]:
@@ -180,8 +180,22 @@ class Handler(BaseHTTPRequestHandler):
         if "favs" not in d:                                 # store_replace_songs: a page from before 3.39
             d["favs"] = S["lib"].get("favs", [])
         d["favs"] = [f for f in d["favs"] if self.fav_ok(f)][:60]
+        if "boards" not in d:                               # and from before 3.40
+            d["boards"] = S["lib"].get("boards", [])
+        d["boards"] = [b for b in d["boards"] if self.board_ok(b)][:20]
         S.update(lib=d, rev=S["rev"] + 1)
         self.reply({"rev": S["rev"]})
+
+    @staticmethod
+    def board_ok(b):                                        # rig_jam.c
+        return b["id"] > 0 and 0 < len(b["name"]) < 24 and len(b["sw"]) <= 10 and all(0 <= job <= 5 for job, _ in b["sw"]) and len(b["exp"]) <= 2 \
+            and all((0 <= job <= 4 or 8 <= job <= 12) and 0 <= i <= 3 and 0 <= lo <= 127 and 0 <= hi <= 127 for job, _, i, lo, hi in b["exp"])
+
+    def post_jam(self, q, body):                            # stage_jam: 0 = the first, -1 = back to the song
+        n = int(q.get("board", 0))
+        boards = S["lib"].get("boards", [])
+        S["jam"] = None if n < 0 else next((b["id"] for b in boards if b["id"] == n), boards[0]["id"] if boards else 0)
+        self.reply({})
 
     @staticmethod
     def fav_ok(f):                                          # rig_jam.c
@@ -206,7 +220,12 @@ class Handler(BaseHTTPRequestHandler):
         s = self.playing()
         own = S["tempo"] if S["tempo"] and s and S["tempo"][0] == s["id"] else None     # stage_tempo: until the song changes
         e = S["edit"] if S["edit"] and S["edit"]["hear"] and S["edit"].get("own") and S["edit"].get("bpm") else None     # own_tempo
-        self.reply({"rev": S["rev"], "set": S["set"], "pos": S["pos"], "song": s["id"] if s else 0,
+        jam = {}
+        if S["jam"] is not None:
+            b = next((b for b in S["lib"].get("boards", []) if b["id"] == S["jam"]), {"id": 0, "name": "Jam"})
+            a = next((t["name"] for t in S["tones"] if t.get("amp") and b.get("amp") in (None, t["id"])), "")
+            jam = {"jam": {"board": b["id"], "name": b["name"], "amp": a}}
+        self.reply({**jam, "rev": S["rev"], "set": S["set"], "pos": S["pos"], "song": s["id"] if s else 0,
                     "part": S["part"], "note": "Pedal CPU 81%", "cpu": 81, "temp": S["temp"], "bpm": e["bpm"] if e else own[1] if own else s["bpm"] if s else 0,
                     "tempo": "sound" if e else "set" if own else "song",
                     "edit": S["edit"]["id"] if S["edit"] and S["edit"]["hear"] else 0, "eq": S["eq"], "eqFits": S["fits"], "eqOn": S["eq_on"], "oneLate": S["late"], "limiter": S["limiter"], "eqBlock": S["eq_block"] if S["fits"] else -1,
@@ -286,7 +305,7 @@ class Handler(BaseHTTPRequestHandler):
             song = sorted(S["lib"]["songs"], key=lambda s: s["name"].lower())[pos]["id"]
             if song in song_order():
                 at, pos = S["set"], song_order().index(song)
-        S.update(set=at, pos=pos, part=int(q.get("part", 0)))
+        S.update(set=at, pos=pos, part=int(q.get("part", 0)), jam=None)
         if S["edit"]:
             S["edit"]["hear"] = False
         self.reply({})

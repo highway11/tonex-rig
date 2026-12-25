@@ -1567,3 +1567,159 @@ def test_jam_free(lib, presets):
     s.b[18 + 5 * 6] = 1                                          # an EQ that is on, a gate that is on, one that is off
     s.b[18 + 0 * 6], s.b[18 + 0 * 6 + 1], s.b[18 + 1 * 6 + 1] = 1, 1 << 3, 1 << 3
     assert lib.jam_free(ct.byref(s), 10) == bits(1, 2, 6, 7, 8, 9, 11)
+
+
+class JamIn(ct.Structure):
+    _fields_ = [("fav", ct.c_uint16), ("on", ct.c_bool), ("used", ct.c_uint32)]
+
+
+class JamExp(ct.Structure):
+    _fields_ = [("job", ct.c_uint8), ("fav", ct.c_uint16), ("i", ct.c_uint8), ("lo", ct.c_uint8), ("hi", ct.c_uint8)]
+
+
+class JamSwitch(ct.Structure):
+    _fields_ = [("job", ct.c_uint8), ("fav", ct.c_uint16)]
+
+
+class Board(ct.Structure):
+    _fields_ = [("id", ct.c_uint16), ("name", ct.c_char * 24), ("amp", ct.c_uint16), ("sw", JamSwitch * 10), ("exp", JamExp * 2)]
+
+
+FAV_KINDS = [(3, 2), (13, 1), (2, 0), (5, 2), (6, 0), (6, 2), (7, 3), (7, 5), (8, 5), (8, 3), (9, 1), (9, 6), (9, 3), (10, 6), (10, 4), (10, 0), (4, 6), (15, 1), (12, 0)]
+
+
+def test_jam_fill(lib, presets):
+    r = random.Random(340)
+    lib.jam_fill.restype, lib.tone_ok.restype, lib.jam_amps.restype = ct.c_uint16, ct.c_bool, None
+    limit = {9: 2, 10: 2, 8: 2, 6: 2, 12: 1, 15: 2}
+    for n in range(500):
+        amps = State(tuple(tidy(lib_body(r.choice(presets)[0]))))
+        lib.jam_amps(ct.byref(amps))
+        free = lib.jam_free(ct.byref(amps), r.choice([-1, 10]))
+        kinds = r.sample(FAV_KINDS, r.randrange(1, 9))
+        favs = []
+        for i, k in enumerate(kinds):
+            f = fav(*k, bool(r.randrange(2)))
+            f.id = 10 + i
+            favs.append(f)
+        ptrs = (ct.c_void_p * len(favs))(*[ct.addressof(f) for f in favs])
+        state = (JamIn * 14)()
+        clock, last = 0, None
+        for press in range(12):
+            was = {x.fav: (b, x.on, x.used) for b, x in enumerate(state) if x.fav}
+            s = State(tuple(amps.b))
+            lost = lib.jam_fill(ct.byref(s), free, state, ptrs, len(favs))
+            now = {x.fav: (b, x.on, x.used) for b, x in enumerate(state) if x.fav}
+            assert lib.tone_ok(ct.byref(s)) and len(now) == sum(1 for x in state if x.fav)
+            assert not lost and all(now[i] == v for i, v in was.items())         # nothing moves by itself
+            for i, (b, on, _) in now.items():
+                assert free >> b & 1 and s.b[18 + b * 6] == on and s.b[18 + b * 6 + 1] == favs[i - 10].model
+            by_kind = lambda c: sum(1 for i in now if favs[i - 10].model >> 3 == c)
+            for f in favs:                                       # what isn't loaded has no block, or no memory
+                assert f.id in now or len(now) == bin(free).count("1") or by_kind(f.model >> 3) >= limit.get(f.model >> 3, 99)
+            if last:
+                assert list(s.b[4:18]) == last or set(now) != set(was)
+            last = list(s.b[4:18])
+            f = r.choice(favs)                                   # a press, as in stage.c
+            clock += 1
+            b = lib.jam_where(state, f.id)
+            if b >= 0:
+                state[b].on = not state[b].on
+            else:
+                used = (ct.c_uint32 * 14)(*[x.used for x in state])
+                b = lib.jam_pick(ct.byref(s), ct.byref(f), free, used)
+                assert b >= 0
+                state[b] = JamIn(f.id, True, 0)
+                last = None
+            state[b].used = clock
+
+        # Another amp preset, with other blocks free: what is on stays on as long as there is room
+        other = State(tuple(tidy(lib_body(r.choice(presets)[0]))))
+        lib.jam_amps(ct.byref(other))
+        few = lib.jam_free(ct.byref(other), 11) & r.choice([0xFFFF, 0b111, 0b10])
+        on = {x.fav for x in state if x.on}
+        lost = lib.jam_fill(ct.byref(other), few, state, ptrs, len(favs))
+        now = {x.fav for x in state if x.on}
+        assert now <= on and (lost in on - now if on - now else lost == 0) and len(now) == min(len(on), bin(few).count("1"))
+        assert lib.tone_ok(ct.byref(other))
+
+
+def test_jam_amps(lib, presets):
+    lib.tone_amps_only.restype = lib.tone_ok.restype = ct.c_bool
+    for body_, *_ in presets:
+        s = State(tuple(tidy(lib_body(body_))))
+        s.b[206] |= 1
+        s.b[695] |= 1
+        was = State(tuple(s.b))
+        lib.jam_amps(ct.byref(s))
+        assert lib.tone_amps_only(ct.byref(s)) and lib.tone_ok(ct.byref(s))
+        assert list(s.b[202:206]) == [0, 127, 0, 127] and s.b[206] & 1 == 0 and s.b[206] & 2 == was.b[206] & 2 and s.b[695] == 0
+        assert s.b[116:125] == was.b[116:125] and s.b[4:18] == was.b[4:18]
+        for b in range(14):
+            keeps = b not in HOLDS or (was.b[18 + b * 6] and lib.orl_category(b, was.b[19 + b * 6]) in (1, 4))
+            assert (s.b[18 + b * 6:24 + b * 6] == was.b[18 + b * 6:24 + b * 6]) if keeps else s.b[18 + b * 6] == 0
+        again = State(tuple(s.b))
+        lib.jam_amps(ct.byref(again))
+        assert bytes(again.b) == bytes(s.b)
+
+
+def test_jam_pedals(lib):
+    lib.jam_exp.restype = lib.jam_exp_blend.restype = lib.board_ok.restype = ct.c_bool
+    state = (JamIn * 14)()
+    state[7].fav = 5
+    v = ct.c_uint8(200)
+    ask = lambda e, at, b, i: (lib.jam_exp((JamExp * 2)(*e), (ct.c_int * 2)(*at), state, b, i, ct.byref(v)), v.value)
+    none = JamExp()
+    mix = JamExp(8, 5, 2, 10, 110)
+    assert ask([mix, none], (0, 0), 7, 2) == (True, 10) and ask([mix, none], (127, 0), 7, 2) == (True, 110) and ask([mix, none], (64, 0), 7, 2)[1] == 60
+    assert not ask([mix, none], (-1, 0), 7, 2)[0] and not ask([mix, none], (5, 5), 7, 1)[0] and not ask([mix, none], (5, 5), 8, 2)[0]
+    back = JamExp(8, 5, 2, 127, 0)                                # the other way round
+    assert [ask([none, back], (0, at), 7, 2)[1] for at in (0, 127)] == [127, 0]
+    for job, blocks in ((9, [3]), (10, [4]), (11, [3, 4])):
+        assert [b for b in range(14) if ask([JamExp(job, 0, 0, 0, 127), none], (9, 9), b, 0)[0]] == blocks
+    assert not ask([JamExp(8, 0, 0, 0, 127), none], (9, 9), 8, 0)[0]      # no favourite is not one in an empty block
+    assert lib.jam_exp_blend((JamExp * 2)(none, JamExp(12, 0, 0, 0, 127)), (ct.c_int * 2)(3, 99), ct.byref(v)) and v.value == 99
+    assert not lib.jam_exp_blend((JamExp * 2)(mix, none), (ct.c_int * 2)(3, 99), ct.byref(v))
+
+    b = Board()
+    lib.board_default.restype = None
+    favs = (Fav * 3)(*[fav(3, 2) for _ in range(3)])
+    for i, f in enumerate(favs):
+        f.id = 7 + i
+    lib.board_default(ct.byref(b), favs, 3)
+    assert [(x.job, x.fav) for x in b.sw] == [(1, 7), (1, 8), (1, 9)] + [(0, 0)] * 5 + [(2, 0), (3, 0)] and not lib.board_ok(ct.byref(b))
+    b.id = 1
+    assert lib.board_ok(ct.byref(b))
+    for bad in (JamExp(5), JamExp(7), JamExp(13), JamExp(8, 1, 4), JamExp(8, 1, 0, 128), JamExp(8, 1, 0, 0, 255)):
+        b.exp[1] = bad
+        assert not lib.board_ok(ct.byref(b))
+    b.exp[1], b.sw[4].job = JamExp(4), 6
+    assert not lib.board_ok(ct.byref(b))
+
+
+def test_jam_cost(lib, presets):
+    t = Tone()
+    s = State(tuple(tidy(lib_body(presets[0][0]))))
+    for b in range(14):
+        s.b[18 + b * 6] = 0
+    cost = lambda: lib.jam_cost(ct.byref(s), ct.byref(t))
+    assert cost() == 30
+    s.b[18 + 3 * 6], s.b[19 + 3 * 6] = 1, 0
+    assert cost() == 30                                          # no capture in it
+    t.asset[0].a.present = True
+    assert cost() == 339
+    s.b[18 + 4 * 6], s.b[19 + 4 * 6] = 1, 3
+    s.b[18 + 12 * 6], s.b[19 + 12 * 6] = 1, 0
+    s.b[18 + 13 * 6], s.b[19 + 13 * 6] = 1, 2
+    assert cost() == 339 + 44 + 60 + 60
+    t.asset[2].a.present, t.asset[2].a.len = True, 4096          # a long IR has Cab 2's memory
+    assert cost() == 339 + 44 + 105
+    s.b[18 + 12 * 6] = s.b[18 + 13 * 6] = 0
+    was = cost()
+    for (cat, sub), want in {(10, 4): 101, (9, 1): 30, (15, 1): 200, (4, 6): 30, (3, 2): 10}.items():
+        lib.jam_put(ct.byref(s), 7, ct.byref(fav(cat, sub)), True)
+        assert cost() == was + want
+    lib.jam_put(ct.byref(s), 7, ct.byref(Fav(b"t", 11)), True)
+    assert cost() == was + 50
+    lib.jam_put(ct.byref(s), 7, ct.byref(fav(10, 4)), False)
+    assert cost() == was

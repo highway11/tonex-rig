@@ -2319,3 +2319,132 @@ def test_with_amps_keeps_the_effects(page):                           # any amps
                 assert s[18 + 3 * 6]
             side = lambda s, b: list(s[4:18]).index(b) < min(list(s[4:18]).index(x) for x in (3, 4) if s[18 + x * 6])
             assert all(side(st, b) <= side(cur, b) for b in effects)
+
+
+# ---- jam boards
+
+def give_favorites():                                                 # and two amp presets: made in the tests above
+    lib = dev.S["lib"]
+    kinds = [("RAT", 3 << 3 | 2, True), ("Chorus", 6 << 3, False), ("Tape", 9 << 3, False), ("Four taps", 9 << 3 | 6, False), ("Cloud", 10 << 3 | 6, False),
+             ("Mid push", 4 << 3 | 4, False), ("A favorite, long name", 7 << 3 | 3, False), ("Hall", 10 << 3, False), ("Plate", 10 << 3 | 1, False)]
+    lib["favs"] = [{"id": i + 1, "name": n, "m": m, "p": [40, 50, 60, 70], **({"before": True} if b else {})} for i, (n, m, b) in enumerate(kinds)]
+    lib["favs"][2]["div"] = 2
+    lib["boards"] = []
+    src = dev.S["tones"][0]
+    for i, n in enumerate(("Pair one", "Pair two")):
+        dev.S["tones"].append({"id": 200 + i, "name": n, "st": src["st"], "a": src["a"], "amp": 1})
+    dev.S["rev"] += 1
+
+
+def boards():
+    return dev.S["lib"].get("boards", [])
+
+
+def switch(page, place):
+    return page.get_by_label("Switch " + place, exact=True)
+
+
+def test_jam_boards_phone(page):
+    page.get_by_role("button", name="Jam", exact=True).click()
+    expect(page.get_by_text("None yet")).to_be_visible()
+    expect(page.get_by_text("Save as a favorite")).to_be_visible()    # what to do first
+    page.screenshot(path=OUT / "jam_none.png", full_page=True)
+    give_favorites()
+    expect(page.get_by_text("Save as a favorite")).to_have_count(0)   # noticed by itself
+    page.get_by_role("button", name="New board").click()
+    saved(page)
+    b, = boards()
+    assert b["sw"] == [[1, i + 1] for i in range(8)] + [[2, 0], [3, 0]] and b["exp"] == [[0, 0, 0, 0, 127]] * 2 and dev.Handler.board_ok(b)
+    name = page.get_by_label("Name of the board")
+    name.fill("Ambient")
+    name.press("Enter")
+
+    at = lambda place: switch(page, place).bounding_box()             # as on the floor
+    assert at("Back left")["x"] == at("Top 3")["x"] and at("Back right")["x"] == at("Top 4")["x"] == at("Bottom 4")["x"]
+    assert at("Back left")["y"] < at("Top 1")["y"] == at("Top 4")["y"] < at("Bottom 1")["y"] == at("Bottom 4")["y"]
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.screenshot(path=OUT / "jam_board_phone.png", full_page=True)
+
+    switch(page, "Top 1").select_option("Cloud")                      # it was on Bottom 2: they trade places
+    expect(switch(page, "Bottom 2")).to_have_value("1,1")
+    switch(page, "Top 4").select_option("Tuner")
+    switch(page, "Bottom 4").select_option("Tap tempo")
+    switch(page, "Bottom 3").select_option("Nothing")
+    page.get_by_label("Starts with the amps").select_option("Pair two")
+    saved(page)
+    b, = boards()
+    assert b["name"] == "Ambient" and b["amp"] == 201
+    assert b["sw"] == [[1, 5], [1, 2], [1, 3], [1, 4], [1, 1], [0, 0], [5, 0], [4, 0], [2, 0], [3, 0]]
+
+    page.get_by_role("button", name="Play", exact=True).click()
+    expect(page.locator("#now span").first).to_have_text("Jam: Ambient, Pair two")
+    assert dev.S["jam"] == b["id"]
+    page.get_by_role("button", name="Duplicate").click()
+    expect(name).to_have_value("Ambient (copy)")
+    page.get_by_role("button", name="All jam boards").click()
+    expect(page.locator("[data-board]")).to_have_count(2)
+    expect(page.locator("[data-board].on")).to_have_count(1)
+    page.screenshot(path=OUT / "jam_boards.png", full_page=True)
+    page.get_by_role("button", name="Ambient (copy)", exact=True).click()
+    page.get_by_role("button", name="Delete", exact=True).click()
+    expect(page.locator("[data-board]")).to_have_count(1)
+    saved(page)
+    assert [x["name"] for x in boards()] == ["Ambient"]
+    open_song(page, "Are You Gonna Be My Girl")                       # playing a song ends it
+    page.get_by_role("button", name="Play", exact=True).click()
+    expect(page.locator("#now span").first).to_have_text(re.compile("^Playing: Are You"))
+
+
+def test_wide_jam_pedals(wide):
+    page = wide
+    give_favorites()
+    page.get_by_role("button", name="Jam", exact=True).click()
+    expect(page.get_by_text("Save as a favorite")).to_have_count(0)
+    page.get_by_role("button", name="New board").click()
+    a, which = page.get_by_label("Pedal A moves"), page.get_by_label("Pedal A control")
+    names = a.locator("optgroup").nth(1).locator("option").all_inner_texts()
+    assert "Cloud" in names and "Mid push" not in names and "Plate" not in names      # bands aren't controls; Plate is on no switch
+    a.select_option("Tape")
+    assert "Time" not in which.locator("option").all_inner_texts()    # it follows the tempo
+    a.select_option("Cloud")
+    which.select_option("Mix")
+    slide(page, "Pedal A, heel down", 10)
+    expect(page.get_by_role("slider", name="Pedal A, toe down")).to_have_value("60")       # as the favorite has it
+    slide(page, "Pedal A, toe down", 110)
+    page.get_by_label("Pedal B moves").select_option("Blend of the amps")
+    expect(page.get_by_text("100% amp 1")).to_be_visible()
+    expect(page.get_by_text("100% amp 2")).to_be_visible()
+    saved(page)
+    assert boards()[0]["exp"] == [[8, 5, 2, 10, 110], [12, 0, 0, 0, 127]]
+    page.screenshot(path=OUT / "jam_board_wide.png", full_page=True)
+    page.get_by_label("Pedal B moves").select_option("Both amps")
+    page.get_by_label("Pedal B control").select_option("1")
+    switch(page, "Bottom 2").select_option("Nothing")
+    expect(page.get_by_text("isn't on a switch of this board")).to_be_visible()
+    switch(page, "Bottom 2").select_option("Cloud")
+    expect(page.get_by_text("isn't on a switch of this board")).to_have_count(0)
+    page.get_by_label("Pedal B moves").select_option("Volume")
+    expect(page.get_by_label("Pedal B control")).to_have_count(0)
+
+    page.get_by_role("button", name="Sounds", exact=True).first.click()
+    page.get_by_role("button", name="Files and all sounds").click()
+    page.get_by_role("button", name="Delete the favorite Cloud").click()
+    saved(page)
+    assert "also goes from your jam boards" in page.asked[-1]
+    b, = boards()
+    assert b["sw"][4] == [0, 0] and b["exp"] == [[0, 0, 0, 0, 127], [1, 0, 0, 0, 127]] and dev.Handler.board_ok(b)
+
+
+def test_boards_of_an_older_page(page):                               # one from before 3.40 sends none
+    give_favorites()
+    dev.S["lib"]["boards"] = [{"id": 1, "name": "Kept", "sw": [[1, 1]], "exp": []}]
+    dev.S["rev"] += 1
+    page.reload()
+    page.get_by_role("button", name="Jam", exact=True).click()
+    page.get_by_role("button", name="Kept", exact=True).click()       # a short one is filled up
+    switch(page, "Bottom 4").select_option("Tuner")
+    saved(page)
+    assert len(boards()[0]["sw"]) == 10 and len(boards()[0]["exp"]) == 2
+    page.evaluate("delete lib.boards; edited(false)")
+    saved(page)
+    assert boards()[0]["name"] == "Kept"

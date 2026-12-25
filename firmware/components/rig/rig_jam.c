@@ -169,3 +169,157 @@ void jam_empty(orl_state_t *st, int block)
     fx[1] = FAV_MODEL(FX_EQ, 0);
     memset(fx + 2, 64, 4);
 }
+
+// ---- boards
+
+bool board_ok(const board_t *b)
+{
+    if (!b->id || !b->name[0]) return false;
+    for (int i = 0; i < JAM_SWITCHES; i++) if (b->sw[i].job >= SW_JOBS) return false;
+    for (int i = 0; i < EXP_PEDALS; i++) {
+        const jam_exp_t *e = &b->exp[i];
+        if ((e->job >= EXP_JOBS && e->job < JEXP_FAV) || e->job >= JEXP_JOBS || e->i > 3 || e->lo > 127 || e->hi > 127) return false;
+    }
+    return true;
+}
+
+void board_default(board_t *b, const fav_t *fav, int n)
+{
+    memset(b, 0, sizeof(*b));
+    strcpy(b->name, "Jam");
+    for (int i = 0; i < 8 && i < n; i++) b->sw[i] = (jam_switch_t){ SW_FAV, fav[i].id };
+    b->sw[8].job = SW_AMP_DOWN;
+    b->sw[9].job = SW_AMP_UP;
+}
+
+void jam_amps(orl_state_t *st)
+{
+    for (int b = 0; b < ORL_BLOCKS; b++) {
+        const uint8_t *fx = orl_fx_c(st, b), cat = orl_category(b, fx[1]);
+        if (holds_effect(b) && !(fx[0] && (cat == 1 || cat == FX_EQ))) jam_empty(st, b);
+    }
+    // What the delays and reverbs have for the whole sound: none
+    memcpy(st->b + ORL_ST_FX_TONE, (const uint8_t[]){ 0, 127, 0, 127 }, 4);
+    st->b[ORL_ST_FX_TONE + 4] &= (uint8_t)~1;            // Kill Dry
+    st->b[ORL_ST_DUCK] = st->b[ORL_ST_MOTION] = st->b[ORL_ST_REV_EXT] = st->b[ORL_ST_FXX] = 0;
+}
+
+int jam_where(const jam_in_t in[ORL_BLOCKS], uint16_t fav)
+{
+    for (int b = 0; fav && b < ORL_BLOCKS; b++) if (in[b].fav == fav) return b;
+    return -1;
+}
+
+static bool one_kind(const fav_t *a, const fav_t *b)     // that share the pedal's memory, as in jam_pick
+{
+    const uint8_t cat = fav_category(a);
+    return cat == fav_category(b) && (!(cat == FX_EXT || cat == FX_MOD2) || orl_sub(a->model) == orl_sub(b->model));
+}
+
+uint16_t jam_fill(orl_state_t *st, uint16_t free, jam_in_t in[ORL_BLOCKS], const fav_t *const *fav, int n)
+{
+    jam_in_t was[ORL_BLOCKS];
+    const fav_t *put[ORL_BLOCKS] = { 0 };
+    bool done[JAM_SWITCHES] = { false };
+    uint16_t lost = 0, wanted = 0;                       // wanted: blocks one of them has already
+    memcpy(was, in, sizeof(was));
+    memset(in, 0, sizeof(was));
+    for (int i = 0; i < n; i++) {
+        const int b = jam_where(was, fav[i]->id);
+        if (b >= 0) wanted |= (uint16_t)(1u << b);
+    }
+    for (int k = 0; k < n; k++) {
+        int best = -1, at = -1;                          // on, loaded, not loaded; the last pressed first
+        for (int i = 0; i < n; i++) {
+            if (done[i]) continue;
+            const int b = jam_where(was, fav[i]->id);
+            const bool more = best < 0 || (b >= 0 && (at < 0 || was[b].on > was[at].on || (was[b].on == was[at].on && was[b].used > was[at].used)));
+            if (more) best = i, at = b;
+        }
+        const fav_t *f = fav[best];
+        int same = 0, to = -1;
+        done[best] = true;
+        for (int b = 0; b < ORL_BLOCKS; b++) same += put[b] && one_kind(f, put[b]);
+        if (same < most_of(fav_category(f), orl_sub(f->model))) {
+            if (at >= 0 && free >> at & 1 && !put[at]) to = at;
+            for (int pass = 0; pass < 2 && to < 0; pass++) {
+                for (int b = 0; b < ORL_BLOCKS && to < 0; b++) {
+                    if (free >> b & 1 && holds_effect(b) && !put[b] && (pass || !(wanted >> b & 1))) to = b;
+                }
+            }
+        }
+        if (to < 0) {
+            if (at >= 0 && was[at].on && !lost) lost = f->id;
+            continue;
+        }
+        put[to] = f;
+        in[to] = at >= 0 ? was[at] : (jam_in_t){ .fav = f->id };
+    }
+    for (int i = 0; i < n; i++) {                        // so that the order in the chain doesn't depend on the presses
+        const int b = jam_where(in, fav[i]->id);
+        if (b >= 0) jam_put(st, b, fav[i], in[b].on);
+    }
+    return lost;
+}
+
+static uint8_t between(const jam_exp_t *e, int at) { return (uint8_t)(e->lo + ((e->hi - e->lo) * at + (e->hi > e->lo ? 63 : -63)) / 127); }
+
+bool jam_exp(const jam_exp_t e[EXP_PEDALS], const int at[EXP_PEDALS], const jam_in_t in[ORL_BLOCKS], int block, int i, uint8_t *value)
+{
+    bool hit = false;
+    for (int p = 0; p < EXP_PEDALS; p++) {
+        const uint8_t job = e[p].job;
+        const bool mine = job == JEXP_FAV ? e[p].fav && in[block].fav == e[p].fav
+                        : (block == 3 && (job == JEXP_AMP1 || job == JEXP_AMPS)) || (block == 4 && (job == JEXP_AMP2 || job == JEXP_AMPS));
+        if (!mine || e[p].i != i || at[p] < 0) continue;
+        *value = between(&e[p], at[p]);
+        hit = true;
+    }
+    return hit;
+}
+
+bool jam_exp_blend(const jam_exp_t e[EXP_PEDALS], const int at[EXP_PEDALS], uint8_t *value)
+{
+    bool hit = false;
+    for (int p = 0; p < EXP_PEDALS; p++) {
+        if (e[p].job != JEXP_BLEND || at[p] < 0) continue;
+        *value = between(&e[p], at[p]);
+        hit = true;
+    }
+    return hit;
+}
+
+// ---- CPU. OpenRig's figures (pod-midi/src/tonex_cpu.rs, MIT), measured on a ToneX One with 1.4.2; the Twin Echo's is a guess.
+
+int jam_cost(const orl_state_t *st, const tone_t *t)
+{
+    static const uint8_t AMP[16] = { 50, 60, 44, 70, 60, 70, 70, 70, 90, 80, 80, 90, 90, 80, 60, 70 };
+    static const uint8_t FX[16][9] = {
+        [1] = { 10, 10, 10, 10, 10, 10, 10, 10 },
+        [FX_COMP] = { 20, 20, 20, 20, 20, 20, 20, 20 },
+        [FX_DRIVE] = { 10, 10, 10, 10, 10, 10, 10, 10 },
+        [FX_EQ] = { 11, 12, 11, 11, 10, 30, 30, 20 },
+        [FX_FILTER] = { 20, 20, 20, 20, 20, 20, 20, 20 },
+        [FX_MOD1] = { 10, 10, 10, 10, 10, 10, 10, 10 },
+        [FX_MOD2] = { 20, 20, 20, 10, 10, 10, 10, 10 },
+        [FX_PITCH] = { 20, 20, 38, 40, 20, 20, 55, 20 },
+        [FX_DELAY] = { 50, 30, 30, 40, 30, 28, 51, 31, 50 },
+        [FX_REVERB] = { 70, 70, 70, 70, 101, 30, 34, 49 },
+        [FX_ACOUSTIC] = { 49, 48, 49, 49, 80, 80, 49, 49 },
+        [FX_FREEZE] = { 50, 50, 10, 30, 50, 50, 50, 50 },
+        [FX_BOOST] = { 10, 10, 10, 10, 41, 30, 10, 10 },
+        [FX_FEEDBACK] = { 50, 60, 70, 65, 55, 40, 60, 55 },
+        [FX_EXT] = { 10, 200, 141, 60, 100, 120, 51, 0 },
+    };
+    const bool wide = t->asset[2].a.present && t->asset[2].a.len == ORL_IR_LONG && orl_fx_c(st, 12)[1] == 0;
+    int sum = 30;                                        // the pedal with nothing on
+    for (int b = 0; b < ORL_BLOCKS; b++) {
+        const uint8_t *fx = orl_fx_c(st, b);
+        if (!fx[0]) continue;
+        if (b == 3 || b == 4) sum += fx[1] ? AMP[(fx[1] - 1) & 15] : t->asset[b - 3].a.present ? 309 : 0;
+        else if (b == 12) sum += wide ? 105 : 60;
+        else if (b == 13) sum += wide ? 0 : 60;
+        else sum += FX[orl_category(b, fx[1]) & 15][orl_sub(fx[1])];
+    }
+    return sum;
+}

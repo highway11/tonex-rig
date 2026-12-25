@@ -1,4 +1,4 @@
-// Favourite effects: put into a block of the sound playing at the press of a switch. Plain C.
+// Jam mode: favourite effects put into the sound playing at the press of a switch, on boards. Plain C.
 #pragma once
 
 #include "rig_tone.h"
@@ -29,3 +29,42 @@ int jam_pick(const orl_state_t *st, const fav_t *f, uint16_t pool, const uint32_
 // modulation, delay, reverb. With two paths it is outside both.
 void jam_put(orl_state_t *st, int block, const fav_t *f, bool on);
 void jam_empty(orl_state_t *st, int block);              // off, and of a kind the pedal has no limit for
+
+// A jam board: what the ten footswitches (numbered as in foot.h) and the expression pedals do.
+#define JAM_SWITCHES 10
+typedef enum { SW_NOTHING, SW_FAV, SW_AMP_DOWN, SW_AMP_UP, SW_TAP, SW_TUNER, SW_JOBS } jam_job_t;
+typedef struct { uint8_t job; uint16_t fav; } jam_switch_t;
+// exp_job_t, and what only a board has: one control of a favourite or of the amps, or the blend of the two
+enum { JEXP_FAV = 8, JEXP_AMP1, JEXP_AMP2, JEXP_AMPS, JEXP_BLEND, JEXP_JOBS };
+typedef struct {
+    uint8_t  job;
+    uint16_t fav;                // JEXP_FAV
+    uint8_t  i;                  // which control, 0-3; not for the blend
+    uint8_t  lo, hi;             // its value at heel and toe
+} jam_exp_t;
+typedef struct {
+    uint16_t     id;             // 1..
+    char         name[FAV_NAME_MAX];
+    uint16_t     amp;            // the amp preset it starts with; 0 = the last one used
+    jam_switch_t sw[JAM_SWITCHES];
+    jam_exp_t    exp[EXP_PEDALS];
+} board_t;
+bool board_ok(const board_t *b);
+void board_default(board_t *b, const fav_t *fav, int n);     // the first eight favourites, amp down and up
+
+typedef struct { uint16_t fav; bool on; uint32_t used; } jam_in_t;       // the favourite in a block, 0 = none
+void jam_amps(orl_state_t *st);          // leaves the amps, cabs, the gate and EQs that are on, and the mixer
+// Puts the board's favourites (`fav`, n of them, in the order of the switches) into the blocks `free` of a sound with
+// amps only. `in` says what is loaded: those that are on go first, each into the block it has if that is free here.
+// Then more of them, off, while there is room, so that a press only has to switch. Updates `in`. Returns a favourite
+// that was on and has no room, 0 = none.
+uint16_t jam_fill(orl_state_t *st, uint16_t free, jam_in_t in[ORL_BLOCKS], const fav_t *const *fav, int n);
+int jam_where(const jam_in_t in[ORL_BLOCKS], uint16_t fav);  // its block, -1 = not loaded
+// What setting `i` of a block is with the pedals at `at` (exp_position): true if one of them has it
+bool jam_exp(const jam_exp_t e[EXP_PEDALS], const int at[EXP_PEDALS], const jam_in_t in[ORL_BLOCKS], int block, int i, uint8_t *value);
+bool jam_exp_blend(const jam_exp_t e[EXP_PEDALS], const int at[EXP_PEDALS], uint8_t *value);
+
+// The pedal's CPU load, in tenths of a percent, by OpenRig's table of what each block costs. `t`: its captures.
+int jam_cost(const orl_state_t *st, const tone_t *t);
+#define JAM_CPU_MOST 95          // percent expected: a press that goes over it is refused
+#define JAM_CPU_OVER 97          // percent measured: the last press is undone. The user's sounds play clean at 93

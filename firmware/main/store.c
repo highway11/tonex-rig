@@ -567,6 +567,31 @@ static void bytes_out(cJSON *j, const char *key, const uint8_t *d, int n)
     for (int i = 0; i < n; i++) cJSON_AddItemToArray(a, cJSON_CreateNumber(d[i]));
 }
 
+// { id, name, amp, sw: [[job, favourite], ...], exp: [[job, favourite, control, heel, toe], ...] }
+static bool parse_board(const cJSON *j, board_t *b)
+{
+    memset(b, 0, sizeof(*b));
+    b->id = num(j, "id", UINT16_MAX);
+    str(j, "name", b->name, sizeof(b->name));
+    b->amp = num(j, "amp", UINT16_MAX);
+    const cJSON *x, *y;
+    int i = 0;
+    #define AT(k) (cJSON_IsNumber(y = cJSON_GetArrayItem(x, k)) && y->valueint >= 0 && y->valueint <= UINT16_MAX ? y->valueint : 0)
+    #define SMALL(k) ((uint8_t)(AT(k) > 255 ? 255 : AT(k)))
+    cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(j, "sw")) {
+        if (i < JAM_SWITCHES) b->sw[i++] = (jam_switch_t){ SMALL(0), (uint16_t)AT(1) };
+    }
+    i = 0;
+    cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(j, "exp")) {
+        if (i < EXP_PEDALS) b->exp[i++] = (jam_exp_t){ SMALL(0), (uint16_t)AT(1), SMALL(2), SMALL(3), SMALL(4) };
+    }
+    #undef SMALL
+    #undef AT
+    return board_ok(b);
+}
+
+static void add_row(cJSON *a, const int *v, int n) { cJSON_AddItemToArray(a, cJSON_CreateIntArray(v, n)); }
+
 static int by_name(const void *a, const void *b) { return strcasecmp(((const song_t *)a)->name, ((const song_t *)b)->name); }
 
 static bool parse_songs(const char *json, library_t *to)
@@ -608,6 +633,14 @@ static bool parse_songs(const char *json, library_t *to)
         for (int k = 0; k < to->favs; k++) ok &= to->fav[k].id != to->fav[to->favs].id;
         to->favs += ok;
     }
+    const cJSON *boards = cJSON_GetObjectItemCaseSensitive(root, "boards");
+    to->boards = boards ? 0 : -1;                // likewise
+    cJSON_ArrayForEach(i, boards) {
+        if (to->boards == MAX_BOARDS) break;
+        bool ok = parse_board(i, &to->board[to->boards]);
+        for (int k = 0; k < to->boards; k++) ok &= to->board[k].id != to->board[to->boards].id;
+        to->boards += ok;
+    }
     cJSON_Delete(root);
     return to->songs > 0;
 }
@@ -624,6 +657,10 @@ bool store_replace_songs(const char *json)
     if (s_new.favs >= 0) {                       // a page that was open since before 3.39 doesn't know them
         memcpy(lib.fav, s_new.fav, s_new.favs * sizeof(fav_t));
         lib.favs = s_new.favs;
+    }
+    if (s_new.boards >= 0) {                     // and one from before 3.40 not these
+        memcpy(lib.board, s_new.board, s_new.boards * sizeof(board_t));
+        lib.boards = s_new.boards;
     }
     return true;
 }
@@ -693,6 +730,22 @@ char *store_songs_json(void)
         bytes_out(o, "ext", f->ext, 4);
         bytes_out(o, "own", f->own, fav_own(f));
     }
+    a = cJSON_AddArrayToObject(root, "boards");
+    for (int n = 0; n < lib.boards; n++) {
+        const board_t *b = &lib.board[n];
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddItemToArray(a, o);
+        cJSON_AddNumberToObject(o, "id", b->id);
+        cJSON_AddStringToObject(o, "name", b->name);
+        if (b->amp) cJSON_AddNumberToObject(o, "amp", b->amp);
+        cJSON *l = cJSON_AddArrayToObject(o, "sw");
+        for (int k = 0; k < JAM_SWITCHES; k++) add_row(l, (const int[]){ b->sw[k].job, b->sw[k].fav }, 2);
+        l = cJSON_AddArrayToObject(o, "exp");
+        for (int k = 0; k < EXP_PEDALS; k++) {
+            const jam_exp_t *e = &b->exp[k];
+            add_row(l, (const int[]){ e->job, e->fav, e->i, e->lo, e->hi }, 5);
+        }
+    }
     char *out = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     return out;
@@ -713,8 +766,10 @@ esp_err_t store_start(void)
     s_new.set = heap_caps_calloc(MAX_SETS, sizeof(setlist_t), MALLOC_CAP_SPIRAM);
     lib.fav = heap_caps_calloc(MAX_FAVS, sizeof(fav_t), MALLOC_CAP_SPIRAM);
     s_new.fav = heap_caps_calloc(MAX_FAVS, sizeof(fav_t), MALLOC_CAP_SPIRAM);
+    lib.board = heap_caps_calloc(MAX_BOARDS, sizeof(board_t), MALLOC_CAP_SPIRAM);
+    s_new.board = heap_caps_calloc(MAX_BOARDS, sizeof(board_t), MALLOC_CAP_SPIRAM);
     s_files = xSemaphoreCreateMutex();
-    ESP_RETURN_ON_FALSE(lib.song && lib.set && lib.tone && lib.capture && lib.fav && s_new.song && s_new.set && s_new.fav && s_files, ESP_ERR_NO_MEM, TAG, "library");
+    ESP_RETURN_ON_FALSE(lib.song && lib.set && lib.tone && lib.capture && lib.fav && lib.board && s_new.song && s_new.set && s_new.fav && s_new.board && s_files, ESP_ERR_NO_MEM, TAG, "library");
 
     const esp_vfs_littlefs_conf_t fs = { .base_path = ROOT, .partition_label = "library", .format_if_mount_failed = true };
     esp_err_t err = esp_vfs_littlefs_register(&fs);
@@ -736,6 +791,7 @@ esp_err_t store_start(void)
     }
     free(json);
     if (lib.favs < 0) lib.favs = 0;              // a library from before 3.39
+    if (lib.boards < 0) lib.boards = 0;          // or 3.40
     if (err == ESP_OK) {
         bool all = true;
         each_file(load_capture, &all);

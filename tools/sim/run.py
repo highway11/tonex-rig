@@ -63,7 +63,7 @@ def main():
         for s in ("lib", "shots"):
             (OUT / d / s).mkdir(parents=True)
         (OUT / d / "presets.bin").write_bytes(presets())
-    src = [HERE / "sim.c", *(FW / "main" / f for f in ("stage.c", "store.c", "ui.c", "ui_pages.c", "note_glyphs.c", "foot.c")),
+    src = [HERE / "sim.c", *(FW / "main" / f for f in ("stage.c", "store.c", "ui.c", "ui_pages.c", "ui_jam.c", "fx_icons.c", "note_glyphs.c", "foot.c")),
            *(FW / "components/openrig_link" / f for f in ("orl_codec.c", "orl_preset.c", "orl_slots.c")),
            *sorted((FW / "components/rig").glob("*.c"))]
     inc = [HERE / "stub", FW / "main", FW / "components/board/include", FW / "components/openrig_link/include",

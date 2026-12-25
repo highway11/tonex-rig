@@ -97,8 +97,31 @@ static bool s_twin = true;              // and has the Twin Echo
 static struct { bool open, heard, own; uint8_t solo; tone_t t; } s_edit;
 static int s_eq_block = -1;              // where the master EQ sits in the part playing
 
-// The effect swap test. st: what should play; owner: which effect is in a block, -1 = none.
-static struct { bool on; orl_state_t st; uint16_t free, pool; int8_t owner[ORL_BLOCKS]; uint32_t used[ORL_BLOCKS], clock; } s_swap;
+// Jam mode. While on it plays instead of the song, which stays where it is.
+typedef struct { uint16_t fav, amp; int8_t tile; int64_t at; } jam_last_t;       // the favourite turned on, or the amps left
+static struct {
+    bool       on;
+    uint16_t   board, amp;               // ids: of lib.board, else the one of board_default; and of the amp preset
+    jam_in_t   in[ORL_BLOCKS];           // the favourite in each block
+    uint16_t   free;                     // the blocks that can hold one
+    uint32_t   clock;
+    uint64_t   key;                      // of the amps that sound (jam_key), 0 = not ours
+    uint16_t   heard;                    // and their id
+    jam_exp_t  exp[EXP_PEDALS];
+    // CPU, in tenths of a percent (jam_load)
+    bool       known, asked;
+    int16_t    off, heavy_by;
+    uint16_t   heavy;
+    uint8_t    extra[128];
+    int64_t    changed;                  // since when the pedal does what it does now
+    int        samples, sum, over;
+    uint32_t   pings;
+    jam_last_t last;                     // what is undone if that turns out to be too much
+    int8_t     no;                       // the switch that was refused
+    int64_t    no_until;
+} s_jam;
+static bool jam_now(void);
+static void jam_play(void);
 
 // The pedal's slots
 static win_t s_slot[WIN_SLOTS];
@@ -272,6 +295,15 @@ static void tell_tempo(void)
 // time left beside its effects, and it glides over the steps (8 ms twice).
 #define EXP_VOLUME_US 18000
 static bool s_exp_owed;                  // the volume isn't where the pedal is yet
+static bool exp_value(int b, int i, uint8_t *v)          // what setting i of the block should be; false = as it is
+{
+    const int own = tone_exp(&s_programmed, s_exp, s_exp_at, b, v);
+    if (!jam_now()) return own == i;
+    if (own != i) *v = orl_fx_c(&s_programmed, b)[2 + i];
+    jam_exp(s_jam.exp, s_exp_at, s_jam.in, b, i, v);
+    return true;                                         // also where a pedal has let go of it
+}
+
 static void exp_follow(bool now)
 {
     static int64_t sent;
@@ -281,10 +313,10 @@ static void exp_follow(bool now)
     const bool volume = now || t - sent >= EXP_VOLUME_US;
     for (int b = 0; b < ORL_BLOCKS; b++) {
         if (!volume && (b == 3 || b == 4)) continue;     // the amps
-        uint8_t v;
-        const int i = tone_exp(&s_programmed, s_exp, s_exp_at, b, &v);
-        uint8_t *live = orl_fx(&s_live, b);
-        if (i >= 0 && live[2 + i] != v && orl_block_param(b, i, v) == ESP_OK) live[2 + i] = v;
+        uint8_t v, *live = orl_fx(&s_live, b);
+        for (int i = 0; i < 4; i++) {
+            if (exp_value(b, i, &v) && live[2 + i] != v && orl_block_param(b, i, v) == ESP_OK) live[2 + i] = v;
+        }
     }
     if (!volume) {
         s_exp_owed = true;
@@ -294,14 +326,21 @@ static void exp_follow(bool now)
     uint8_t split[9];
     memcpy(split, s_programmed.b + ORL_ST_SPLIT, 9);
     tone_exp_levels(&s_programmed, s_exp, s_exp_at, split + 3);
+    if (jam_now() && split[0]) jam_exp_blend(s_jam.exp, s_exp_at, &split[8]);
     if (memcmp(s_live.b + ORL_ST_SPLIT, split, 9) != 0 && orl_split(split) == ESP_OK) memcpy(s_live.b + ORL_ST_SPLIT, split, 9);
+}
+
+static void exp_watch(void)
+{
+    bool any = s_edit.open && (s_edit.t.exp[0] || s_edit.t.exp[1]);
+    for (int i = 0; i < lib.tones && !any; i++) any = lib.tone[i].exp[0] || lib.tone[i].exp[1];
+    for (int i = 0; i < lib.boards && !any; i++) any = lib.board[i].exp[0].job || lib.board[i].exp[1].job;
+    board_pedals_watch(PEDALS_STAGE, any);         // for all of them, so a change starts where the pedal is
 }
 
 static void exp_use(const tone_t *t)     // the sound that plays from here on
 {
-    bool any = s_edit.open && (s_edit.t.exp[0] || s_edit.t.exp[1]);
-    for (int i = 0; i < lib.tones && !any; i++) any = lib.tone[i].exp[0] || lib.tone[i].exp[1];
-    board_pedals_watch(PEDALS_STAGE, any);         // for all of them, so a change starts where the pedal is
+    exp_watch();
     memcpy(s_exp, t->exp, sizeof(s_exp));
 }
 
@@ -389,8 +428,12 @@ static void sync_chain(const orl_state_t *want)
 static void play(int part)
 {
     const song_t *s = stage_song();
-    s_swap.on = false;
     memset(s_held, 0, sizeof(s_held));
+    if (jam_now()) {
+        jam_play();
+        return;
+    }
+    s_jam.key = 0;
     s_pending = false;
     if (!s || part >= s->parts) return;
     s_part = part;
@@ -424,7 +467,11 @@ static void update_live(void)
     const song_t *s = stage_song();
     orl_state_t st;
     s_load_after = esp_timer_get_time() + SETTLE_US;
-    if (!s || (s_swap.on && s_live_ok)) return;
+    if (jam_now()) {
+        jam_play();
+        return;
+    }
+    if (!s) return;
     if (s_pending || !s_live_ok) {       // still loading: it is this we want now
         play(s_part);
         return;
@@ -461,6 +508,7 @@ void stage_step(int by)
     lock();
     int p = s_pos + by;
     if (p >= 0 && p < set_count()) {
+        s_jam.on = false;
         s_pos = p;
         start_song(0);
     }
@@ -471,6 +519,7 @@ void stage_goto(int set, int pos)
 {
     lock();
     if (set >= -1 && set < lib.sets) {
+        s_jam.on = false;
         s_set = set;
         s_pos = pos >= 0 && pos < set_count() ? pos : 0;
         start_song(0);
@@ -491,8 +540,7 @@ static void tap(void)
     int64_t now = esp_timer_get_time();
     uint16_t bpm = tempo_tap(&s_tap, (uint32_t)(now / 1000));
     s_beat = now;
-    const song_t *s = stage_song();
-    if (!bpm || !s) return;
+    if (!bpm || !(stage_song() || s_jam.on)) return;
     s_bpm = bpm;
     s_tapped = true;
     s_bpm_set = false;
@@ -609,7 +657,7 @@ void stage_button(int box, bool down)
 {
     lock();
     const song_t *s = stage_song();
-    if (s && box >= 0 && box < SONG_BUTTONS) {
+    if (s && !s_jam.on && box >= 0 && box < SONG_BUTTONS) {
         btn_t b[SONG_BUTTONS];
         bool on;
         uint8_t model;
@@ -645,105 +693,393 @@ void stage_button(int box, bool down)
     unlock();
 }
 
-// ---- the effect swap test
+// ---- Jam mode. What sounds is an amp preset (its slot holds the amps, and effects from when it was loaded), with the
+// board's favourites put into its free blocks live.
 
-static const fav_t SWAP[SWAP_TILES - 2] = {              // as the switches lie: top row, bottom row, the two on the right
-    { .name = "RAT", .model = FAV_MODEL(FX_DRIVE, 2), .p = { 72, 58, 76, 0 }, .before = true },
-    { .name = "Chorus", .model = FAV_MODEL(FX_MOD1, 0), .p = { 28, 52, 48, 24 } },
-    { .name = "Tremolo", .model = FAV_MODEL(FX_MOD2, 3), .p = { 44, 74, 86, 12 } },
-    { .name = "Ping-Pong", .model = FAV_MODEL(FX_DELAY, 1), .p = { 46, 46, 36, 72 } },
-    { .name = "Twin Echo", .model = ORL_MODEL_TWIN, .p = { 52, 58, 52, 40 } },
-    { .name = "Cloud", .model = FAV_MODEL(FX_REVERB, 6), .p = { 90, 50, 60, 127 } },
-    { .name = "Drop Tune", .model = FAV_MODEL(FX_PITCH, 5), .p = { 11, 32, 108, 127 }, .before = true },
-    { .name = "Shimmer", .model = FAV_MODEL(FX_REVERB, 4), .p = { 98, 36, 58, 86 } },
-};
+static bool jam_now(void) { return s_jam.on && !s_edit.heard; }          // the page's sound editor goes first
 
-static void swap_play(void)
+static const board_t *jam_board(void)
 {
-    orl_state_t st = s_swap.st;
-    tone_fx_fit(&st, s_new_fx);
-    tone_twin_fit(&st, s_twin);
-    tone_knobs_out(&st);
+    static board_t first;                                // only used locked
+    for (int i = 0; i < lib.boards; i++) if (lib.board[i].id == s_jam.board) return &lib.board[i];
+    if (lib.boards) return &lib.board[0];                // it was deleted
+    board_default(&first, lib.fav, lib.favs);
+    return &first;
+}
+
+static const fav_t *fav_of(uint16_t id)
+{
+    for (int i = 0; id && i < lib.favs; i++) if (lib.fav[i].id == id) return &lib.fav[i];
+    return NULL;
+}
+
+static int jam_favs(const fav_t *fav[JAM_SWITCHES])      // the board's, each once
+{
+    const board_t *b = jam_board();
+    int n = 0;
+    for (int i = 0; i < JAM_SWITCHES; i++) {
+        const fav_t *f = b->sw[i].job == SW_FAV ? fav_of(b->sw[i].fav) : NULL;
+        for (int k = 0; k < n && f; k++) if (fav[k] == f) f = NULL;
+        if (f) fav[n++] = f;
+    }
+    return n;
+}
+
+static int jam_list(uint16_t id[MAX_TONES], int *at)     // the amp presets as sorted; at: the one chosen
+{
+    uint8_t place[MAX_TONES];
+    int n = 0;
+    *at = 0;
+    lib_tone_order(place);
+    for (int i = 0; i < lib.tones; i++) {
+        const tone_t *t = &lib.tone[place[i]];
+        if (!t->amp) continue;
+        if (t->id == s_jam.amp) *at = n;
+        id[n++] = t->id;
+    }
+    return n;
+}
+
+static const tone_t *jam_amp(int by)     // the amp preset `by` places on, round and round; NULL = no sounds at all
+{
+    uint16_t id[MAX_TONES];
+    int at;
+    const int n = jam_list(id, &at);
+    if (n) return lib_tone(id[((at + by) % n + n) % n]);
+    const song_t *s = stage_song();                      // none made yet: the amps of the song's part
+    const tone_t *t = s && s_part < s->parts ? part_tone(&s->part[s_part]) : lib_tone(lib.role[ROLE_CLEAN]);
+    return t ? t : lib.tones ? &lib.tone[0] : NULL;
+}
+
+static uint64_t jam_key(const tone_t *t)                 // of its amps only: effects are no reason to load it again
+{
+    orl_state_t st = t->st;
+    jam_amps(&st);
+    const uint64_t k = tone_key(t, &st) ^ 0x6A616D6A616D6A61ull;         // never a song part's
+    return k ? k : 1;
+}
+
+static uint16_t jam_build(const tone_t *t, jam_in_t in[ORL_BLOCKS], orl_state_t *st, int *eq, uint16_t *free)      // as jam_fill
+{
+    const fav_t *fav[JAM_SWITCHES];
+    const int n = jam_favs(fav);
+    master_eq_t off;
+    const master_eq_t *m = master_playing(&off);
+    *st = t->st;
+    jam_amps(st);
+    *eq = master_eq_flat(m) ? -1 : tone_master_eq(st, m, 0, s_eq_own);
+    *free = jam_free(st, *eq);
+    const uint16_t lost = jam_fill(st, *free, in, fav, n);
+    const tone_tempo_t tempo = { s_bpm, 0, s_tapped, s_clocked };
+    tone_tempo(st, &tempo);
+    tone_fx_fit(st, s_new_fx);
+    tone_twin_fit(st, s_twin);
+    tone_taps_fit(st, s_loud_taps);
+    tone_eq_fit(st, s_eq_own);
+    tone_knobs_out(st);
+    return lost;
+}
+
+static void jam_measure(void)            // the CPU, from now on
+{
+    s_jam.changed = esp_timer_get_time();
+    s_jam.samples = s_jam.sum = s_jam.over = 0;
+    s_jam.asked = false;
+}
+
+static void jam_sync(const tone_t *t)    // these are the amps that sound
+{
+    orl_state_t st;
+    const uint16_t lost = jam_build(t, s_jam.in, &st, &s_eq_block, &s_jam.free);
+    const fav_t *f = fav_of(lost);
+    if (f) NOTE("No room for %s beside these amps", f->name);
+    const board_t *b = jam_board();
+    memcpy(s_jam.exp, b->exp, sizeof(s_jam.exp));
+    for (int i = 0; i < EXP_PEDALS; i++) s_exp[i] = b->exp[i].job < EXP_JOBS ? b->exp[i].job : EXP_NOTHING;
+    exp_watch();
     sync_chain(&st);
+    jam_measure();
 }
 
-static void swap_pool(int blocks)        // the effects share this many, all empty now
+static void jam_play(void)               // what is chosen now, whatever plays
 {
-    s_swap.pool = 0;
-    for (int b = 0; b < ORL_BLOCKS; b++) {
-        s_swap.owner[b] = -1;
-        s_swap.used[b] = 0;
-        if (!(s_swap.free >> b & 1)) continue;
-        jam_empty(&s_swap.st, b);
-        if (blocks > 0) s_swap.pool |= (uint16_t)(1u << b), blocks--;
+    s_pending = false;
+    const tone_t *t = jam_amp(0);
+    if (!t) return;
+    tell_tempo();
+    const uint64_t key = jam_key(t);
+    if (key != s_jam.key || !s_live_ok) {
+        const int slot = win_find(s_slot, key);
+        if (s_writable && slot >= 0 && s_trails != 1 && orl_trails(true) == ESP_OK) s_trails = 1;
+        if (!s_writable || slot < 0 || orl_select(slot) != ESP_OK) {
+            s_pending = true;
+            s_pending_key = key;
+            wake();
+            const tone_t *was = s_live_ok && s_jam.key ? lib_tone(s_jam.heard) : NULL;
+            if (was && jam_key(was) == s_jam.key) jam_sync(was);         // the effects don't wait for it
+            return;
+        }
+        s_programmed = s_live = s_slot_st[slot];
+        s_live_ok = true;
+        s_live_base = 0;                                 // no song part's
+        s_jam.key = key;
+        s_jam.heard = t->id;
     }
+    jam_sync(t);
+    wake();
 }
 
-bool stage_swap_start(void)
+// The load to expect, in tenths of a percent: OpenRig's table, set right by what the pedal says (off) and by what
+// turned out heavier than it says (extra, heavy)
+static int jam_load(const orl_state_t *st, const tone_t *t)
 {
-    lock();
-    const bool ok = s_live_ok && !s_pending && s_writable && stage_song();
-    if (ok) {
-        for (int b = 0; b < ORL_BLOCKS; b++) orl_fx(&s_programmed, b)[0] = orl_fx_c(&s_live, b)[0];      // switched by foot
-        s_swap.st = s_programmed;
-        s_swap.free = jam_free(&s_programmed, s_eq_block);
-        s_swap.clock = 0;
-        s_swap.on = true;
-        swap_pool(ORL_BLOCKS);
-        swap_play();
+    int sum = jam_cost(st, t) + s_jam.off + (t->id == s_jam.heavy ? s_jam.heavy_by : 0);
+    for (int b = 0; b < 12; b++) if (b != 3 && b != 4 && orl_fx_c(st, b)[0]) sum += s_jam.extra[orl_fx_c(st, b)[1] & 127];
+    return sum;
+}
+
+static bool jam_fits(const tone_t *t, jam_in_t in[ORL_BLOCKS], int *percent)     // in: changed as by jam_fill
+{
+    orl_state_t st;
+    int eq;
+    uint16_t free;
+    jam_build(t, in, &st, &eq, &free);
+    *percent = (jam_load(&st, t) + 5) / 10;
+    return !s_jam.known || *percent <= JAM_CPU_MOST;
+}
+
+static void jam_no(int tile)
+{
+    s_jam.no = (int8_t)tile;
+    s_jam.no_until = esp_timer_get_time() + 1500000;
+}
+
+static void jam_toggle(int tile, const fav_t *f)
+{
+    jam_in_t in[ORL_BLOCKS];
+    const tone_t *t = lib_tone(s_jam.heard);
+    int b = jam_where(s_jam.in, f->id), percent;
+    if (!s_live_ok || !s_jam.key || !t) return;          // no pedal, or nothing sounds yet
+    memcpy(in, s_jam.in, sizeof(in));
+    if (b < 0) {
+        uint32_t used[ORL_BLOCKS];
+        for (int i = 0; i < ORL_BLOCKS; i++) used[i] = in[i].used;
+        b = jam_pick(&s_programmed, f, s_jam.free, used);
+        if (b < 0) {
+            NOTE("No room for %s", f->name);
+            jam_no(tile);
+            return;
+        }
+        in[b] = (jam_in_t){ .fav = f->id };
     }
-    unlock();
-    return ok;
+    in[b].on ^= 1;
+    in[b].used = ++s_jam.clock;
+    const bool on = in[b].on;
+    if (on && !jam_fits(t, in, &percent)) {
+        NOTE("%s would take the pedal to %d%% CPU. Turn something off first", f->name, percent);
+        jam_no(tile);
+        return;
+    }
+    memcpy(s_jam.in, in, sizeof(in));
+    s_jam.last = on ? (jam_last_t){ .fav = f->id, .tile = (int8_t)tile, .at = esp_timer_get_time() } : (jam_last_t){ 0 };
+    jam_play();
 }
 
-void stage_swap_end(void)
+static void jam_step(int tile, int by)
 {
-    lock();
-    if (s_swap.on) play(s_part);
-    unlock();
+    jam_in_t in[ORL_BLOCKS];
+    const tone_t *t = jam_amp(by), *was = jam_amp(0);
+    int percent;
+    if (!t || !t->amp) {
+        NOTE("No amp presets yet. On the web page: open a sound, click an amp, save its amps");
+        return;
+    }
+    if (t == was) return;
+    memcpy(in, s_jam.in, sizeof(in));
+    if (s_live_ok && !jam_fits(t, in, &percent)) {
+        NOTE("%s would take the pedal to %d%% CPU. Turn an effect off first", t->name, percent);
+        jam_no(tile);
+        return;
+    }
+    s_jam.last = (jam_last_t){ .amp = was->amp ? was->id : 0, .tile = (int8_t)tile, .at = esp_timer_get_time() };
+    s_jam.amp = t->id;
+    s_moved = true;                      // kept over a restart
+    s_moved_at = s_jam.last.at;
+    jam_play();
 }
 
-bool stage_swapping(void) { return s_swap.on; }
+// What the pedal says about its CPU after a change. Too much: the last press is undone.
+#define CPU_SAMPLES 3                    // each is one millisecond of the pedal's work
+static void jam_judge(void)
+{
+    const tone_t *t = lib_tone(s_jam.heard);
+    if (!t) return;
+    const int mean = s_jam.sum * 10 / s_jam.samples, more = mean - jam_load(&s_programmed, t);
+    const jam_last_t last = s_jam.last;
+    s_jam.last = (jam_last_t){ 0 };
+    if (s_jam.over >= 2 && last.at && esp_timer_get_time() - last.at < 4 * SEC) {
+        const int b = jam_where(s_jam.in, last.fav);
+        const fav_t *f = fav_of(last.fav);
+        if (f && b >= 0) {
+            uint8_t *extra = &s_jam.extra[f->model & 127];
+            s_jam.in[b].on = false;
+            if (s_jam.known && more > 0) *extra = (uint8_t)(*extra + more > 250 ? 250 : *extra + more);
+            NOTE("%s is off again: it took the pedal to %d%% CPU", f->name, mean / 10);
+        } else if (last.amp && lib_tone(last.amp)) {
+            if (s_jam.known && more > 0) s_jam.heavy = t->id, s_jam.heavy_by = (int16_t)more;
+            NOTE("Back to %s: %s took the pedal to %d%% CPU", lib_tone(last.amp)->name, t->name, mean / 10);
+            s_jam.amp = last.amp;
+        } else {
+            return;
+        }
+        jam_no(last.tile);
+        jam_play();
+        return;
+    }
+    s_jam.off = (int16_t)(s_jam.off + more);
+    s_jam.known = true;
+}
 
-void stage_swap_press(int tile)
+static void jam_watch(const orl_status_t *link)          // every 50 ms, from the loader
 {
     lock();
-    const int n = __builtin_popcount(s_swap.pool), most = __builtin_popcount(s_swap.free);
-    if (!s_swap.on || !s_live_ok) {
-        // nothing to change
-    } else if (tile == 8) {
-        for (int b = 0; b < ORL_BLOCKS; b++) if (s_swap.pool >> b & 1) orl_fx(&s_swap.st, b)[0] = 0;
-        swap_play();
-    } else if (tile == 9) {
-        swap_pool(n >= most ? 1 : n == 1 && most > 3 ? 3 : most);       // 1, 3, all of them
-        swap_play();
-    } else if (tile >= 0 && tile < 8) {
-        const int8_t *at = memchr(s_swap.owner, tile, ORL_BLOCKS);
-        int b = at ? (int)(at - s_swap.owner) : jam_pick(&s_swap.st, &SWAP[tile], s_swap.pool, s_swap.used);
-        if (b >= 0) {
-            if (at) orl_fx(&s_swap.st, b)[0] ^= 1;
-            else jam_put(&s_swap.st, b, &SWAP[tile], true);
-            s_swap.owner[b] = (int8_t)tile;
-            s_swap.used[b] = ++s_swap.clock;
-            swap_play();
+    if (!jam_now() || !s_live_ok || !s_jam.key || s_pending || link->tuner.on) {
+        jam_measure();                   // its CPU says nothing about the sound now
+    } else if (s_jam.samples < CPU_SAMPLES && s_jam.over < 2 && esp_timer_get_time() - s_jam.changed >= 250000) {
+        if (s_jam.asked && link->pings != s_jam.pings) {
+            s_jam.asked = false;
+            s_jam.sum += link->ping.cpu;
+            s_jam.over += link->ping.cpu >= JAM_CPU_OVER;
+            if (++s_jam.samples == CPU_SAMPLES || s_jam.over == 2) {
+                jam_judge();
+                unlock();
+                return;
+            }
+        }
+        if (!s_jam.asked) {
+            s_jam.asked = true;
+            s_jam.pings = link->pings;
+            orl_ping_soon();
         }
     }
     unlock();
 }
 
-void stage_swap_view(stage_swap_t *o)
+void stage_jam_press(int n, bool down)
+{
+    if (!down || n < 0 || n >= JAM_SWITCHES) return;
+    bool tuner = false;
+    lock();
+    if (s_jam.on) {
+        if (s_edit.heard) {              // from the sound open on the web page back to the board
+            s_edit.heard = false;
+            jam_play();
+        }
+        const jam_switch_t w = jam_board()->sw[n];
+        const fav_t *f = fav_of(w.fav);
+        if (w.job == SW_FAV && f) jam_toggle(n, f);
+        else if (w.job == SW_AMP_UP || w.job == SW_AMP_DOWN) jam_step(n, w.job == SW_AMP_UP ? 1 : -1);
+        else if (w.job == SW_TAP) tap();
+        tuner = w.job == SW_TUNER;
+    }
+    unlock();
+    if (tuner) orl_tuner(true);
+}
+
+bool stage_jamming(void) { return s_jam.on; }
+
+void stage_jam(int board)
+{
+    lock();
+    const bool was = s_jam.on;
+    s_edit.heard = false;
+    if (board < 0) {
+        const song_t *s = stage_song();
+        s_jam.on = false;
+        if (was) {
+            s_tapped = s_bpm_set = false;
+            s_tap.n = 0;
+            if (s) s_bpm = s->bpm_x10;
+            play(s_part);
+        }
+    } else {
+        s_jam.on = true;
+        s_jam.board = (uint16_t)board;
+        if (!board && lib.boards) s_jam.board = lib.board[0].id;
+        const tone_t *t = lib_tone(jam_board()->amp);
+        if (t && t->amp) s_jam.amp = t->id;
+        if (!s_bpm) s_bpm = 1200;                        // from a break
+        s_jam.last = (jam_last_t){ 0 };
+        jam_play();
+    }
+    s_moved = true;
+    s_moved_at = esp_timer_get_time();
+    unlock();
+}
+
+int stage_jam_board(void)                // the last one used
+{
+    lock();
+    const int id = jam_board()->id;
+    unlock();
+    return id;
+}
+
+static void exp_name(const jam_exp_t *e, char *out, size_t max)
+{
+    const fav_t *f = fav_of(e->fav);
+    const tone_t *t = jam_amp(0);
+    const int amp = e->job == JEXP_AMP2;
+    const char *name = NULL;
+    out[0] = 0;
+    if (e->job == EXP_WAH) strcpy(out, "Wah");
+    else if (e->job && e->job < EXP_JOBS) strcpy(out, "Volume");
+    else if (e->job == JEXP_BLEND) strcpy(out, "Blend of the amps");
+    else if (e->job == JEXP_FAV && f && (name = fx_param_name(fav_category(f), orl_sub(f->model), e->i))) snprintf(out, max, "%s: %s", f->name, name);
+    else if (e->job >= JEXP_AMP1 && t && (name = fx_param_name(FX_AMP, orl_fx_c(&t->st, 3 + amp)[1], e->i))) {
+        snprintf(out, max, "%s: %s", e->job == JEXP_AMPS ? "Both amps" : amp ? "Amp 2" : "Amp 1", name);
+    }
+}
+
+void stage_jam_view(stage_jam_t *o)
 {
     memset(o, 0, sizeof(*o));
+    orl_status_t link;
+    orl_get_status(&link);
+    const int64_t now = esp_timer_get_time();
     lock();
-    o->on = s_swap.on && s_live_ok;
-    o->blocks = __builtin_popcount(s_swap.pool);
-    o->most = __builtin_popcount(s_swap.free);
-    for (int i = 0; i < SWAP_TILES - 2; i++) {
-        const int8_t *at = memchr(s_swap.owner, i, ORL_BLOCKS);
-        strcpy(o->tile[i].name, SWAP[i].name);
-        o->tile[i].cat = fav_category(&SWAP[i]);
-        o->tile[i].block = at ? (int8_t)(at - s_swap.owner) : -1;
-        o->tile[i].on = at && orl_fx_c(&s_swap.st, o->tile[i].block)[0];
+    o->on = s_jam.on;
+    if (s_jam.on) {
+        const board_t *b = jam_board();
+        const tone_t *t = jam_amp(0);
+        uint16_t id[MAX_TONES];
+        int at;
+        o->amps = (uint8_t)jam_list(id, &at);
+        o->amp_at = (uint8_t)(o->amps ? at + 1 : 0);
+        snprintf(o->board, sizeof(o->board), "%s", b->name);
+        snprintf(o->amp, sizeof(o->amp), "%s", t ? t->name : "No sounds yet");
+        o->wait = s_pending;
+        o->bpm_x10 = s_bpm;
+        o->beat = s_bpm && (now - s_beat) % (600 * SEC / s_bpm) < 90000;
+        o->cpu = link.link == ORL_READY ? link.ping.cpu : 0;
+        for (int i = 0; i < JAM_SWITCHES; i++) {
+            const jam_switch_t w = b->sw[i];
+            const fav_t *f = w.job == SW_FAV ? fav_of(w.fav) : NULL;
+            o->tile[i].job = w.job == SW_FAV && !f ? SW_NOTHING : w.job;
+            o->tile[i].no = i == s_jam.no && now < s_jam.no_until;
+            if (f) {
+                const int k = jam_where(s_jam.in, f->id);
+                strcpy(o->tile[i].name, f->name);
+                o->tile[i].cat = fav_category(f);
+                o->tile[i].on = k >= 0 && s_jam.in[k].on;
+            } else if ((w.job == SW_AMP_UP || w.job == SW_AMP_DOWN) && o->amps > 1) {
+                snprintf(o->tile[i].name, sizeof(o->tile[i].name), "%s", jam_amp(w.job == SW_AMP_UP ? 1 : -1)->name);
+            }
+        }
+        for (int i = 0; i < EXP_PEDALS; i++) {
+            exp_name(&b->exp[i], o->exp[i].name, sizeof(o->exp[i].name));
+            o->exp[i].at = (int8_t)s_exp_at[i];
+        }
     }
     unlock();
 }
@@ -760,10 +1096,8 @@ void stage_edited(void)
     const song_t *s = stage_song();
     changed();
     s_edit.heard = false;
-    if (s) {
-        if (!s_tapped && !s_bpm_set) s_bpm = s->bpm_x10;
-        play(s_part < s->parts ? s_part : 0);        // hear the change straight away
-    }
+    if (s && !s_tapped && !s_bpm_set) s_bpm = s->bpm_x10;
+    if (s || s_jam.on) play(s && s_part < s->parts ? s_part : 0);    // hear the change straight away
     wake();
 }
 
@@ -851,7 +1185,7 @@ void stage_tweak(int block, int field, uint8_t value)
     const song_t *s = stage_song();
     orl_state_t st;
     if (s_edit.heard) NOTE("%s is open on the web page: change it there", s_edit.t.name);
-    const bool ours = s && !s_edit.heard && (s_tw_song == 0 || (s_tw_song == s->id && s_tw_part == s_part));
+    const bool ours = s && !s_edit.heard && !s_jam.on && (s_tw_song == 0 || (s_tw_song == s->id && s_tw_part == s_part));
     if (ours && block >= 0 && block < ORL_BLOCKS && tweaked(s, s_part, &st)) {
         if (tweak_put(s_tweak, &s_tweaks, (tweak_t){ block, orl_fx_c(&st, block)[1], field, value })) {
             s_tw_song = s->id;
@@ -936,6 +1270,13 @@ void stage_master(master_eq_t *eq, bool *fits, bool *on)
     const song_t *s = stage_song();
     orl_state_t st;
     *eq = s_master;
+    if (jam_now()) {
+        const tone_t *t = jam_amp(0);
+        if (t) st = t->st, jam_amps(&st);
+        *fits = !t || tone_master_eq(&st, &s_master, 0, s_eq_own) >= 0;
+        unlock();
+        return;
+    }
     *fits = !s || !tweaked(s, s_part, &st) || tone_master_eq(&st, &s_master, switched(s), s_eq_own) >= 0;
     unlock();
 }
@@ -1078,7 +1419,10 @@ esp_err_t stage_library_set(const char *json, uint32_t *rev)
         s = stage_song();
         if ((s ? s->id : 0) != id) start_song(0);
         else if (s && !s_tapped && !s_bpm_set) s_bpm = s->bpm_x10;
-        if (s && s_part >= s->parts) play(0);
+        if (s && s_part >= s->parts) {
+            s_part = 0;                  // also for after Jam mode
+            play(0);
+        }
         const song_t *u = lib_song(s_tw_song);
         if (!u || s_tw_part >= u->parts) tweaks_gone();
         edited();
@@ -1099,6 +1443,13 @@ char *stage_now(void)
     for (int i = 0; i < MASTER_LEN; i++) snprintf(hex + i * 2, 3, "%02x", ((const uint8_t *)&eq)[i]);
     cJSON *o = cJSON_CreateObject();
     lock();
+    if (s_jam.on) {
+        const tone_t *t = jam_amp(0);
+        cJSON *j = cJSON_AddObjectToObject(o, "jam");
+        cJSON_AddNumberToObject(j, "board", jam_board()->id);
+        cJSON_AddStringToObject(j, "name", jam_board()->name);
+        cJSON_AddStringToObject(j, "amp", t ? t->name : "");
+    }
     const song_t *s = stage_song();
     cJSON_AddNumberToObject(o, "eqBlock", fits ? s_eq_block : -1);     // where the master EQ plays
     cJSON_AddNumberToObject(o, "rev", s_rev);
@@ -1147,6 +1498,7 @@ void stage_play(int set, int pos, int part)
     }
     if (set >= -1 && set < lib.sets && pos >= 0 && pos < (set < 0 ? lib.songs : lib.set[set].count)) {
         const song_t *was = stage_song();
+        s_jam.on = false;
         s_set = set;
         s_pos = pos;
         if (was && was == stage_song() && part >= 0) {
@@ -1502,6 +1854,8 @@ esp_err_t stage_tone_delete(uint16_t id)
         memmove(&s_tone_dirty[at], &s_tone_dirty[at + 1], after * sizeof(s_tone_dirty[0]));
         s_tone_dirty[--lib.tones] = false;
         s_tone_gone[s_gone++] = id;
+        for (int i = 0; i < lib.boards; i++) if (lib.board[i].amp == id) lib.board[i].amp = 0;
+        if (s_jam.amp == id) s_jam.amp = 0;
         if (s_edit.t.id == id) s_edit.open = s_edit.heard = false;
         edited();
     }
@@ -1618,7 +1972,8 @@ void stage_view(stage_view_t *v)
     else if (s_edit.heard) {
         snprintf(buf, sizeof(buf), "Editing %s on the web page. CPU %d%%", s_edit.t.name, link.ping.cpu);
         note = buf;
-    } else if (lib.tones == 0) note = "No sounds yet: Menu > Sounds > Copy the pedal's presets";
+    } else if (s_jam.on) note = "";
+    else if (lib.tones == 0) note = "No sounds yet: Menu > Sounds > Copy the pedal's presets";
     else if (u && s_tw_part < u->parts) {
         snprintf(buf, sizeof(buf), "Changes not kept yet: %s, %s", u->part[s_tw_part].name, u->name);
         note = buf;
@@ -1647,6 +2002,25 @@ static int add_song(const song_t *s, bool current, int n)
             .wide = a[3].a.present || (a[2].a.present && a[2].a.len == ORL_IR_LONG),
         };
         n++;
+    }
+    return n;
+}
+
+static int add_jam(int n)                // the amp preset chosen, and those a press or two away
+{
+    static const int8_t BY[] = { 0, 1, -1, 2, -2 };
+    uint16_t id[MAX_TONES], free;
+    int at, eq;
+    const int count = jam_list(id, &at);
+    for (int k = 0; k < (int)sizeof(BY) && k < (count ? count : 1) && n < MAX_NEEDS; k++) {
+        const tone_t *t = jam_amp(BY[k]);
+        if (!t) break;
+        jam_in_t in[ORL_BLOCKS];
+        memcpy(in, s_jam.in, sizeof(in));
+        jam_build(t, in, &s_ref[n].st, &eq, &free);
+        s_ref[n].tone = t;
+        const tone_asset_t *a = t->asset;
+        s_need[n++] = (win_t){ .key = jam_key(t), .dual = a[1].a.present, .wide = a[3].a.present || (a[2].a.present && a[2].a.len == ORL_IR_LONG) };
     }
     return n;
 }
@@ -1684,9 +2058,15 @@ static bool load_one(void)
         unlock();
         return false;
     }
-    int n = add_song(stage_song(), true, 0);
-    n = add_song(neighbour(1), false, n);
-    n = add_song(neighbour(-1), false, n);
+    int n = 0;
+    if (jam_now()) {
+        n = add_jam(0);
+        n = add_song(stage_song(), false, n);            // to go back to
+    } else {
+        n = add_song(stage_song(), true, 0);
+        n = add_song(neighbour(1), false, n);
+        n = add_song(neighbour(-1), false, n);
+    }
     s_clock++;
     for (int k = 0; k < n; k++) {
         if (s_need[k].key == s_bad_key && esp_timer_get_time() < s_bad_until) s_need[k].key = 0;
@@ -1905,6 +2285,7 @@ static void save_if_due(void)
     int64_t now = esp_timer_get_time();
     char *json = NULL;
     int at[2] = { 0 };
+    uint16_t jam[3] = { 0 };
     lock();
     if (s_dirty && now - s_dirty_at > SAVE_AFTER_US) {
         s_dirty = false;
@@ -1915,6 +2296,7 @@ static void save_if_due(void)
         s_moved = false;
         at[0] = s_set;
         at[1] = s_pos;
+        jam[0] = s_jam.on, jam[1] = s_jam.board, jam[2] = s_jam.amp;
     }
     const bool master = s_master_dirty && now - s_master_at > SAVE_AFTER_US;
     const master_eq_t eq = s_master;
@@ -1942,6 +2324,7 @@ static void save_if_due(void)
         }
     }
     if (moved) save_blob("at", at, sizeof(at));        // to carry on here after a restart
+    if (moved) save_blob("jam", jam, sizeof(jam));
     if (master) save_blob("master_eq", &eq, sizeof(eq));
     if (master) save_blob("master_off", &off, 1);
     if (master) save_blob("one_late", &late, 1);
@@ -1979,6 +2362,7 @@ static void loader_task(void *arg)
         s_copy = false;
         limiter_sync();
         unlock();
+        jam_watch(&st);
         if (copy) copy_presets();
         while (writable && load_one()) {
             orl_get_status(&st);
@@ -2001,10 +2385,13 @@ esp_err_t stage_start(void)
     ESP_RETURN_ON_ERROR(esp_timer_create(&one, &s_one_timer), TAG, "timer");
     s_master = MASTER_FLAT;
     int at[2] = { lib.sets ? 0 : -1, 0 };
+    uint16_t jam[3] = { 0 };
     size_t n = sizeof(at);
     nvs_handle_t h;
     if (nvs_open("rig", NVS_READONLY, &h) == ESP_OK) {
         nvs_get_blob(h, "at", at, &n);
+        n = sizeof(jam);
+        if (nvs_get_blob(h, "jam", jam, &n) != ESP_OK || n != sizeof(jam)) memset(jam, 0, sizeof(jam));
         master_eq_t eq;
         uint8_t old[4];
         n = sizeof(eq);
@@ -2031,6 +2418,9 @@ esp_err_t stage_start(void)
         nvs_close(h);
     }
     stage_goto(at[0], at[1]);
+    s_jam.board = jam[1];
+    s_jam.amp = jam[2];
+    s_jam.on = jam[0] == 1;
     // Below the session and the switches: a button press always gets in between.
     return xTaskCreatePinnedToCore(loader_task, "loader", 8192, NULL, 4, &s_loader, 0) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
 }

@@ -5,11 +5,17 @@ TonexOneController, Copyright (C) 2024 Greg Smith, Apache License 2.0
   firmware/components/board: pin assignments, panel timings, touch reset sequence and
   I/O expander register use for the Waveshare 4.3B and SX1509.
 
+TonexOneController-OpenRig, Copyright (C) 2026 buzzyc, Apache License 2.0
+  https://github.com/buzzyc/TonexOneController-OpenRig
+  firmware/main/fx_icons.c: the effect icons in Jam mode, drawn by tools/make_icons.py, a changed copy of its
+  openrig_icons.py. The look of the tiles follows it and https://github.com/Evo609/ToneX-Stage-Controller.
+
 OpenRig, MIT License
   The SysEx protocol in firmware/components/openrig_link and tools/probe follows its
   documentation and firmware source (v1.4.96).
   firmware/components/rig/openrig/tempo.h and fx_curves.h are unmodified copies of its
   source, and fx_names.c is generated from its effect list.
+  The effects' CPU cost in firmware/components/rig/rig_jam.c is from its pod-midi/src/tonex_cpu.rs.
   web/import.js is a port of its file conversion (pod-midi/src/tonex.rs, tonex_bundle.rs, resample.rs).
 
 Montserrat, Copyright The Montserrat Project Authors, SIL Open Font License 1.1

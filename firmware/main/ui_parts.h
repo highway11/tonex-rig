@@ -34,5 +34,9 @@ void page_block(int block);                      // one of them
 void page_master(void);
 void page_wifi(void);
 void page_pedals(void);                          // a test: what the expression pedals send
-void page_swap(void);                            // a test for Jam mode: effects put into the sound at a press
 void pages_refresh(const stage_view_t *v);       // every screen refresh
+
+// ui_jam.c: the screen in Jam mode, over the stage view and under the panels
+void jam_build_view(lv_event_cb_t on_menu);
+void jam_refresh(const stage_view_t *v);         // every screen refresh
+uint32_t ui_fx_color(uint8_t cat);               // of an effect's category; 0 = an amp

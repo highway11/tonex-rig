@@ -14,6 +14,7 @@ typedef enum {
 typedef struct {
     orl_link_t    link;
     orl_ping_t    ping;          // valid when link is ORL_READY
+    uint32_t      pings;         // how many have come
     orl_presets_t presets;
     orl_params_t  params;
     bool          beat;          // it keeps tempo-following LFOs on a beat clock (orl_beat)
@@ -28,6 +29,7 @@ esp_err_t orl_session_init(void);     // first, before anything else here
 esp_err_t orl_session_start(void);    // takes over the USB port
 
 void orl_get_status(orl_status_t *out);
+void orl_ping_soon(void);             // asks for `ping` at once instead of within 1.5 s
 uint32_t orl_levels(uint32_t since, uint8_t out[ORL_METERS]);     // orl_meters_since; returns the newest number
 // The live spectrum of `block` (orl_spectrum_since). Asks the pedal for it when it isn't the block
 // being sent, and at least once a second, so it stops 3 s after the last call. Returns the newest

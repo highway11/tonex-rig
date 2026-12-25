@@ -103,7 +103,7 @@ function viewFavs() {
     edited();
   })), h('span', {className: 'small'}, `${favKind(f)}: ${favType(f)}`),
   select([opt(1, 'Before the amps'), opt(0, 'After the amps')], f.before ? 1 : 0, v => { if (+v) f.before = true; else delete f.before; edited(); }, 'Where Jam mode puts ' + f.name),
-  btn('✕', () => { if (confirm(`Delete the favorite "${f.name}"?\nSounds it was used in don't change.`)) { lib.favs = lib.favs.filter(x => x !== f); edited(); } }, 'icon del', 'Delete the favorite ' + f.name));
+  btn('✕', () => { if (confirm(`Delete the favorite "${f.name}"?\nSounds it was used in don't change.${lib.boards.some(b => b.sw.some(s => s[0] === 1 && s[1] === f.id)) ? ' It also goes from your jam boards.' : ''}`)) { lib.favs = lib.favs.filter(x => x !== f); dropFromBoards(f.id); edited(); } }, 'icon del', 'Delete the favorite ' + f.name));
   return [h('h2', {}, 'Favorite effects'),
     h('p', {}, 'An effect with its settings, to load into any sound. To make one, open a sound, choose an effect and press "Save as a favorite". To change one, load it, adjust it and save it under the same name.'),
     lib.favs.length > 0 && h('ul', {className: 'list'}, lib.favs.map(row))].filter(Boolean);

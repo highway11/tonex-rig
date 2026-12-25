@@ -79,8 +79,9 @@ const NEW_MEANING = {                        // pedal firmware 1.4.1's effects, 
   '15/5/1': v => { const n = step(v, 23); return ROOTS[n % 12] + (2 + Math.floor(n / 12)); },
   '15/6/1': v => time(2 * 2 ** (v * 7.965784 / 127)),
 };
-function meaning(b, i, v) {
-  const cat = catOf(b, fx(b)[1]), sub = subOf(fx(b)[1]), own = NEW_MEANING[[cat, sub, i].join('/')];
+const meaning = (b, i, v) => meaningOf(catOf(b, fx(b)[1]), subOf(fx(b)[1]), i, v);
+function meaningOf(cat, sub, i, v) {
+  const own = NEW_MEANING[[cat, sub, i].join('/')];
   if (own) return own(v);
   if (cat === 8) return pitch(sub, i, v);
   if (cat === 9 && i === 0) return Math.round(delayMs(sub, v)) + ' ms';

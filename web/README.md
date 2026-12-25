@@ -3,7 +3,7 @@
 `index.html` is the page, `editor.js` the sound editor, `extras.js` its settings outside a block's four knobs
 (the 4-tap delay's taps, wet cuts, Kill Dry, ducking, the gate's key, EQ bands and cuts, Freeze motion, the
 Shimmer Plate's interval),
-`presets.js` favourite effects and amp presets,
+`presets.js` favourite effects and amp presets, `jam.js` the jam boards,
 `desk.js` its layout on a wide window with a mouse (with the drafts and the master EQ), `import.js` turns files into
 what the pedal stores, and `effects.js` is the list of effects, made from
 OpenRig's catalogue by `tools/gen_fx_names.py`. They are built into the firmware, so a change needs a new
@@ -95,6 +95,11 @@ How it works:
   for all its delays or reverbs (wet cuts, Kill Dry, ducking) isn't in it. The controller drops entries the pedal can't
   play, and keeps its own when a page sends no `favs` (one that was open since before 3.39).
 - Both are copies: changing one doesn't change the sounds it was used in.
+- Jam boards are `boards` in the library, since 3.40: `{id, name, amp, sw, exp}`, `board_t` in `rig_jam.h`. `sw` is `[job,
+  favourite]` for each of the ten switches, numbered as in `foot.h`; `exp` is `[job, favourite, control, heel, toe]` for each
+  pedal. They only refer to favourites and amp presets, so a change to one is heard on every board. As with favourites, the
+  controller keeps its own when a page sends none. `POST /api/jam?board=<id>` starts Jam mode (0 = the first board, -1 = back
+  to the song); while it is on, `now` has `jam: {board, name, amp}`.
 - Files are converted in the browser, to the same bytes as OpenRig 1.4.96 makes. The controller names a
   capture by a hash of those bytes, so the same one is stored once. It checks size, name and numbers
   again before it keeps one.

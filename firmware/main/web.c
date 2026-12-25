@@ -35,6 +35,7 @@ extern const char editor_start[] asm("_binary_editor_js_start"), editor_end[] as
 extern const char desk_start[] asm("_binary_desk_js_start"), desk_end[] asm("_binary_desk_js_end");
 extern const char extras_start[] asm("_binary_extras_js_start"), extras_end[] asm("_binary_extras_js_end");
 extern const char presets_start[] asm("_binary_presets_js_start"), presets_end[] asm("_binary_presets_js_end");
+extern const char jam_start[] asm("_binary_jam_js_start"), jam_end[] asm("_binary_jam_js_end");
 extern const char import_start[] asm("_binary_import_js_start"), import_end[] asm("_binary_import_js_end");
 extern const char effects_start[] asm("_binary_effects_js_start"), effects_end[] asm("_binary_effects_js_end");
 static httpd_handle_t s_server;
@@ -141,6 +142,7 @@ static esp_err_t get_script(httpd_req_t *r)
     if (strcmp(r->uri, "/desk.js") == 0) return httpd_resp_send(r, desk_start, desk_end - desk_start);
     if (strcmp(r->uri, "/extras.js") == 0) return httpd_resp_send(r, extras_start, extras_end - extras_start);
     if (strcmp(r->uri, "/presets.js") == 0) return httpd_resp_send(r, presets_start, presets_end - presets_start);
+    if (strcmp(r->uri, "/jam.js") == 0) return httpd_resp_send(r, jam_start, jam_end - jam_start);
     if (strcmp(r->uri, "/import.js") == 0) return httpd_resp_send(r, import_start, import_end - import_start);
     return httpd_resp_send(r, effects_start, effects_end - effects_start);
 }
@@ -184,6 +186,13 @@ static esp_err_t post_play(httpd_req_t *r)
 {
     if (!allowed(r)) return ESP_FAIL;
     stage_play(query_int(r, "set", -1), query_int(r, "pos", -1), query_int(r, "part", -1));
+    return done(r);
+}
+
+static esp_err_t post_jam(httpd_req_t *r)                 // Jam mode with this board; 0 = the first, -1 = back to the song
+{
+    if (!allowed(r)) return ESP_FAIL;
+    stage_jam(query_int(r, "board", 0));
     return done(r);
 }
 
@@ -642,6 +651,7 @@ void web_start(void)
         { .uri = "/effects.js", .method = HTTP_GET, .handler = get_script },
         { .uri = "/import.js", .method = HTTP_GET, .handler = get_script },
         { .uri = "/presets.js", .method = HTTP_GET, .handler = get_script },
+        { .uri = "/jam.js", .method = HTTP_GET, .handler = get_script },
         { .uri = "/api/edit", .method = HTTP_GET, .handler = get_edit },
         { .uri = "/api/edit", .method = HTTP_POST, .handler = post_edit },
         { .uri = "/api/edit", .method = HTTP_DELETE, .handler = delete_edit },
@@ -653,6 +663,7 @@ void web_start(void)
         { .uri = "/api/meters", .method = HTTP_GET, .handler = get_meters },
         { .uri = "/api/spectrum", .method = HTTP_GET, .handler = get_spectrum },
         { .uri = "/api/play", .method = HTTP_POST, .handler = post_play },
+        { .uri = "/api/jam", .method = HTTP_POST, .handler = post_jam },
         { .uri = "/api/master", .method = HTTP_POST, .handler = post_master },
         { .uri = "/api/tempo", .method = HTTP_POST, .handler = post_tempo },
         { .uri = "/api/late", .method = HTTP_POST, .handler = post_late },

@@ -132,6 +132,12 @@ header{display:flex;align-items:center}nav{margin:0}nav button{padding:13px 22px
 .geq .scale{flex:0 0 30px;height:150px;margin-top:24px;justify-content:space-between;align-items:flex-end;font-size:12px;color:var(--soft)}
 .geq .num{font-variant-numeric:tabular-nums}.geq .num.lit{color:#5fcf80;font-weight:700}
 li.fav{flex-wrap:wrap;border-left:3px solid var(--hue)}.fav .favname{flex:1 1 200px}.fav>.small{flex:0 1 auto}.fav select{width:auto;flex:0 0 auto;margin:0}@media(max-width:600px){.fav .favname{order:-2}.fav .del{order:-1}}.amphelp{font-size:14px;margin:4px 0}
+.floor{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:92px;gap:8px}
+.switch{position:relative;border:1px solid var(--hue);border-radius:9px;background:var(--card);padding:8px 10px;line-height:1.25;overflow:hidden}
+.switch b{display:block;font-size:13px;font-weight:600;color:var(--hue);min-height:17px;white-space:nowrap}.switch span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere;font-size:15px}
+.switch.none{border:1px dashed var(--line);color:var(--soft)}.switch select{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.switch:hover{background:#232a33}.switch:focus-within{outline:2px solid var(--fx);outline-offset:1px}
+@media(max-width:600px){.floor{gap:6px}.switch{padding:6px 7px}.switch b{font-size:12px}.switch span{font-size:14px}}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -145,6 +151,7 @@ li.fav{flex-wrap:wrap;border-left:3px solid var(--hue)}.fav .favname{flex:1 1 20
 <script src="/extras.js"></script>
 <script src="/presets.js"></script>
 <script src="/desk.js"></script>
+<script src="/jam.js"></script>
 <script>
 'use strict';
 const ROLES = ['Clean', 'Drive', 'Lead', 'Ambient'];
@@ -248,6 +255,7 @@ async function load() {
   lib.sets ||= [];
   lib.roles ||= [0, 0, 0, 0];
   lib.favs ||= [];
+  lib.boards ||= [];
   pruneDrafts();
 }
 
@@ -305,7 +313,7 @@ const sorted = () => [...lib.songs].sort((a, b) => lower(a.name) < lower(b.name)
 
 function showNow() {
   const [a, b] = $('#now').children, s = lib && song(now.song);
-  a.textContent = s ? `Playing: ${s.name}${s.parts[now.part] ? ', ' + s.parts[now.part].name : ''}` : now.note || '';
+  a.textContent = now.jam ? `Jam: ${[now.jam.name, now.jam.amp].filter(Boolean).join(', ')}` : s ? `Playing: ${s.name}${s.parts[now.part] ? ', ' + s.parts[now.part].name : ''}` : now.note || '';
   b.textContent = unsaved || saving ? 'Saving...' : 'Saved';
 }
 let paused = true;                           // nothing may touch the page or the library now
@@ -314,13 +322,13 @@ const typing = () => main.contains(document.activeElement) && document.activeEle
 async function poll() {
   if (key && lib && !document.hidden && !paused) {
     try {
-      const was = now.song + '/' + now.part, n = masterEdits, l = lateEdits, m = limEdits, got = await api('GET', 'now');
+      const at = () => [now.song, now.part, now.jam?.board].join('/'), was = at(), n = masterEdits, l = lateEdits, m = limEdits, got = await api('GET', 'now');
       if (l !== lateEdits || lateBusy) got.oneLate = now.oneLate;          // asked before our last change
       if (m !== limEdits || limBusy) got.limiter = now.limiter;
       now = n === masterEdits ? got : {...got, eq: now.eq};
       showLate();
       if (now.rev !== rev && !unsaved && !saving && !typing() && !paused) { await load(); if (!editing()) redraw(); else if (desk()) fillSide(); }
-      else if (was !== now.song + '/' + now.part) mark();
+      else if (was !== at()) mark();
       showNow();
       editorNow();
     } catch (e) { if (e.status !== 401) $('#now').children[0].textContent = e.message; }
@@ -328,8 +336,9 @@ async function poll() {
   setTimeout(poll, 1500);
 }
 function mark() {
-  for (const e of main.querySelectorAll('[data-song]')) e.classList.toggle('on', +e.dataset.song === now.song);
-  for (const e of main.querySelectorAll('[data-part]')) e.classList.toggle('on', view.id === now.song && +e.dataset.part === now.part);
+  for (const e of main.querySelectorAll('[data-song]')) e.classList.toggle('on', !now.jam && +e.dataset.song === now.song);
+  for (const e of main.querySelectorAll('[data-part]')) e.classList.toggle('on', !now.jam && view.id === now.song && +e.dataset.part === now.part);
+  for (const e of main.querySelectorAll('[data-board]')) e.classList.toggle('on', +e.dataset.board === now.jam?.board);
 }
 const play = (set, pos, part) => attempt(async () => {       // set -1: the position among all songs
   await save();
@@ -876,7 +885,7 @@ function render() {
   if (covered) return;
   const controls = () => [...main.querySelectorAll('button,input,select')];
   const y = scrollY, focus = controls().indexOf(document.activeElement), count = controls().length;
-  const TABS = {songs: 'Songs', sets: 'Setlists', sounds: 'Sounds', more: 'More'};
+  const TABS = {songs: 'Songs', sets: 'Setlists', jam: 'Jam', sounds: 'Sounds', more: 'More'};
   $('nav').replaceChildren(...Object.entries(TABS).map(([k, t]) => {
     const b = btn(t, () => show({tab: k}));
     if (view.tab === k || (view.tab === 'edit' && k === (ed.from ? 'songs' : 'sounds')) || (view.tab === 'import' && k === 'sounds')) b.setAttribute('aria-current', 'page');
@@ -888,6 +897,7 @@ function render() {
   if (view.tab === 'songs' && song(view.id)) v = viewSong(song(view.id));
   else if (view.tab === 'songs') v = viewSongs();
   else if (view.tab === 'sets' && lib.sets[view.at]) v = viewSet(lib.sets[view.at], view.at);
+  else if (view.tab === 'jam') v = board(view.id) ? viewBoard(board(view.id)) : viewBoards();
   else if (editing()) v = sounds ? viewDesk() : viewEditor();
   else if (view.tab === 'import' && chosen) v = viewImport();
   else v = view.tab === 'sets' ? viewSets() : view.tab === 'sounds' || view.tab === 'import' ? viewSounds() : viewMore();

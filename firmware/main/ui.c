@@ -422,7 +422,10 @@ static void on_menu_item(lv_event_t *e)
     case 7: page_part(); break;
     case 8: page_wifi(); break;
     case 9: page_pedals(); break;
-    case 10: page_swap(); break;
+    case 10:
+        stage_jam(stage_jamming() ? -1 : stage_jam_board());
+        ui_close();
+        break;
     case 11:
         foot_learn_extra();
         ui_close();
@@ -441,15 +444,16 @@ static void on_menu(lv_event_t *e)
         return;
     }
     ui_list("Menu");
+    const bool jam = stage_jamming();
+    ui_item(jam ? LV_SYMBOL_LEFT "  Song mode" : LV_SYMBOL_SHUFFLE "  Jam mode", false, on_menu_item, 10);
     ui_item(LV_SYMBOL_LIST "  Setlists", false, on_menu_item, 0);
     ui_item(LV_SYMBOL_RIGHT "  Songs in this setlist", false, on_menu_item, 1);
     ui_item(LV_SYMBOL_VOLUME_MAX "  Volume and EQ", false, on_menu_item, 5);
-    ui_item(LV_SYMBOL_EDIT "  Adjust the part you're playing", false, on_menu_item, 7);
+    if (!jam) ui_item(LV_SYMBOL_EDIT "  Adjust the part you're playing", false, on_menu_item, 7);
     ui_item(LV_SYMBOL_BELL "  Tuner", false, on_menu_item, 6);
     ui_item(LV_SYMBOL_AUDIO "  Sounds", false, on_menu_item, 2);
     ui_item(LV_SYMBOL_WIFI "  WiFi and web page", false, on_menu_item, 8);
     ui_item(LV_SYMBOL_UP "  Expression pedals: test", false, on_menu_item, 9);
-    ui_item(LV_SYMBOL_SHUFFLE "  Effect swaps: test", false, on_menu_item, 10);
     ui_item(LV_SYMBOL_SETTINGS "  Learn footswitches", false, on_menu_item, 3);
     ui_item(LV_SYMBOL_PLUS "  Learn the two extra footswitches", false, on_menu_item, 11);
     ui_item(LV_SYMBOL_USB "  Update from a PC", false, on_menu_item, 4);
@@ -518,6 +522,7 @@ static void refresh(lv_timer_t *timer)
 
     stage_view(&v);
     pages_refresh(&v);
+    jam_refresh(&v);
     const char *learn = foot_learning();
     const bool sw = board_switches_ok();
     static net_state_t old_net;
@@ -598,6 +603,8 @@ void ui_build(void)
     lv_obj_set_height(s_next, 34);
     lv_obj_set_style_text_align(s_next, LV_TEXT_ALIGN_CENTER, 0);
     s_edit_btn = ui_button(scr, "", LV_ALIGN_BOTTOM_RIGHT, -12, -10, on_edit, 0, &s_edit_label);
+
+    jam_build_view(on_menu);
 
     s_force = true;
     lv_timer_create(refresh, 20, NULL);
