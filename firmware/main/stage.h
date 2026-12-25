@@ -52,6 +52,9 @@ typedef struct {
     char       part[PART_NAME_MAX], tone[TONE_NAME_MAX];
     bool       own;              // the part has settings of its own saved
     bool       unsaved, elsewhere;       // elsewhere: they belong to another part, keep or undo them first
+    uint16_t   id;               // stage_jam_amps: the tone's
+    bool       preset;           // stage_jam_amps: these amps are an amp preset, not a song's
+    int8_t     blend;            // stage_jam_amps: 0 = only path A to 127 = only B; -1 = there is one path
     char       unsaved_part[PART_NAME_MAX], unsaved_song[SONG_NAME_MAX], unsaved_tone[TONE_NAME_MAX];
 } stage_chain_t;
 
@@ -68,12 +71,16 @@ int  stage_box_block(int box);                               // the effect a but
 typedef struct {
     bool     on, wait, beat;     // wait: the amp preset is still loading
     char     board[FAV_NAME_MAX], amp[TONE_NAME_MAX];
+    uint16_t amp_id;
     uint8_t  amp_at, amps;       // 2 of 5; 0 of 0 = none made yet, it plays the song's amps
+    bool     amp_changed;        // with changes that aren't saved
     uint8_t  cpu;                // percent, 0 = no pedal
     uint16_t bpm_x10;
     struct {
         uint8_t job, cat;        // jam_job_t; a favourite's category
         bool    on, no;          // no: refused just now
+        bool    changed;         // the favourite has changes that aren't saved
+        uint16_t fav;            // its id
         char    name[24];        // the favourite, or the amp preset it goes to
     } tile[JAM_SWITCHES];
     struct { char name[56]; int8_t at; } exp[EXP_PEDALS];        // "" = moves nothing; at 0-127, -1 = no pedal there
@@ -83,6 +90,27 @@ int  stage_jam_board(void);                     // the board in use, or used las
 bool stage_jamming(void);
 void stage_jam_press(int n, bool down);         // a footswitch, numbered as in foot.h
 void stage_jam_view(stage_jam_t *out);
+board_t *stage_board(void);                     // locked only: the board in use, to change it (then stage_edited)
+
+// Changes to a favourite or to the amps in Jam mode are heard at once. They last until they are saved or undone, or
+// until another board or a song is chosen. ESP_ERR_INVALID_ARG: no name, or another has it. ESP_ERR_NO_MEM: no room
+bool stage_fav(uint16_t id, fav_t *out);        // as it plays now. False: it's gone
+bool stage_fav_changed(uint16_t id);
+void stage_fav_try(const fav_t *f);
+void stage_fav_undo(uint16_t id);
+esp_err_t stage_fav_keep(uint16_t id, const char *name);     // NULL = as it is called; else as a new one, which takes its place on the board
+esp_err_t stage_fav_add(fav_t *f);              // a new one: sets its id, and a number behind its name if that is taken
+esp_err_t stage_fav_rename(uint16_t id, const char *name);
+void stage_fav_delete(uint16_t id);             // from the boards too
+esp_err_t stage_fav_from(int block, const char *name);       // the effect in a block of the song part playing
+
+#define TWEAK_BLEND ORL_BLOCKS                  // as the block: the blend of the two amps
+void stage_jam_amps(stage_chain_t *out);        // the amps, cabs, gate and EQs of what plays
+void stage_jam_tweak(int block, int field, uint8_t value);
+void stage_jam_amps_undo(void);
+esp_err_t stage_jam_amps_keep(const char *name);             // likewise. ESP_ERR_INVALID_STATE: no preset yet, it needs a name
+void stage_jam_amp(uint16_t id);                // plays this amp preset
+esp_err_t stage_amps_from(const char *name);    // an amp preset of the song part playing
 
 // The master EQ on everything. Kept over a restart.
 // Switched off it plays as if flat, so the settings stay to compare.

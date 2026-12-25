@@ -41,22 +41,28 @@ static void show_value(int row, int v)
     }
 }
 
-static lv_obj_t *slider(lv_obj_t *p, int y, const char *name, int row, int value, lv_event_cb_t cb)
+lv_obj_t *ui_slider(lv_obj_t *p, int y, const char *name, int value, uint32_t color, lv_event_cb_t cb, int data, lv_obj_t **value_obj)
 {
     lv_label_set_text(ui_label(p, &lv_font_montserrat_28, C_TEXT, LV_ALIGN_TOP_LEFT, 20, y, 150), name);
-    s_value[row] = ui_label(p, &lv_font_montserrat_28, C_SOFT, LV_ALIGN_TOP_RIGHT, -16, y, 0);
+    *value_obj = ui_label(p, &lv_font_montserrat_28, C_SOFT, LV_ALIGN_TOP_RIGHT, -16, y, 0);
     lv_obj_t *s = lv_slider_create(p);
     lv_obj_set_size(s, 430, 18);
     lv_obj_set_pos(s, 196, y + 8);
     lv_obj_set_ext_click_area(s, 20);
     lv_obj_set_style_bg_color(s, lv_color_hex(C_OFF), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(s, lv_color_hex(C_FX), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(s, lv_color_hex(color), LV_PART_INDICATOR);
     lv_obj_set_style_bg_color(s, lv_color_hex(C_TEXT), LV_PART_KNOB);
     lv_obj_set_style_pad_all(s, 12, LV_PART_KNOB);
     lv_slider_set_range(s, 0, 127);
     lv_slider_set_value(s, value, LV_ANIM_OFF);
-    lv_obj_add_event_cb(s, cb, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)row);
+    lv_obj_add_event_cb(s, cb, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)data);
+    return s;
+}
+
+static lv_obj_t *slider(lv_obj_t *p, int y, const char *name, int row, int value, lv_event_cb_t cb)
+{
+    lv_obj_t *s = ui_slider(p, y, name, value, C_FX, cb, row, &s_value[row]);
     show_value(row, value);
     return s;
 }
@@ -92,6 +98,36 @@ static void keep_items(const stage_chain_t *c)
 
 static void on_block(lv_event_t *e) { page_block(DATA(e)); }
 
+// ---- into Jam mode
+
+static bool s_taken;                     // just saved: the button says so
+
+static const char *amps_named(const char *name)
+{
+    const char *wrong = ui_name_error(stage_amps_from(name));
+    s_taken = !wrong;
+    if (!wrong) page_part();
+    return wrong;
+}
+
+static const char *effect_named(const char *name)
+{
+    const char *wrong = ui_name_error(stage_fav_from(s_block, name));
+    s_taken = !wrong;
+    if (!wrong) page_block(s_block);
+    return wrong;
+}
+
+static void on_take(lv_event_t *e)       // data: 0 = the amps, 1 = the effect on the page
+{
+    stage_chain_t c;
+    const char *name = "";
+    stage_chain(&c);
+    for (int i = 0; i < c.count; i++) if (c.fx[i].block == s_block) name = fx_model_name(c.fx[i].cat, c.fx[i].model);
+    if (DATA(e)) ui_ask("Name of the favorite", name, effect_named);
+    else ui_ask("Name of the amp preset", c.tone, amps_named);
+}
+
 static void on_reset(lv_event_t *e)
 {
     (void)e;
@@ -117,9 +153,12 @@ void page_part(void)
             if (f->on != on) continue;
             snprintf(t, sizeof(t), "%s%s", f->name, on ? "" : "   (off)");
             lv_obj_t *b = ui_item(t, false, on_block, f->block);
+            ui_item_color(b, ui_fx_color(f->cat < FX_AMP ? f->cat : 0));
             if (!on) lv_obj_set_style_text_color(b, lv_color_hex(C_FAINT), 0);
         }
     }
+    if (s_chain.count) ui_item(s_taken ? LV_SYMBOL_OK "  Saved as an amp preset" : LV_SYMBOL_SAVE "  Save the amps as a preset for Jam mode", false, on_take, 0);
+    s_taken = false;
     if (s_chain.own) {
         snprintf(t, sizeof(t), LV_SYMBOL_REFRESH "  Drop this part's own settings, back to %s", s_chain.tone);
         ui_item(t, false, on_reset, 0);
@@ -155,10 +194,18 @@ void page_block(int block)
         return;
     }
     s_block = block;
-    lv_obj_t *p = ui_panel(f->name);
+    const bool effect = f->cat < FX_AMP, fav = effect && f->cat >= 2;
+    const uint32_t color = ui_fx_color(effect ? f->cat : 0);
+    char kind[96];
+    snprintf(kind, sizeof(kind), "%s%s%s", effect ? fx_category_name(f->cat) : "", effect ? ", in " : "In ", s_chain.part);
+    lv_obj_t *p = ui_effect_panel(effect ? fx_model_name(f->cat, f->model) : f->name, kind, effect ? f->cat : 0, fav ? 292 : 440, NULL);
     opened(BLOCK);
-    lv_obj_t *on = ui_button(p, f->on ? "ON" : "OFF", LV_ALIGN_TOP_RIGHT, -144, 6, on_switch, !f->on, NULL);
-    lv_obj_set_style_bg_color(on, lv_color_hex(f->on ? C_FX : C_OFF), 0);
+    ui_on_off(p, f->on, color, on_switch);
+    if (fav) {
+        lv_obj_t *b = ui_button(p, s_taken ? LV_SYMBOL_OK "  Saved" : LV_SYMBOL_SAVE "  Favorite", LV_ALIGN_TOP_RIGHT, -278, 6, on_take, 1, NULL);
+        lv_obj_set_width(b, 150);
+    }
+    s_taken = false;
     int rows = 0;
     for (int i = 0; i < 4; i++) {
         const char *name = fx_param_name(f->cat, f->model, i);
@@ -168,7 +215,8 @@ void page_block(int block)
             lv_label_set_text(ui_label(p, &lv_font_montserrat_28, C_TEXT, LV_ALIGN_TOP_LEFT, 20, y, 150), name);
             lv_label_set_text(ui_label(p, &lv_font_montserrat_28, C_SOFT, LV_ALIGN_TOP_LEFT, 196, y, 0), "follows the song's tempo");
         } else {
-            slider(p, y, name, i, f->p[i], on_param);
+            ui_slider(p, y, name, f->p[i], color, on_param, i, &s_value[i]);
+            show_value(i, f->p[i]);
         }
     }
     if (!rows) lv_label_set_text(ui_label(p, &lv_font_montserrat_28, C_SOFT, LV_ALIGN_CENTER, 0, 0, 0), "Edit this one in OpenRig");

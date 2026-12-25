@@ -42,6 +42,7 @@ enum { FX_COMP = 2, FX_DRIVE = 3, FX_EQ = 4, FX_FILTER = 5, FX_MOD1 = 6, FX_MOD2
 const char *fx_category_name(uint8_t cat);
 const char *fx_model_name(uint8_t cat, uint8_t model);    // "?" when unknown. model without its category bits
 const char *fx_param_name(uint8_t cat, uint8_t model, int i);     // i 0-3; NULL when unused or unknown
+uint8_t fx_param_start(uint8_t cat, uint8_t model, int i);        // its value in a new effect, as OpenRig has it
 
 // Where an expression pedal is, 0 (heel) to 127, from its voltage: `was`, unless it moved more than the reading's
 // noise. -1 = none there: its input is held at 0 V, which a pedal behind its resistors never reaches.

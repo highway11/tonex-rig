@@ -161,6 +161,74 @@ void jam_put(orl_state_t *st, int block, const fav_t *f, bool on)
     place(st, block, f->before);
 }
 
+static bool in_front(uint8_t cat) { return rank(cat) <= rank(FX_FEEDBACK); }
+
+bool fav_start(fav_t *f, uint8_t cat, uint8_t type)
+{
+    memset(f, 0, sizeof(*f));
+    if (cat < 2 || cat > FX_EXT || (cat == FX_DELAY && type == 6) || (cat == FX_EXT && type == 0)) return false;       // 15/0: the Dynamic EQ
+    bool any = false;
+    for (int i = 0; i < 4; i++) {
+        any |= fx_param_name(cat, type, i) != NULL;
+        f->p[i] = fx_param_start(cat, type, i);
+    }
+    const char *name = fx_model_name(cat, type);
+    if (!any || name[0] == '?') return false;
+    strncpy(f->name, name, sizeof(f->name) - 1);
+    f->model = cat == FX_DELAY && type == ORL_SUB_TWIN ? ORL_MODEL_TWIN : FAV_MODEL(cat, type);
+    f->before = in_front(cat);
+    return true;
+}
+
+static bool before_amps(const orl_state_t *st, int block)        // where the block sits
+{
+    const uint8_t *order = st->b + ORL_ST_ORDER, *lane = st->b + ORL_ST_LANES;
+    const bool two = st->b[ORL_ST_SPLIT];
+    for (int i = 0, seen = 0; i < ORL_BLOCKS; i++) {
+        const int b = order[i];
+        if (two && lane[b] != lane[block]) continue;
+        if (b == block) seen = 1;
+        else if ((b == 3 || b == 4) && orl_fx_c(st, b)[0]) return seen;
+    }
+    return two ? lane[block] == 0 : in_front(orl_category(block, orl_fx_c(st, block)[1]));
+}
+
+bool fav_take(fav_t *f, const orl_state_t *st, int block)
+{
+    memset(f, 0, sizeof(*f));
+    if (block < 0 || block >= ORL_BLOCKS || !holds_effect(block)) return false;
+    const uint8_t *fx = orl_fx_c(st, block), cat = orl_category(block, fx[1]);
+    if (cat < 2) return false;
+    f->model = fx[1] == ORL_MODEL_TWIN ? fx[1] : FAV_MODEL(cat, orl_sub(fx[1]));
+    memcpy(f->p, fx + 2, 4);
+    memcpy(f->ext, st->b + ORL_ST_EXT_P + block * 4, 4);
+    f->vol = st->b[ORL_ST_OUT_VOL + block] == 64 ? 0 : st->b[ORL_ST_OUT_VOL + block];
+    f->div = st->b[ORL_ST_TEMPO_DIV + block];
+    f->before = before_amps(st, block);
+    if (cat == FX_EQ) {
+        if (orl_band_eq(st, block)) {
+            memcpy(f->own, orl_eq_bands(st, block), 32);
+            f->own[31] |= ORL_EQ_VALID;
+        }
+        uint8_t cut[3];
+        orl_eq_cut(st, block, cut);
+        if (block == 5) {                                // the sound's (set_cut)
+            memcpy(cut, st->b + ORL_ST_EQ_CUT, 2);
+            cut[2] = st->b[ORL_ST_FX_TONE + 4] >> 2 & 0x0F;
+        }
+        if (cut[0] != 0 || cut[1] != 127) {
+            memcpy(f->own + 32, cut, 3);
+            f->own[34] |= ORL_CUT_SET;
+        }
+    } else if (fav_own(f) == FAV_TAPS) {
+        for (int u = 0; u < 2; u++) {
+            const uint8_t *unit = st->b + ORL_ST_MTAP + u * (FAV_TAPS + 1);
+            if (unit[0] == block) memcpy(f->own, unit + 1, FAV_TAPS);
+        }
+    }
+    return true;
+}
+
 void jam_empty(orl_state_t *st, int block)
 {
     uint8_t *fx = orl_fx(st, block);

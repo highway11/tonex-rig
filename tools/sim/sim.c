@@ -23,6 +23,7 @@
 #include "stage.h"
 #include "tempo.h"
 #include "ui.h"
+#include "ui_parts.h"
 
 int sim_errors, sim_failures;
 #define CHECK(x, ...) do { if (!(x)) { sim_failures++; printf("FAIL %s:%d: ", __func__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -1350,6 +1351,191 @@ static void check_jam(const char *where, const char *amp)        // the pedal pl
 static void jam_tap(int n) { stage_jam_press(n, true); stage_jam_press(n, false); run(30); }
 static bool jam_on(int n) { stage_jam_t v; stage_jam_view(&v); return v.tile[n].on; }
 
+static const int TILE_X[10] = { 103, 301, 499, 103, 301, 499, 697, 697, 499, 697 }, TILE_Y[10] = { 267, 267, 267, 406, 406, 406, 267, 406, 128, 128 };
+static void hold(int n) { s_finger = (lv_point_t){ TILE_X[n], TILE_Y[n] }; s_touching = true; run(700); s_touching = false; run(120); }
+static void tile(int n) { touch(TILE_X[n], TILE_Y[n]); }
+static void name_it(const char *name)    // with the last letter and OK typed on the keyboard
+{
+    lv_obj_t *t = NULL, *p = ui_open();
+    for (int i = 0; p && i < (int)lv_obj_get_child_cnt(p); i++) if (lv_obj_check_type(lv_obj_get_child(p, i), &lv_textarea_class)) t = lv_obj_get_child(p, i);
+    CHECK(t != NULL, "a name is asked for");
+    if (!t) return;
+    lv_textarea_set_text(t, "  ");
+    touch(748, 440);
+    CHECK(ui_open() == p && find_text(p, "It needs a name"), "no name");
+    lv_textarea_set_text(t, name);
+    touch(108, 200);
+    CHECK(!strncmp(lv_textarea_get_text(t), name, strlen(name)) && !strcmp(lv_textarea_get_text(t) + strlen(name), "q"), "typed: %s", lv_textarea_get_text(t));
+    touch(748, 440); run(60);
+}
+static uint8_t tile_p(int n, int i)      // what the pedal has for that switch's effect
+{
+    stage_jam_t v;
+    fav_t f;
+    stage_jam_view(&v);
+    CHECK(stage_fav(v.tile[n].fav, &f), "switch %d has an effect", n);
+    for (int b = 0; b < 12; b++) if (b != 3 && b != 4 && orl_fx(&s_live, b)[0] && orl_fx(&s_live, b)[1] == f.model) return orl_fx(&s_live, b)[2 + i];
+    return 255;
+}
+
+static void jam_touch(void)              // boards, favourites and amps changed on the touchscreen
+{
+    printf("== editing in jam mode\n");
+    stage_jam_t v;
+    stage_chain_t c;
+    const int boards = lib.boards, favs = lib.favs, tones = lib.tones;
+    stage_jam(4); run(2500);
+    for (int i = 0; i < 8; i++) if (jam_on(i)) jam_tap(i);
+    run(1500);
+    tap_on("Ambient"); run(60); tap_on("New board"); run(60); shot("17_keyboard"); name_it("Touch"); run(1500);
+    stage_jam_view(&v);
+    CHECK(lib.boards == boards + 1 && !strcmp(v.board, "Touchq") && lib.board[boards].sw[0].fav == lib.fav[0].id && lib.board[boards].sw[9].job == SW_AMP_UP, "a new board: %s", v.board);
+    CHECK(find_text(lv_scr_act(), "Done") && find_text(lv_scr_act(), "Pedal A"), "to be filled");
+    shot("17b_jam_edit");
+
+    tile(0); shot("17c_effect"); tap_on("Switch"); run(60); shot("17d_job"); tap_on("Cloud"); run(1500);
+    CHECK(lib.board[boards].sw[0].fav == jam_fav("Cloud")->id && lib.board[boards].sw[5].fav == jam_fav("RAT")->id, "they trade places");
+    CHECK(find_text(ui_open(), "Reverb: "), "its page");
+    tap_on("Close"); run(60);
+
+    tile(3); tap_on("Switch"); run(60); tap_on(LV_SYMBOL_PLUS "  Reverb"); run(60); shot("17e_types"); tap_on("Plate Reverb"); run(2000);
+    stage_jam_view(&v);
+    CHECK(lib.favs == favs + 1 && v.tile[3].on && v.tile[3].fav == lib.fav[favs].id && v.tile[3].cat == FX_REVERB, "a new effect, heard at once");
+    const uint8_t first = lib.fav[favs].p[0], fresh[4] = { fx_param_start(FX_REVERB, 1, 0), fx_param_start(FX_REVERB, 1, 1), fx_param_start(FX_REVERB, 1, 2), fx_param_start(FX_REVERB, 1, 3) };
+    CHECK(!memcmp(lib.fav[favs].p, fresh, 4), "as OpenRig starts it");
+    drag(113, 420, 560); run(200);
+    const uint8_t moved = tile_p(3, 0);
+    CHECK(moved != first && moved != 255 && lib.fav[favs].p[0] == first && find_text(ui_open(), "Save as new"), "heard, not saved: %d", moved);
+    shot("17f_changed");
+    tap_on("Undo"); run(300);
+    CHECK(tile_p(3, 0) == first && !find_text(ui_open(), "Undo"), "undone");
+    drag(113, 420, 560); run(200); tap_on("Save"); run(300);          // the topmost one that says it: Save as new
+    if (find_text(lv_scr_act(), "Name of the new favorite")) name_it("Big plate");
+    run(500);
+    CHECK(lib.favs == favs + 2 && jam_fav("Big plateq") && jam_fav("Big plateq")->p[0] != first && lib.fav[favs].p[0] == first
+          && lib.board[boards].sw[3].fav == jam_fav("Big plateq")->id && tile_p(3, 0) == jam_fav("Big plateq")->p[0], "saved as a new one, in its place");
+    drag(183, 420, 560); run(200);
+    lv_obj_t *l = find_text(ui_open(), "Undo");
+    CHECK(l != NULL, "changed again");
+    const uint8_t second = tile_p(3, 1);
+    touch(310, 440); run(300);                                       // Save
+    CHECK(jam_fav("Big plateq")->p[1] == second && !find_text(ui_open(), "Undo"), "saved: %d", second);
+    tap_on("ON"); run(400);
+    CHECK(!jam_on(3) && find_text(ui_open(), "OFF"), "off by the button on the page");
+    jam_tap(3); run(400);
+    CHECK(jam_on(3) && !find_text(ui_open(), "OFF"), "on by foot: the page follows");
+    tap_on("More"); run(60); shot("17g_more"); tap_on("Rename"); run(60); name_it("Hall"); run(60);
+    CHECK(jam_fav("Hallq"), "renamed");
+    tap_on("More"); run(60); tap_on("Before the amps"); run(1500);
+    CHECK(find_text(ui_open(), "changed"), "in front");
+    tap_on("Undo"); run(1500); tap_on("Close"); run(60);
+    check_jam("after editing effects", v.amp);
+
+    tile(1); tap_on("Tempo"); run(60); tap_on("Dotted 1/8"); run(400);
+    CHECK(find_text(ui_open(), "Dotted 1/8 of the tempo"), "its speed follows");
+    tap_on("Undo"); run(300); tap_on("Close"); run(60);
+
+    tap_on("Amps"); run(100); shot("17h_amps");
+    stage_jam_amps(&c);
+    CHECK(c.preset && !c.unsaved && c.count >= 2, "the amps: %d", c.count);
+    int amp = 0;
+    while (amp < c.count && c.fx[amp].block != 3) amp++;
+    const uint8_t gain = c.fx[amp].p[0];
+    const uint16_t was = c.id;
+    tap_on("Amp 1"); run(60); drag(113, 420, 300); run(300);
+    const uint8_t turned = orl_fx(&s_live, 3)[2];
+    CHECK(turned != gain && orl_fx(&lib_tone(was)->st, 3)[2] == gain, "heard, not saved: %d, %d", turned, gain);
+    shot("17i_amp");
+    jam_tap(9); run(2500); jam_tap(8); run(2500);
+    CHECK(orl_fx(&s_live, 3)[2] == turned, "still there after another amp preset: %d", orl_fx(&s_live, 3)[2]);
+    if (!find_text(ui_open(), "Undo")) CHECK(false, "the page follows the amps");
+    tap_on("Undo"); run(500);
+    CHECK(orl_fx(&s_live, 3)[2] == gain, "undone: %d", orl_fx(&s_live, 3)[2]);
+    drag(113, 420, 300); run(300);
+    const uint8_t kept = orl_fx(&s_live, 3)[2];
+    const int sel = s_selects;
+    tap_on("Save as new"); run(60); name_it("Touch amps"); run(400);
+    stage_jam_view(&v);
+    CHECK(lib.tones == tones + 1 && !strcmp(v.amp, "Touch ampsq") && lib_tone(v.amp_id)->amp && orl_fx(&lib_tone(v.amp_id)->st, 3)[2] == kept, "a new amp preset: %s", v.amp);
+    CHECK(s_selects == sel && orl_fx(&lib_tone(was)->st, 3)[2] == gain, "nothing loaded for it, and the other as it was");
+    run(2500);
+    check_jam("the new amps", "Touch ampsq");
+    CHECK(tone_amps_only(&lib_tone(v.amp_id)->st), "amps only");
+    stage_jam_amps(&c);
+    if (c.blend >= 0) {
+        tap_on("Blend of the amps"); run(60); drag(183, 300, 500); run(300);
+        CHECK(s_live.b[ORL_ST_SPLIT + 8] != c.blend, "the blend: %d", s_live.b[ORL_ST_SPLIT + 8]);
+        const uint8_t mix = s_live.b[ORL_ST_SPLIT + 8];
+        shot("17j_blend"); touch(200, 440); run(400);                // Save
+        CHECK(lib_tone(v.amp_id)->st.b[ORL_ST_SPLIT + 8] == mix && s_selects == sel, "saved: %d", mix);
+        tap_on("Amps"); run(60);
+    }
+    tap_on("Delete"); run(60); tap_on(LV_SYMBOL_TRASH "  Delete"); run(2500);
+    CHECK(lib.tones == tones && !lib_tone(v.amp_id), "deleted");
+    tap_on("Close"); run(60);
+
+    tap_on("Pedal A"); run(60); tap_on("Moves"); run(60); shot("17k_moves"); tap_on("Cloud"); run(60);
+    CHECK(lib.board[boards].exp[0].job == JEXP_FAV && lib.board[boards].exp[0].fav == jam_fav("Cloud")->id && lib.board[boards].exp[0].hi == jam_fav("Cloud")->p[0], "a pedal: %d", lib.board[boards].exp[0].hi);
+    touch(590, 122); run(60); tap_on("Mix"); run(60);
+    drag(297, 420, 600); run(100);
+    CHECK(lib.board[boards].exp[0].i == 2 && lib.board[boards].exp[0].lo == 0 && lib.board[boards].exp[0].hi > 100, "its mix: %d, %d", lib.board[boards].exp[0].i, lib.board[boards].exp[0].hi);
+    shot("17l_pedal"); tap_on("Close"); run(60);
+    tap_on("Done"); run(100);
+    CHECK(!find_text(lv_scr_act(), "Pedal A"), "done");
+
+    const bool lit = jam_on(1);
+    hold(1); run(100);
+    CHECK(ui_open() && jam_on(1) == lit && find_text(ui_open(), "Switch"), "held: its page, and not switched");
+    tap_on("Close"); run(60);
+    stage_jam_view(&v);
+    hold(9); run(1500);
+    char amps[48];
+    strcpy(amps, v.amp);
+    stage_jam_view(&v);
+    CHECK(ui_open() && !strcmp(v.amp, amps), "held: the amps stay: %s, %s", v.amp, amps);
+    tap_on("Close"); run(60);
+
+    tap_on("Touchq"); run(60); shot("17m_boards"); tap_on("Starts with"); run(60); tap_on("Pair three"); run(60);
+    CHECK(lib_tone(lib.board[boards].amp) && !strcmp(lib_tone(lib.board[boards].amp)->name, "Pair three"), "it starts with those");
+    tap_on("Make a copy"); run(60); name_it("Copy"); run(1500);
+    stage_jam_view(&v);
+    CHECK(lib.boards == boards + 2 && !strcmp(v.board, "Copyq") && !memcmp(lib.board[boards].sw, lib.board[boards + 1].sw, sizeof(lib.board[0].sw)), "a copy: %s", v.board);
+    check_jam("the copy", "Pair three");
+    fav_t f;
+    CHECK(stage_fav(jam_fav("Cloud")->id, &f), "Cloud");
+    f.p[1] ^= 5;
+    stage_fav_try(&f); run(300);
+    CHECK(stage_fav_changed(f.id), "a change");
+    tap_on("Copyq"); run(60); tap_on("Touchq"); run(1500);
+    CHECK(!stage_fav_changed(f.id), "gone with the board");
+    for (int i = 0; i < 2; i++) {
+        stage_jam_view(&v);
+        tap_on(v.board); run(60); tap_on("Delete"); run(60); tap_on(LV_SYMBOL_TRASH "  Delete"); run(1500);
+        if (!i) stage_jam(9), run(300);
+    }
+    CHECK(lib.boards == boards && lib.board[0].id == 4 && lib.board[1].id == 7, "deleted: %d", lib.boards);
+    while (lib.favs > favs) stage_fav_delete(lib.fav[favs].id);
+    stage_jam(4); run(2500);
+
+    stage_jam(-1); run(2500);                                        // into jam mode from a song's sound
+    stage_chain(&c);
+    int fx = -1;
+    for (int i = 0; i < c.count; i++) if (c.fx[i].on && c.fx[i].cat >= 2 && c.fx[i].cat < FX_AMP) fx = i;
+    CHECK(fx >= 0, "an effect to take");
+    page_block(c.fx[fx].block); run(60); shot("17n_song_effect"); tap_on("Favorite"); run(60); name_it("From a song"); run(60);
+    CHECK(lib.favs == favs + 1 && !memcmp(lib.fav[favs].p, c.fx[fx].p, 4) && find_text(ui_open(), "Saved"), "a favorite of the song's %s", c.fx[fx].name);
+    page_part(); run(60); tap_on("Save the amps"); run(60); name_it("Song amps"); run(60);
+    CHECK(lib.tones == tones + 1 && lib.tone[tones].amp && tone_amps_only(&lib.tone[tones].st) && lib.tone[tones].asset[0].hash == lib_tone(lib.tone[tones].id)->asset[0].hash, "its amps");
+    CHECK(find_text(ui_open(), "Saved as an amp preset"), "said so");
+    tap_on("Close"); run(60);
+    check_sound("the song plays on");
+    stage_jam(4); run(2500); stage_jam_amp(lib.tone[tones].id); run(2500);
+    check_jam("the song's amps", "Song ampsq");
+    CHECK(stage_tone_delete(lib.tone[tones].id) == ESP_OK, "deleted");
+    stage_fav_delete(lib.fav[favs].id);
+    CHECK(lib.favs == favs && lib.tones == tones && lib.boards == boards, "all as it was: %d, %d, %d", lib.favs, lib.tones, lib.boards);
+}
+
 static void jam(void)
 {
     printf("== jam mode\n");
@@ -1572,6 +1758,9 @@ static void jam(void)
     uint16_t kept[3];
     size_t k = sizeof(kept);
     CHECK(nvs_get_blob(1, "jam", kept, &k) == ESP_OK && kept[0] == 1 && kept[1] == 7 && kept[2] == id[1], "kept for a restart: %d %d %d", kept[0], kept[1], kept[2]);
+
+    jam_touch();
+    stage_jam(7); run(2500);
 
     stage_lock();                                        // the board in use is deleted on the page
     lib.board[1].id = 99;

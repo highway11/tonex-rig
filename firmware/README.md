@@ -36,7 +36,14 @@ brings its own back.
   the ten footswitches does: a favorite effect on or off, the next or previous amp preset, tap tempo, the tuner. The screen
   shows the switches as they are on the floor, the two expression pedals, and the pedal's CPU load. A pedal can move one
   control of an effect or of the amps, the blend of the two amps, the volume or a wah. Boards are made on the web page
-  (**Jam**), up to 20; without one, the first eight favorites are on the switches. Effects stay as they are when the amps change.
+  (**Jam**) or, from 3.41, on the screen, up to 20; without one, the first eight favorites are on the switches. Effects stay as
+  they are when the amps change.
+  - **Edit** (from 3.41): tap a tile to adjust its effect or to change what the switch does, **Amps** for the amp preset, **Pedal
+    A / B** for what a pedal moves. Holding a tile opens its page without Edit. A new effect can be made there too. Changes to an
+    effect or to the amps are heard at once and marked with a `*`; **Save** keeps them for every board that has it, **Save as
+    new** makes another favorite or preset. Not saved, they are gone with the next board or song. The board's name at the
+    top opens the list of boards, to make, rename, copy or delete one.
+  - Bands of a parametric or graphic EQ, and the 4-tap delay's taps, are edited on the web page only.
   - An effect that isn't loaded is put into a free block at the press. The pedal has memory for two delays, two reverbs, two
     pitch effects and so on: a third one replaces the one switched on longest ago.
   - A press that would take the pedal over 95% CPU is refused, with a message. The guess is OpenRig's table of what each block
@@ -44,7 +51,8 @@ brings its own back.
   - It works with any pedal firmware listed above. With 1.4.14 as released an effect can click a little when it goes on;
     the test build `sweep4-fade` of it fades effects in and out.
 - **Hold a button on the screen** to adjust that part or effect with sliders. You hear it at once; it
-  is kept only when you choose this part, the whole song, or everywhere the sound is used.
+  is kept only when you choose this part, the whole song, or everywhere the sound is used. From 3.41 its page can also save an effect
+  as a favorite, and the list of the part's settings its amps as an amp preset, for Jam mode.
 - **Menu**: setlists, songs, volume and EQ, tuner, sounds (copy the pedal's presets here), footswitch
   order, update from a PC.
 - **Edit**: tap a button to change what it does or which sound a part uses.

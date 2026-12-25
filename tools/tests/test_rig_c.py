@@ -1723,3 +1723,51 @@ def test_jam_cost(lib, presets):
     assert cost() == was + 50
     lib.jam_put(ct.byref(s), 7, ct.byref(fav(10, 4)), False)
     assert cost() == was
+
+
+def test_favorite_from_a_sound(lib, presets):                    # what jam_put puts in comes out the same
+    lib.fav_take.restype = lib.fav_start.restype = lib.fav_ok.restype = ct.c_bool
+    r = random.Random(5)
+    for n in range(600):
+        s = chain_state(r, presets[n % len(presets)][0], n % 2)
+        for b in HOLDS:
+            lib.jam_empty(ct.byref(s), b)
+        s.b[18 + 3 * 6] = 1
+        if n % 2:                                                # one amp in each path
+            s.b[102 + 3], s.b[102 + 4] = 1, 2
+        cat, sub = r.choice(FAV_KINDS)
+        f = fav(cat, sub, r.random() < 0.5)
+        f.name = b""
+        f.vol, f.div = r.choice((0, 80)), r.randrange(7)
+        own = lib.fav_own(ct.byref(f))
+        if own == 35:
+            f.own[:] = [r.randrange(128) for _ in range(31)] + [r.randrange(64) | 64] + [r.randrange(1, 60), 100, 64 | r.randrange(16)]
+        elif own:
+            f.own[:21] = [r.randrange(128) for _ in range(21)]
+        block = r.choice(HOLDS)
+        lib.jam_put(ct.byref(s), block, ct.byref(f), True)
+        got = Fav()
+        assert lib.fav_take(ct.byref(got), ct.byref(s), block)
+        assert bytes(got) == bytes(f), (cat, sub, block, n % 2)
+    assert not any(lib.fav_take(ct.byref(Fav()), ct.byref(s), b) for b in (-1, 3, 4, 12, 13, 14))
+    s.b[18], s.b[19] = 1, 1 << 3                                 # a gate goes with the amps
+    assert not lib.fav_take(ct.byref(Fav()), ct.byref(s), 0)
+
+
+def test_new_favorite(lib):
+    lib.fav_take.restype = lib.fav_start.restype = lib.fav_ok.restype = ct.c_bool
+    js = json.loads((ROOT / "web/effects.js").read_text(encoding="utf-8").split("EFFECTS = ")[1].rstrip().rstrip(";"))
+    made = 0
+    for cat in range(34):
+        for sub in range(12):
+            f = Fav()
+            if not lib.fav_start(ct.byref(f), cat, sub):
+                continue
+            made += 1
+            f.id = 1
+            _, short, params = js[str(cat)][1][sub]
+            assert lib.fav_ok(ct.byref(f)) and f.name.decode() == short[:23] and list(f.p) == [d for _, d in params]
+            assert f.model == (11 if (cat, sub) == (9, 8) else cat << 3 | sub)
+            assert f.before == (cat in (2, 3, 5, 8, 11, 13, 14))
+    assert made > 70
+    assert not any(lib.fav_start(ct.byref(Fav()), c, m) for c, m in ((0, 0), (1, 0), (9, 6), (4, 4), (4, 7), (15, 0), (32, 0), (9, 9)))

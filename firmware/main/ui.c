@@ -10,6 +10,8 @@
 #include "orl_session.h"
 #include "ui_parts.h"
 
+extern const lv_img_dsc_t FX_ICON[16];           // fx_icons.c
+
 #define LONG_US 600000
 #define TITLE_W 600
 
@@ -115,6 +117,95 @@ lv_obj_t *ui_item(const char *text, bool marked, lv_event_cb_t cb, int data)
     lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, (void *)(intptr_t)data);
     if (marked) lv_obj_scroll_to_view(b, LV_ANIM_OFF);
     return b;
+}
+
+// ---- a name
+
+static struct { lv_obj_t *text, *error; const char *(*then)(const char *name); } s_ask;
+
+const char *ui_name_error(esp_err_t err)
+{
+    return err == ESP_OK ? NULL : err == ESP_ERR_NO_MEM ? "There is no room for another one" : err == ESP_ERR_INVALID_ARG ? "Another one has that name" : "It is gone";
+}
+
+static void on_ask(lv_event_t *e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_CANCEL) {
+        ui_close();
+        return;
+    }
+    char name[FAV_NAME_MAX];
+    const char *t = lv_textarea_get_text(s_ask.text);
+    while (*t == ' ') t++;
+    snprintf(name, sizeof(name), "%s", t);
+    for (int n = strlen(name); n > 0 && name[n - 1] == ' ';) name[--n] = 0;
+    const char *wrong = name[0] ? s_ask.then(name) : "It needs a name";
+    if (wrong) lv_label_set_text(s_ask.error, wrong);            // else the page is another one now
+}
+
+void ui_ask(const char *title, const char *name, const char *(*then)(const char *name))
+{
+    lv_obj_t *p = ui_panel(title);
+    s_ask.then = then;
+    lv_obj_t *t = s_ask.text = lv_textarea_create(p);
+    lv_textarea_set_one_line(t, true);
+    lv_textarea_set_max_length(t, FAV_NAME_MAX - 1);
+    lv_obj_set_size(t, 500, 60);
+    lv_obj_set_pos(t, 16, 82);
+    lv_obj_set_style_text_font(t, &lv_font_montserrat_28, 0);
+    lv_obj_set_style_text_color(t, lv_color_hex(C_TEXT), 0);
+    lv_obj_set_style_bg_color(t, lv_color_hex(C_OFF), 0);
+    lv_obj_set_style_border_width(t, 0, 0);
+    lv_obj_set_style_border_color(t, lv_color_hex(C_TEXT), LV_PART_CURSOR | LV_STATE_FOCUSED);
+    lv_textarea_set_text(t, name);
+    s_ask.error = ui_label(p, &lv_font_montserrat_20, C_WAIT, LV_ALIGN_TOP_LEFT, 532, 88, 256);
+    lv_obj_t *k = lv_keyboard_create(p);
+    lv_obj_set_size(k, LCD_W, 320);
+    lv_obj_set_style_bg_color(k, lv_color_black(), 0);
+    lv_obj_set_style_text_font(k, &lv_font_montserrat_28, 0);
+    lv_obj_set_style_text_color(k, lv_color_hex(C_TEXT), LV_PART_ITEMS);
+    lv_obj_set_style_bg_color(k, lv_color_hex(C_OFF), LV_PART_ITEMS);
+    lv_obj_set_style_bg_color(k, lv_color_hex(C_FX), LV_PART_ITEMS | LV_STATE_CHECKED);
+    lv_obj_set_style_bg_color(k, lv_color_hex(C_FX), LV_PART_ITEMS | LV_STATE_PRESSED);
+    lv_obj_set_style_text_color(k, lv_color_hex(C_TEXT), LV_PART_ITEMS | LV_STATE_CHECKED);
+    lv_obj_set_style_shadow_width(k, 0, LV_PART_ITEMS);
+    lv_keyboard_set_textarea(k, t);
+    lv_obj_add_event_cb(k, on_ask, LV_EVENT_READY, NULL);
+    lv_obj_add_event_cb(k, on_ask, LV_EVENT_CANCEL, NULL);
+}
+
+// ---- an effect's page: its icon beside the title, with what kind it is below
+
+lv_obj_t *ui_effect_panel(const char *title, const char *kind, uint8_t cat, int w, lv_obj_t **kind_obj)
+{
+    lv_obj_t *p = ui_panel(title), *i = lv_img_create(p), *t = lv_obj_get_child(p, 0);
+    lv_img_set_src(i, &FX_ICON[cat & 15]);
+    lv_obj_set_pos(i, 12, 14);
+    lv_obj_set_style_img_recolor_opa(i, LV_OPA_COVER, 0);
+    lv_obj_set_style_img_recolor(i, lv_color_hex(ui_fx_color(cat)), 0);
+    lv_obj_set_width(t, w);
+    lv_obj_set_height(t, 34);
+    lv_obj_align(t, LV_ALIGN_TOP_LEFT, 72, 8);
+    lv_obj_t *k = ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_TOP_LEFT, 72, 44, w);
+    lv_obj_set_height(k, 26);
+    lv_label_set_text(k, kind);
+    if (kind_obj) *kind_obj = k;
+    return p;
+}
+
+void ui_on_off(lv_obj_t *p, bool on, uint32_t color, lv_event_cb_t cb)
+{
+    lv_obj_t *b = ui_button(p, on ? "ON" : "OFF", LV_ALIGN_TOP_RIGHT, -144, 6, cb, !on, NULL);
+    lv_obj_set_style_bg_color(b, lv_color_hex(on ? color : C_OFF), 0);
+    lv_obj_set_style_text_color(lv_obj_get_child(b, 0), lv_color_hex(on ? 0 : C_TEXT), 0);
+}
+
+void ui_item_color(lv_obj_t *item, uint32_t color)
+{
+    lv_obj_set_style_border_side(item, LV_BORDER_SIDE_LEFT, 0);
+    lv_obj_set_style_border_width(item, 8, 0);
+    lv_obj_set_style_border_color(item, lv_color_hex(color), 0);
+    lv_obj_set_style_pad_ver(item, 6, 0);        // the border counts at the top and bottom too
 }
 
 // ---- setlists and songs
@@ -523,6 +614,7 @@ static void refresh(lv_timer_t *timer)
     stage_view(&v);
     pages_refresh(&v);
     jam_refresh(&v);
+    jam_edit_refresh(&v);
     const char *learn = foot_learning();
     const bool sw = board_switches_ok();
     static net_state_t old_net;

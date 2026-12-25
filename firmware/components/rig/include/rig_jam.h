@@ -18,6 +18,9 @@ typedef struct {
 #define fav_category(f) orl_category(0, (f)->model)
 bool fav_ok(const fav_t *f);     // an effect the pedal has, with values it can take, and a name. No gate: that goes with the amps
 int fav_own(const fav_t *f);     // how many bytes of `own` this kind of effect uses
+// A new one of this kind, named after it. False: not one to start from its four settings (a gate, an EQ with bands, a 4-tap).
+bool fav_start(fav_t *f, uint8_t cat, uint8_t type);
+bool fav_take(fav_t *f, const orl_state_t *st, int block);       // the effect in that block, without name and id. False: none
 
 // The blocks (bits) that can hold an effect and that `st` doesn't need: not its gate and EQs that are on, nor `eq`
 // (the master EQ's, -1 = none).

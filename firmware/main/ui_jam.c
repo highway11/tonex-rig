@@ -15,6 +15,10 @@ extern const lv_img_dsc_t FX_ICON[16];           // fx_icons.c
 
 static lv_obj_t *s_all, *s_board, *s_amp, *s_line, *s_bpm, *s_beat, *s_cpu, *s_exp[EXP_PEDALS], *s_bar[EXP_PEDALS];
 static struct { lv_obj_t *box, *icon, *name, *state; } s_tile[JAM_SWITCHES];
+static lv_obj_t *s_edit_btn, *s_edit_label, *s_open[1 + EXP_PEDALS];     // while editing: the amps and the pedals
+static bool s_edit, s_force;
+static uint16_t s_amp_was;               // before the press that is held
+static bool s_was_on;
 static stage_jam_t s_was;
 static char s_note[96];
 
@@ -31,7 +35,48 @@ static void show(lv_obj_t *o, bool on)
     else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
 }
 
-static void on_tile(lv_event_t *e) { stage_jam_press(DATA(e), true); }
+void jam_edit(bool on)
+{
+    s_edit = on;
+    s_force = true;
+}
+
+static void on_edit(lv_event_t *e)
+{
+    (void)e;
+    jam_edit(!s_edit);
+}
+
+static void on_open(lv_event_t *e)       // 0 = the amps, 1.. = a pedal
+{
+    if (DATA(e)) page_pedal(DATA(e) - 1);
+    else page_amps();
+}
+
+static void on_tile(lv_event_t *e)
+{
+    static stage_jam_t v;
+    const lv_event_code_t c = lv_event_get_code(e);
+    const int n = DATA(e);
+    if (s_edit) {
+        if (c == LV_EVENT_CLICKED) page_switch(n);
+        return;
+    }
+    if (c != LV_EVENT_PRESSED && c != LV_EVENT_LONG_PRESSED) return;
+    stage_jam_view(&v);
+    const uint8_t job = v.tile[n].job;
+    if (c == LV_EVENT_PRESSED) {
+        s_was_on = v.tile[n].on;
+        s_amp_was = v.amp_id;
+        stage_jam_press(n, true);
+    } else if (job == SW_FAV) {
+        if (v.tile[n].on != s_was_on) stage_jam_press(n, true);  // held: not meant to switch it
+        page_switch(n);
+    } else if (job == SW_AMP_DOWN || job == SW_AMP_UP) {
+        if (s_amp_was && s_amp_was != v.amp_id) stage_jam_amp(s_amp_was);
+        page_amps();
+    }
+}
 
 static void on_song(lv_event_t *e)
 {
@@ -39,21 +84,10 @@ static void on_song(lv_event_t *e)
     stage_jam(-1);
 }
 
-static void on_board(lv_event_t *e)
-{
-    stage_jam(DATA(e));
-    ui_close();
-}
-
 static void open_boards(lv_event_t *e)
 {
     (void)e;
-    const int now = stage_jam_board();
-    stage_lock();
-    ui_list("Jam boards");
-    for (int i = 0; i < lib.boards; i++) ui_item(lib.board[i].name, lib.board[i].id == now, on_board, lib.board[i].id);
-    if (!lib.boards) ui_heading("This one has your first eight favorites. Make boards on the web page, under Jam.");
-    stage_unlock();
+    page_boards();
 }
 
 static void draw_tile(int i, const stage_jam_t *v)
@@ -69,7 +103,9 @@ static void draw_tile(int i, const stage_jam_t *v)
     lv_obj_set_style_text_color(s_tile[i].name, lv_color_hex(ink), 0);
     lv_obj_set_style_text_color(s_tile[i].state, lv_color_hex(no || on ? ink : C_SOFT), 0);
     lv_label_set_text(s_tile[i].name, v->tile[i].name[0] ? v->tile[i].name : JOB[job]);
-    lv_label_set_text(s_tile[i].state, no ? "CPU full" : fav ? on ? "ON" : "" : job == SW_AMP_UP ? LV_SYMBOL_RIGHT : job == SW_AMP_DOWN ? LV_SYMBOL_LEFT : "");
+    lv_obj_set_style_border_width(s_tile[i].box, s_edit ? 3 : 0, 0);
+    lv_obj_set_style_pad_all(s_tile[i].box, s_edit ? 7 : 10, 0);         // the border counts too
+    lv_label_set_text(s_tile[i].state, no ? "CPU full" : fav ? v->tile[i].changed ? on ? "ON *" : "*" : on ? "ON" : "" : job == SW_AMP_UP ? LV_SYMBOL_RIGHT : job == SW_AMP_DOWN ? LV_SYMBOL_LEFT : "");
 }
 
 void jam_refresh(const stage_view_t *stage)
@@ -82,8 +118,14 @@ void jam_refresh(const stage_view_t *stage)
         s_was.on = false;
         return;
     }
-    const bool all = !s_was.on;
-    const char *note = board_switches_ok() ? stage->note : "Footswitch board not found";
+    const bool all = !s_was.on || s_force;
+    s_force = false;
+    const char *note = !board_switches_ok() ? "Footswitch board not found" : stage->note[0] || !s_edit ? stage->note : "Tap a switch to change it";
+    if (all) {
+        lv_label_set_text(s_edit_label, s_edit ? LV_SYMBOL_OK "  Done" : LV_SYMBOL_EDIT "  Edit");
+        lv_obj_set_style_bg_color(s_edit_btn, lv_color_hex(s_edit ? C_WAIT : C_OFF), 0);
+        for (int i = 0; i <= EXP_PEDALS; i++) show(s_open[i], s_edit);
+    }
     if (all || strcmp(v.board, s_was.board) != 0) lv_label_set_text(s_board, v.board);
     if (all || strcmp(v.amp, s_was.amp) != 0 || v.wait != s_was.wait) {
         const lv_coord_t w = lv_txt_get_width(v.amp, strlen(v.amp), &lv_font_montserrat_48, 0, LV_TEXT_FLAG_NONE);
@@ -92,17 +134,17 @@ void jam_refresh(const stage_view_t *stage)
         lv_obj_set_style_text_color(s_amp, lv_color_hex(v.wait ? C_WAIT : C_TEXT), 0);
         lv_label_set_text(s_amp, v.amp);
     }
-    if (all || strcmp(note, s_note) != 0 || v.wait != s_was.wait || v.amp_at != s_was.amp_at || v.amps != s_was.amps) {
+    if (all || strcmp(note, s_note) != 0 || v.wait != s_was.wait || v.amp_at != s_was.amp_at || v.amps != s_was.amps || v.amp_changed != s_was.amp_changed) {
         strcpy(s_note, note);
-        lv_obj_set_height(s_line, s_note[0] ? 78 : 24);          // a message takes the place of the pedals
+        lv_obj_set_height(s_line, s_note[0] && !s_edit ? 78 : 24);       // a message takes the place of the pedals
         for (int i = 0; i < EXP_PEDALS; i++) {
-            show(s_exp[i], !s_note[0]);
-            show(s_bar[i], !s_note[0] && v.exp[i].name[0]);
+            show(s_exp[i], !s_note[0] && !s_edit);
+            show(s_bar[i], !s_note[0] && !s_edit && v.exp[i].name[0]);
         }
         lv_obj_set_style_text_color(s_line, lv_color_hex(s_note[0] ? C_WAIT : C_SOFT), 0);
         if (s_note[0]) lv_label_set_text(s_line, s_note);
         else if (v.wait) lv_label_set_text(s_line, "Loading...");
-        else if (v.amps) lv_label_set_text_fmt(s_line, "Amp preset %d of %d", v.amp_at, v.amps);
+        else if (v.amps) lv_label_set_text_fmt(s_line, "Amp preset %d of %d%s", v.amp_at, v.amps, v.amp_changed ? ", changed *" : "");
         else lv_label_set_text(s_line, "The song's amps: no presets yet");
     }
     if (all || v.bpm_x10 != s_was.bpm_x10) lv_label_set_text_fmt(s_bpm, "%d BPM", (v.bpm_x10 + 5) / 10);
@@ -114,7 +156,7 @@ void jam_refresh(const stage_view_t *stage)
     for (int i = 0; i < EXP_PEDALS; i++) {
         if (!all && memcmp(&v.exp[i], &s_was.exp[i], sizeof(v.exp[i])) == 0) continue;
         lv_label_set_text_fmt(s_exp[i], "%c  %s", 'A' + i, v.exp[i].name[0] ? v.exp[i].name : "-");
-        show(s_bar[i], v.exp[i].name[0] && !s_note[0]);
+        show(s_bar[i], v.exp[i].name[0] && !s_note[0] && !s_edit);
         lv_bar_set_value(s_bar[i], v.exp[i].at < 0 ? 0 : v.exp[i].at, LV_ANIM_OFF);
     }
     for (int i = 0; i < JAM_SWITCHES; i++) if (all || memcmp(&v.tile[i], &s_was.tile[i], sizeof(v.tile[i])) != 0) draw_tile(i, &v);
@@ -140,16 +182,18 @@ void jam_build_view(lv_event_cb_t on_menu)
     lv_obj_add_flag(p, LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_size(ui_button(p, LV_SYMBOL_LIST "  Menu", LV_ALIGN_TOP_LEFT, 8, 6, on_menu, 0, NULL), 116, 48);
     lv_obj_t *b = ui_button(p, "", LV_ALIGN_TOP_LEFT, 132, 6, open_boards, 0, NULL);
-    lv_obj_set_size(b, 264, 48);
+    lv_obj_set_size(b, 224, 48);
     lv_obj_del(lv_obj_get_child(b, 0));
-    s_board = ui_label(b, &lv_font_montserrat_28, C_TEXT, LV_ALIGN_LEFT_MID, 0, 0, 204);
+    s_board = ui_label(b, &lv_font_montserrat_28, C_TEXT, LV_ALIGN_LEFT_MID, 0, 0, 164);
     lv_obj_set_height(s_board, 32);
     lv_label_set_text(ui_label(b, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_RIGHT_MID, 0, 0, 0), LV_SYMBOL_DOWN);
-    s_beat = plain(p, 410, 23, 14, 14, C_OFF);
+    s_beat = plain(p, 370, 13, 14, 14, C_OFF);
     lv_obj_set_style_radius(s_beat, LV_RADIUS_CIRCLE, 0);
-    s_bpm = ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_TOP_LEFT, 432, 18, 0);
-    s_cpu = ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_TOP_LEFT, 546, 18, 0);
+    s_bpm = ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_TOP_LEFT, 392, 8, 0);
+    s_cpu = ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_TOP_LEFT, 392, 32, 0);
     lv_obj_set_size(ui_button(p, "Song mode", LV_ALIGN_TOP_RIGHT, -8, 6, on_song, 0, NULL), 136, 48);
+    s_edit_btn = ui_button(p, "", LV_ALIGN_TOP_RIGHT, -152, 6, on_edit, 0, &s_edit_label);
+    lv_obj_set_size(s_edit_btn, 124, 48);
 
     s_amp = ui_label(p, &lv_font_montserrat_48, C_TEXT, LV_ALIGN_TOP_LEFT, 12, 62, 380);
     lv_obj_set_height(s_amp, 54);
@@ -166,12 +210,20 @@ void jam_build_view(lv_event_cb_t on_menu)
         lv_obj_set_style_bg_opa(s_bar[i], LV_OPA_COVER, 0);
         lv_obj_set_style_bg_color(s_bar[i], lv_color_hex(C_FX), LV_PART_INDICATOR);
     }
+    for (int i = 0; i <= EXP_PEDALS; i++) {
+        static const char *const NAME[] = { "Amps", "Pedal A", "Pedal B" };
+        s_open[i] = ui_button(p, NAME[i], LV_ALIGN_TOP_LEFT, 8 + 130 * i, 144, on_open, i, NULL);
+        lv_obj_set_size(s_open[i], 122, 50);
+        lv_obj_set_style_border_color(s_open[i], lv_color_hex(C_WAIT), 0);
+        lv_obj_set_style_border_width(s_open[i], 3, 0);
+    }
     for (int i = 0; i < JAM_SWITCHES; i++) {
         static const uint8_t COL[JAM_SWITCHES] = { 0, 1, 2, 0, 1, 2, 3, 3, 2, 3 }, ROW[JAM_SWITCHES] = { 1, 1, 1, 2, 2, 2, 1, 2, 0, 0 };
         lv_obj_t *t = s_tile[i].box = plain(p, 8 + 198 * COL[i], 62 + 139 * ROW[i], TILE_W, TILE_H, C_OFF);
         lv_obj_set_style_radius(t, 8, 0);
         lv_obj_set_style_pad_all(t, 10, 0);
-        lv_obj_add_event_cb(t, on_tile, LV_EVENT_PRESSED, (void *)(intptr_t)i);
+        lv_obj_set_style_border_color(t, lv_color_hex(C_WAIT), 0);
+        lv_obj_add_event_cb(t, on_tile, LV_EVENT_ALL, (void *)(intptr_t)i);
         s_tile[i].icon = lv_img_create(t);
         lv_img_set_src(s_tile[i].icon, &FX_ICON[0]);
         lv_obj_set_style_img_recolor_opa(s_tile[i].icon, LV_OPA_COVER, 0);

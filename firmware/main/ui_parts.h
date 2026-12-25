@@ -28,6 +28,19 @@ lv_obj_t *ui_open(void);                         // the panel showing now, or NU
 void ui_heading(const char *text);
 lv_obj_t *ui_item(const char *text, bool marked, lv_event_cb_t cb, int data);
 
+// Asks for a name with a keyboard on the screen. `then` gets it, and opens what comes next; or returns what is wrong
+// with it, to show there while the keyboard stays.
+void ui_ask(const char *title, const char *name, const char *(*then)(const char *name));
+const char *ui_name_error(esp_err_t err);        // for `then`: NULL = none
+// A row with a name, a slider for 0-127 and its value. cb gets LV_EVENT_VALUE_CHANGED
+lv_obj_t *ui_slider(lv_obj_t *parent, int y, const char *name, int value, uint32_t color, lv_event_cb_t cb, int data, lv_obj_t **value_obj);
+
+// An effect's page: the icon and colour of its category (0 = an amp) and `kind` below the title, w wide. Then its ON / OFF button,
+// whose data is the new state. And that colour on an item of a list.
+lv_obj_t *ui_effect_panel(const char *title, const char *kind, uint8_t cat, int w, lv_obj_t **kind_obj);
+void ui_on_off(lv_obj_t *panel, bool on, uint32_t color, lv_event_cb_t cb);
+void ui_item_color(lv_obj_t *item, uint32_t color);
+
 // ui_pages.c
 void page_part(void);                            // the sounds in the part playing, to adjust
 void page_block(int block);                      // one of them
@@ -39,4 +52,13 @@ void pages_refresh(const stage_view_t *v);       // every screen refresh
 // ui_jam.c: the screen in Jam mode, over the stage view and under the panels
 void jam_build_view(lv_event_cb_t on_menu);
 void jam_refresh(const stage_view_t *v);         // every screen refresh
+void jam_edit(bool on);                          // tiles and the rest open what changes them
 uint32_t ui_fx_color(uint8_t cat);               // of an effect's category; 0 = an amp
+
+// ui_jam_edit.c: its pages, to change the board, its favourites and the amps
+void page_switch(int n);                         // the effect on a switch, or else what the switch does
+void page_job(int n);                            // what it does
+void page_amps(void);
+void page_pedal(int n);
+void page_boards(void);
+void jam_edit_refresh(const stage_view_t *v);    // every screen refresh
