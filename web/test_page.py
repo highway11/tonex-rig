@@ -886,7 +886,11 @@ def test_openrig_files(page):
                                [{"blk": 127, "lo_cc": 0, "hi_cc": 127, "lo_slope": 0, "hi_slope": 0}] * 2},
                    fx_tone={"dly_lo_cc": 0, "dly_hi_cc": 127, "rev_lo_cc": 0, "rev_hi_cc": 127, "flags": 0, "dly_duck_cc": 40, "frz_motion_cc": 0,
                             "rev_ext": 1})
-    newer["fx"][9] = {"enabled": True, "model": 15 << 3, "p": [127, 64, 64, 0]}        # Dynamic EQ in the Reverb block
+    newer["fx"][9] = {"enabled": True, "model": 15 << 3, "p": [127, 64, 64, 0]}        # Dynamic EQs in the Reverb and Comp blocks
+    newer["fx"][1] = {"enabled": True, "model": 15 << 3, "p": [90, 64, 64, 0]}
+    band = lambda *v: dict(zip(("freq_cc", "q_cc", "gain_cc", "range_cc", "thr_cc", "att_cc", "rel_cc", "flags"), v))
+    dyn = lambda first: {"bands": [band(first, 2, 3, 4, 5, 6, 7, 9)] + [band(1, 2, 3, 4, 5, 6, 7, 8)] * 3}
+    newer["dyneq"] = {**dyn(50), "blocks": [None] * 9 + [dyn(60)] + [None] * 4}
     eq = lambda gain, low: {"bands": [{"freq_cc": 8 + i * 12, "gain_cc": gain, "q_cc": 50} for i in range(10)],
                             "level_cc": 64, "flags": 64, "low_cut_cc": low, "high_cut_cc": 127}
     newer["fx"][10] = {"enabled": True, "model": 4 << 3 | 5, "p": [64] * 4}            # OpenRig 1.5.20: two EQs, each with its bands
@@ -900,7 +904,7 @@ def test_openrig_files(page):
     add(page, "Add files", ("my.txbackup", bundle(files, kind="full_backup", setlists=lists, active_setlist=1)))
     expect(page.get_by_text("Replaces your sound with this name")).to_be_visible()
     expect(page.get_by_text("Its amp 1 recording is missing from the file.")).to_be_visible()
-    expect(page.get_by_text("Copied without Dynamic EQ, NAM calibration: newer")).to_be_visible()
+    expect(page.get_by_text("Copied without NAM calibration: newer")).to_be_visible()
     expect(page.get_by_text("Copied without")).to_have_count(1)
     page.screenshot(path=OUT / "import_openrig.png", full_page=True)
     was, n = tone("Lead Boost")["id"], len(dev.S["tones"])
@@ -912,6 +916,7 @@ def test_openrig_files(page):
     assert newest[18 + 9 * 6:20 + 9 * 6] == bytes([1, 120]) and (newest[207], newest[266], newest[267]) == (3, 40, 0)   # ducking kept
     own = lambda b: newest[275 + b * 35:275 + b * 35 + 35]  # each EQ's own: block 10 comes first in the chain, so its are the sound's
     assert newest[152] == 80 and own(5)[1] == 90 and newest[195] == 30 and own(10) == bytes(32) + bytes([20, 100, 65])
+    assert [newest[767 + b * 32:767 + b * 32 + 9] for b in (9, 1)] == [bytes([f, 2, 3, 4, 5, 6, 7, 9, 1]) for f in (60, 50)]     # its own, and the preset's
     assert newest[197] == 1 and st_of("Plain")[197] == 0                                                         # and the interval
     assert t["id"] == was and len(dev.S["tones"]) == n + 3 and dev.S["captures"][t["a"][0]][1] == "Plexi"
     assert st[268:275] == bytes([70, 60, 61, 62, 63, 2, 64]) and st[38] == 70 and st[50:53] == bytes([60, 61, 62])
@@ -933,7 +938,7 @@ def test_openrig_files(page):
     assert st[208:210] == bytes([7, 2]) and [st[214 + i * 5] for i in range(4)] == [38, 30, 127, 0]         # the louder scale
     assert st[230:232] == bytes([9, 1]) and st[236] == 38
     page.get_by_role("button", name="OK").click()
-    open_sound(page, "From 1.5")                    # a block type this page can show but doesn't offer
+    open_sound(page, "From 1.5")
     expect(page.get_by_text("Dynamic EQ").first).to_be_visible()
 
 
@@ -1424,18 +1429,117 @@ def test_tidy_as_the_controller(page):
     r = random.Random(8)
     states = []
     for _ in range(300):
-        st = bytearray(r.randrange(128) for _ in range(767))
+        st = bytearray(r.randrange(128) for _ in range(1151))
         st[4:18] = r.sample(range(14), 14)
         for b in range(12):
             if r.random() < .5:
                 st[19 + b * 6] = 4 << 3 | r.randrange(8)
             if r.random() < .3:
                 st[275 + b * 35:310 + b * 35] = bytes(35)
+            if r.random() < .3:
+                st[19 + b * 6] = 15 << 3
+                st[767 + b * 32:799 + b * 32] = r.choice([bytes(32), dev.DYNEQ_USUAL, st[767 + b * 32:799 + b * 32]])
         st[182] |= 64
         st[207] = 3
         states.append(bytes(st))
     got = page.evaluate("list => list.map(s => hex(tidyEqs(libLayout(unhex(s)))))", [s.hex() for s in states])
     assert got == [dev.tidy(s).hex() for s in states]
+
+
+def test_dynamic_eq(wide):
+    page = wide
+    pick(page, "Lead Boost")
+    kind = page.get_by_label("Kind of effect")
+    bands = lambda b=8: list(heard(page)[767 + b * 32:799 + b * 32])
+    usual = list(dev.DYNEQ_USUAL)
+    tile(page, 8).locator(".face").click()
+    kind.select_option("15")
+    st = heard(page)
+    assert st[18 + 48:18 + 54] == bytes([1, 120, 127, 64, 64, 0]) and not any(st[767:])           # the usual bands are kept as nothing
+    graph = page.locator(".eqbox")
+    expect(graph.locator(".dyn-quiet")).to_have_count(1)
+    expect(graph.locator(".dyn-live")).to_have_count(0)                                           # not known yet
+    assert page.evaluate("[20, 108, 5000].map(dynResponse(dynOf(8), dynOf(8).map(x => x.gain))).every(d => Math.abs(d) < 0.01)")
+    loud = page.evaluate("[20, 108, 5000].map(dynResponse(dynOf(8), dynOf(8).map(x => x.gain + x.range)))")
+    assert abs(loud[1] + 6) < .05 and abs(loud[0]) < 1 and abs(loud[2]) < .1                       # -6 dB at its middle, nothing far from it
+    col = page.get_by_role("complementary", name="Levels")
+    expect(col).not_to_contain_text("Paused")                                                     # its spectrum is off until asked for
+    assert dev.S["spec_block"] != 8 or 8 in dev.S["loud_asked"]
+    page.get_by_role("slider", name="Band 1 threshold").fill("80")
+    expect(page.get_by_text("-22.2 dB")).to_be_visible()
+    slide(page, "Band 1 range", 20)
+    slide(page, "Band 1 knee", 0)
+    want = usual[:]
+    want[3], want[4], want[7] = 20, 80, 1
+    assert bands() == want
+    dev.S["dyn"] = {8: [64 - 14, 64, 64, 64]}                                                     # the pedal turns the first down by 7 dB
+    expect(graph.locator(".dyn-live")).to_have_count(1)
+    expect(graph.get_by_text("-7.0 dB now")).to_be_visible()
+    page.wait_for_timeout(200)
+    page.screenshot(path=OUT / "wide_dyneq.png")
+    page.get_by_role("button", name="Edit band 3").click()
+    expect(page.get_by_label("Band 3 on")).not_to_be_checked()
+    svg, dot = graph.locator("svg"), graph.locator("svg circle").last                             # the chosen one is on top
+    box, at = svg.bounding_box(), dot.bounding_box()
+    x, y = at["x"] + at["width"] / 2, at["y"] + at["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x - 100, y - 20, steps=5)
+    page.mouse.up()
+    got = bands()
+    assert got[16] < 90 and got[18] > 70 and got[23] == usual[23] | 1 and got[:16] == want[:16] and got[24:] == want[24:]      # and it is on
+    expect(page.get_by_label("Band 3 on")).to_be_checked()
+    arrow = graph.locator("svg .dyn-arrow").last.bounding_box()
+    x, y = arrow["x"] + arrow["width"] / 2, arrow["y"] + arrow["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x, y + 30, steps=5)
+    page.mouse.up()
+    assert bands()[19] < got[19] and bands()[16] == got[16] and bands()[18] == got[18]
+    page.mouse.move(x, box["y"] + 40)
+    q = bands()[17]
+    page.mouse.wheel(0, -100)
+    page.wait_for_timeout(200)
+    assert bands()[17] == q + 3
+    page.get_by_role("button", name="Undo", exact=True).click()
+    assert bands()[17] == q
+    page.get_by_label("Band 3 on").uncheck()
+    assert bands()[23] == usual[23]
+    graph.get_by_role("group", name="Live spectrum").get_by_role("button", name="Both").click()   # the analyser is the graph's now
+    expect(graph.locator(".spec-out")).to_have_count(1)
+    expect(col).to_contain_text("Paused")
+    assert dev.S["spec_block"] == 8 and page.evaluate("localStorage.getItem('spectrum')") is None
+    graph.get_by_role("group", name="Live spectrum").get_by_role("button", name="Off").click()
+    page.get_by_role("group", name="Start from").get_by_role("button", name="Cab Fizz Tame").click()
+    assert bands()[:8] == [106, 36, 64, 48, 74, 26, 38, 13]
+    expect(page.get_by_role("group", name="Start from").get_by_role("button", name="Cab Fizz Tame")).to_have_attribute("aria-pressed", "true")
+    fizz = bands()
+    answer(page, "Fizz")                                                                          # kept in a favorite, and out of it again
+    page.get_by_role("button", name="Save as a favorite").click()
+    saved(page)
+    tile(page, 10).locator(".face").click()
+    page.get_by_label("Load a favorite").select_option("Fizz")
+    assert bands(10) == fizz and bands() == fizz
+    slide(page, "Band 1 frequency", 30)
+    assert bands(10)[0] == 30 and bands() == fizz                                                 # each block its own
+    kind.select_option("4")
+    assert not any(bands(10)) and bands() == fizz
+    page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.get_by_text("Saved", exact=True).first).to_be_visible()
+    page.wait_for_timeout(300)
+    assert list(st_of("Lead Boost")[767 + 8 * 32:799 + 8 * 32]) == fizz
+    fav = next(f for f in dev.S["lib"]["favs"] if f["name"] == "Fizz")
+    assert fav["m"] == 120 and fav["own"] == fizz and dots(page) == []
+
+
+def test_dynamic_eq_on_a_phone(page):
+    dev.S["dyn"] = {8: [64, 64, 64, 64]}
+    open_sound(page, "Lead Boost")
+    page.evaluate("change(() => { fx(8).set([1, 120, 127, 64, 64, 0]); dynBands(ed.st, 8).set(DYN_USUAL); ed.open = 8; })")
+    expect(page.locator(".dyn-live")).to_have_count(1)                # asked for although there are no meters here
+    page.locator(".eqbox").scroll_into_view_if_needed()
+    page.screenshot(path=OUT / "dyneq_phone.png")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth") and dev.S["loud_asked"] == []
 
 
 def test_openrig_16_effects(wide):                                   # pedal firmware 1.4.1
@@ -1445,9 +1549,10 @@ def test_openrig_16_effects(wide):                                   # pedal fir
     before = st_of("Lead Boost")
     kind, model = page.get_by_label("Kind of effect"), page.get_by_label("Type", exact=True)
     tile(page, 8).locator(".face").click()
-    kind.select_option("15")                                         # Extended FX: the Dynamic EQ isn't offered
-    expect(model).to_have_value(str(15 << 3 | 1))
-    expect(model.locator("option")).to_have_count(6)
+    kind.select_option("15")                                         # Extended FX
+    expect(model).to_have_value(str(15 << 3))
+    expect(model.locator("option")).to_have_count(7)
+    model.select_option(str(15 << 3 | 1))
     expect(page.get_by_role("slider", name="Bigness")).to_have_value("64")
     expect(page.get_by_text("OpenRig 1.6")).to_have_count(0)
     slide(page, "Bigness", 100)
@@ -1484,8 +1589,9 @@ def test_openrig_16_effects(wide):                                   # pedal fir
     for b in (0, 1, 2):                                              # two of each of the big ones
         tile(page, b).locator(".face").click()
         kind.select_option("15")
+        model.select_option(str(15 << 3 | 1))
     expect(page.get_by_text("can't run more than 2 of those")).to_be_visible()
-    assert [heard(page)[19 + b * 6] >> 3 for b in (0, 1)] == [15, 15] and heard(page)[19 + 12] >> 3 != 15
+    assert [heard(page)[19 + b * 6] >> 3 for b in (0, 1)] == [15, 15] and heard(page)[19 + 12] == 15 << 3
     tile(page, 2).locator(".face").click()
     kind.select_option("3")
     page.get_by_label("Unity level").check()
@@ -1608,7 +1714,9 @@ def test_openrig_16_effects_on_an_older_pedal(wide):
     page.evaluate("change(() => { ed.st[AT.fxx] = 1; ed.st[AT.vol + 7] = 80; })")        # a sound made for a newer one
     expect(page.get_by_text("it plays this without Fine Mix (log taper), Output level.")).to_be_visible()
     page.get_by_label("Kind of effect").select_option("15")
-    expect(page.get_by_label("Type", exact=True).locator("option").first).to_have_text("Airwindows Galactic (needs OpenRig 1.6)")
+    kind = page.get_by_label("Type", exact=True)
+    expect(kind.locator("option").nth(1)).to_have_text("Airwindows Galactic (needs OpenRig 1.6)")
+    kind.select_option(str(15 << 3 | 1))
     expect(page.get_by_text("it leaves this effect out until it gets 1.4.1 or later")).to_be_visible()
     page.screenshot(path=OUT / "wide_needs_16.png")
     heard(page)

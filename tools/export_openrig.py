@@ -32,7 +32,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FW = ROOT / "firmware/components"
-STATE, U8 = 767, ct.c_uint8
+STATE, U8 = 1151, ct.c_uint8
 VALID, CUT_SET, NONE = 0x40, 0x40, 0x7F
 EQ_SLOTS = [0, 1, 2, 5, 6, 7, 8, 9, 10, 11]
 EQ_OWN_BANDS = 2                                         # eq_own_t, rig_tone.h: pedal firmware 1.3.81 on
@@ -41,7 +41,9 @@ NAM_WEIGHTS = 1871
 MIC = ["mic1_type", "mic1_pos", "mic1_angle", "mic1_dist", "mic2_type", "mic2_pos", "mic2_angle", "mic2_dist", "mic_blend",
        "mic2_phase", "room_mix", "flags"]
 # Files of the controller (firmware/main/store.c)
-TONE_MAGIC = {0x31544C52: 275, 0x32544C52: 695, 0x33544C52: 767}       # "RLT1" "RLT2" "RLT3": how much state each keeps
+TONE_MAGIC = {0x31544C52: 275, 0x32544C52: 695, 0x33544C52: 767, 0x34544C52: 1151}      # "RLT1" to "RLT4": how much state each keeps
+DYN = ["freq_cc", "q_cc", "gain_cc", "range_cc", "thr_cc", "att_cc", "rel_cc", "flags"]
+DYN_USUAL = bytes([31, 36, 64, 48, 97, 50, 61, 29, 65, 91, 64, 53, 70, 60, 49, 20, 98, 52, 64, 51, 78, 33, 44, 12, 46, 43, 64, 53, 80, 55, 57, 28])
 CAPTURE_MAGIC = 0x31434C52                               # "RLC1"
 
 
@@ -262,6 +264,11 @@ def preset_of(st, name, notes):
     if any(st[695:767]):
         p["v16_extras"] = {"flags": st[695], "looper_pos": st[696], "fx_out_vol": list(st[697:711]),
                            "fx_ext_p": [list(st[711 + b * 4:715 + b * 4]) for b in range(14)]}
+    own = {b: st[767 + b * 32:799 + b * 32] for b in EQ_SLOTS if st[19 + b * 6] == 15 << 3}
+    if own:                                              # the Dynamic EQs' bands: all zeros are the usual ones
+        cfg = lambda e: [dict(zip(DYN, e[i * 8:i * 8 + 8])) for i in range(4)]
+        own = {b: cfg(e if any(e) else DYN_USUAL) for b, e in own.items()}
+        p["dyneq"] = {"bands": cfg(DYN_USUAL), "blocks": [{"bands": own[b]} if b in own else None for b in range(14)]}
     return p
 
 

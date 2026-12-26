@@ -4,8 +4,8 @@
 // per sound, not one per block; each EQ has its own bands and cuts. At the end what pedal firmware 1.4.1
 // added: each block's output level and further settings, and two switches for the sound.
 
-Object.assign(AT, {eqExt: 151, eqCut: 195, rev: 197, tone: 202, mark: 207, mtap: 208, duck: 266, motion: 267, eqOwn: 275, fxx: 695, vol: 697, ext: 711});
-const EQ_OWN = 35, STATE = 767, CUT_SET = 0x40;   // each block's 32 bytes of bands, low cut, high cut, slopes
+Object.assign(AT, {eqExt: 151, eqCut: 195, rev: 197, tone: 202, mark: 207, mtap: 208, duck: 266, motion: 267, eqOwn: 275, fxx: 695, vol: 697, ext: 711, dyn: 767});
+const EQ_OWN = 35, STATE = 1151, CUT_SET = 0x40;   // each block's 32 bytes of bands, low cut, high cut, slopes
 const LIB_MARK = 3;
 const KILL_DRY = 1, GATE_KEY = 2, LO_SLOPE = 2, HI_SLOPE = 4;     // fx_tone flags: bits, and where the slopes start
 const DIVQ = [0, 1, 0.75, 0.5, 1 / 3, 2, 0.25];                    // SYNC, in quarter notes
@@ -14,13 +14,18 @@ const eqModel = (st, b) => { const m = st[AT.fx + b * 6 + 1]; return !isAmp(b) &
 const bandEq = (st, b) => eqModel(st, b) >= 4;                     // a graphic or parametric: it has bands
 const ownBands = (st, b) => st.subarray(AT.eqOwn + b * EQ_OWN, AT.eqOwn + b * EQ_OWN + 32);     // 10 x {frequency, gain, Q}, level, flags
 const ownCut = (st, b) => st.subarray(AT.eqOwn + b * EQ_OWN + 32, AT.eqOwn + (b + 1) * EQ_OWN);   // low, high, slopes | CUT_SET; not block 5's
+const dynEq = (st, b) => !isAmp(b) && !isCab(b) && st[AT.fx + b * 6 + 1] === DYNEQ;
+const dynBands = (st, b) => st.subarray(AT.dyn + b * 32, AT.dyn + b * 32 + 32);     // a Dynamic EQ's 4 x 8 (dyneq.js)
+const DYN_USUAL = [31, 36, 64, 48, 97, 50, 61, 29, 65, 91, 64, 53, 70, 60, 49, 20, 98, 52, 64, 51, 78, 33, 44, 12, 46, 43, 64, 53, 80, 55, 57, 28];
 const EQ_SLOTS = [0, 1, 2, 5, 6, 7, 8, 9, 10, 11];
 // While a sound is edited each of its band EQs has its own copy of its bands. What is sent and saved is
-// tidy (orl_eq_tidy): the first one's in the chain are the sound's, the others have theirs if they differ.
+// tidy (orl_eq_tidy): the first one's in the chain are the sound's, the others have theirs if they differ. A Dynamic EQ's
+// bands are all zeros there when they are the usual ones.
 function spreadEqs(old) {
   const st = new Uint8Array(STATE), ext = st.subarray(AT.eqExt, AT.eqExt + 32);
   st.set(old);
   for (const b of EQ_SLOTS) if (bandEq(st, b) && !(ownBands(st, b)[31] & VALID)) ownBands(st, b).set(ext[31] & VALID ? ext : eqStart('g10'));
+  for (const b of EQ_SLOTS) if (dynEq(st, b) && !dynBands(st, b).some(Boolean)) dynBands(st, b).set(DYN_USUAL);
   return st;
 }
 function tidyEqs(old) {
@@ -30,6 +35,9 @@ function tidyEqs(old) {
     const own = ownBands(st, b), c = ownCut(st, b);
     if (!bandEq(st, b) || own.every((x, i) => x === ext[i])) own.fill(0);
     if (eqModel(st, b) < 0 || b === 5 || !(c[2] & CUT_SET) || (c[0] === 0 && c[1] === 127)) c.fill(0);
+    const dyn = dynBands(st, b);
+    if (!dynEq(st, b) || dyn.every((x, i) => x === DYN_USUAL[i])) dyn.fill(0);
+    else if (!dyn.some(Boolean)) dyn[0] = 1;             // all of it off, which isn't the usual
   }
   st[AT.fxx] &= LOG_MIX | UNITY;
   st[AT.fxx + 1] &= 1;                      // the looper before the chain: no control for it here, kept as it came
@@ -168,6 +176,7 @@ function choice(title, items, value, set) {  // items: [value, text, hover]
 function retyped(b, model) {
   const cat = kindIn(model), m = subOf(model);
   ed.st.fill(0, AT.ext + b * 4, AT.ext + b * 4 + 4);
+  if (model === DYNEQ) dynBands(ed.st, b).set(DYN_USUAL); else dynBands(ed.st, b).fill(0);
   if (cat !== 4) ed.st.fill(0, AT.eqOwn + b * EQ_OWN, AT.eqOwn + (b + 1) * EQ_OWN);
   else if (m >= 4 && untouched(b)) {
     const s = eqStart(START[m]), e = eqExt(b);
@@ -185,6 +194,7 @@ function kindExtras(b) {
     [GATE_KEY, 'Guitar in', 'The clean guitar input, before the chain (gating after the amp, like a 4-cable rig)']],
   ed.st[toneAt(4)] & GATE_KEY, v => change(() => { ed.st[toneAt(4)] = ed.st[toneAt(4)] & ~GATE_KEY | v; }))];
   if (cat === 4) return eqExtras(b);
+  if (fx(b)[1] === DYNEQ) return dynExtras(b);
   if (cat === 12 && (fx(b)[1] & 7) < 2) return [freezeMotion()];
   return [];
 }
@@ -302,7 +312,7 @@ function takeSpectrum(m) {
 function eqSpectrumBox() {
   eqBoxes = eqBoxes.filter(x => x.box.isConnected);
   const box = eqBoxes.find(x => x.box.offsetParent);
-  return box && specShow !== 'off' && key && lib && !covered && !document.hidden && editing() && box.src.live() && box.src.block() >= 0 ? box : null;
+  return box && box.shows() !== 'off' && key && lib && !covered && !document.hidden && editing() && box.src.live() && box.src.block() >= 0 ? box : null;
 }
 async function watchSpectrum() {
   const box = eqSpectrumBox(), t = performance.now(), run = !!box, b = box && box.src.block();
@@ -323,6 +333,23 @@ async function watchSpectrum() {
   setTimeout(watchSpectrum, wait);
 }
 setTimeout(watchSpectrum, 500);
+
+function specShapes(b, show, X, left, right, top, bottom) {     // block b's, for a graph. Input: a dim fill; output: a line
+  const y = d => top + (SPEC_TOP - clamp(d, SPEC_BOTTOM, SPEC_TOP)) / (SPEC_TOP - SPEC_BOTTOM) * (bottom - top);
+  const pts = lv => [...lv].map((d, k) => `${X(specHz(k)).toFixed(1)},${y(d).toFixed(1)}`).join('L');
+  if (spec.block !== b || !spec.lv.some(lv => lv.some(d => d > SPEC_BOTTOM))) return [];
+  return [
+    (show === 'in' || show === 'both') && svgEl('path', {d: `M${left},${bottom}L${pts(spec.lv[0])}L${right},${bottom}Z`, fill: 'rgba(169,179,191,.16)', class: 'spec-in'}),
+    (show === 'out' || show === 'both') && svgEl('path', {d: 'M' + pts(spec.lv[1]), fill: 'none', stroke: '#8fd3ff', 'stroke-opacity': 0.75, 'stroke-width': 1.5, class: 'spec-out'}),
+  ].filter(Boolean);
+}
+function spectrumRow(show, set) {            // show(): 'off', 'in', 'out' or 'both'; set(v) keeps and draws it
+  const row = () => choice('Live spectrum', SHOWS.map(([v, t]) => [v, t, v === 'off' ? 'No spectrum'
+    : `What the pedal hears ${v === 'in' ? 'going into' : v === 'out' ? 'coming out of' : 'going into (grey) and coming out of (blue)'} this EQ, while you play`]),
+  show(), v => { set(v); const x = row(); shown.replaceWith(x); shown = x; });
+  let shown = row();
+  return shown;
+}
 
 // ---- the curve: each filter as [b0, b1, b2, a0, a1, a2], its level at w (radians a sample) in dB
 
@@ -486,19 +513,7 @@ function eqGraph(src) {
     paintSpec();
   }
 
-  function paintSpec() {                     // input: a dim fill; output: a line
-    const sy = d => TOP + (SPEC_TOP - clamp(d, SPEC_BOTTOM, SPEC_TOP)) / (SPEC_TOP - SPEC_BOTTOM) * (BOT - TOP);
-    const live = spec.block === src.block() && spec.lv.some(lv => lv.some(d => d > SPEC_BOTTOM));
-    const pts = lv => [...lv].map((d, k) => `${X(specHz(k)).toFixed(1)},${sy(d).toFixed(1)}`).join('L');
-    const kids = [];
-    if (live && (specShow === 'in' || specShow === 'both')) {
-      kids.push(svgEl('path', {d: `M${L},${BOT}L${pts(spec.lv[0])}L${W - R},${BOT}Z`, fill: 'rgba(169,179,191,.16)', class: 'spec-in'}));
-    }
-    if (live && (specShow === 'out' || specShow === 'both')) {
-      kids.push(svgEl('path', {d: 'M' + pts(spec.lv[1]), fill: 'none', stroke: '#8fd3ff', 'stroke-opacity': 0.75, 'stroke-width': 1.5, class: 'spec-out'}));
-    }
-    specG.replaceChildren(...kids);
-  }
+  const paintSpec = () => specG.replaceChildren(...specShapes(src.block(), specShow, X, L, W - R, TOP, BOT));
 
   function pick() {                          // the band buttons; a dot on each band that does something
     const e = src.ext();
@@ -571,15 +586,12 @@ function eqGraph(src) {
   }
   new ResizeObserver(() => { if (svg.clientWidth && svg.clientWidth !== W) { W = svg.clientWidth; draw(); } }).observe(svg);
 
-  const showsRow = () => choice('Live spectrum', SHOWS.map(([v, t]) => [v, t, v === 'off' ? 'No spectrum'
-    : `What the pedal hears ${v === 'in' ? 'going into' : v === 'out' ? 'coming out of' : 'going into (grey) and coming out of (blue)'} this EQ, while you play`]),
-  specShow, v => { specShow = v; localStorage.setItem('spectrum', v); paintSpec(); const x = showsRow(); shows.replaceWith(x); shows = x; });
-  let shows = showsRow();
-  const box = h('div', {className: 'eqbox wide'}, svg, shows,
+  const setShow = v => { specShow = v; localStorage.setItem('spectrum', v); paintSpec(); };
+  const box = h('div', {className: 'eqbox wide'}, svg, spectrumRow(() => specShow, setShow),
     param && h('p', {className: 'hint'}, 'Drag a band: sideways for its frequency, up or down for its gain. ' +
       (desk() ? 'The mouse wheel over a band sets its width (Q). ' : '') + 'Double-click a band for 0 dB.'),
     param && picker, param && rows, (panel === 'g10' || panel === 'mesa') && geqSliders(src));
-  eqBoxes.push({box, paint, src, spec: paintSpec});
+  eqBoxes.push({box, paint, src, spec: paintSpec, shows: () => specShow, setShow});
   paint(true);
   return box;
 }

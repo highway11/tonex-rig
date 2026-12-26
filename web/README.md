@@ -35,13 +35,19 @@ How it works:
   on, else 0), shown beside the CPU: orange from 75, red from 85, as in OpenRig.
 - The EQ's curve is worked out in the page the way the pedal's `fx.c` does it (RBJ biquads at 48 kHz, the tone
   stacks' one-pole crossovers, each EQ's own cuts), so it shows what is played, not an approximation.
-- OpenRig 1.6's settings are the last 72 bytes, from 695 (`AT.fxx`, `AT.vol`, `AT.ext` in `extras.js`; the layout is in
+- OpenRig 1.6's settings are the 72 bytes from 695 (`AT.fxx`, `AT.vol`, `AT.ext` in `extras.js`; the layout is in
   `orl_preset.h`): flags, the looper's place (kept, no control for it), an output level per block and four further settings
   per block. 0 is the default of each.
 - The Twin Echo goes by a number the Gate doesn't use (11): `catOf` and `subOf` in `editor.js` make it Delay type 8. `twin` in
   `/api/now` says whether the pedal has it; without it the pedal gets the Modulated Delay and the editor says so.
 - Each EQ's own bands and cuts are 35 bytes per block from byte 275 (`orl_preset.h`). While a sound is open every band
   EQ has its bands there (`spreadEqs`); what is sent and kept is tidied as the controller does it (`tidyEqs`).
+- The Dynamic EQ (`dyneq.js`, since 3.49) has 4 bands of 8 bytes per block from byte 767 (`AT.dyn`): frequency, Q, gain,
+  range, threshold, attack, release, on + knee, as the pedal's `0x57` takes them. All zeros mean its usual bands, so a sound
+  without a changed Dynamic EQ is kept in the older, shorter file. The graph works the response out as the pedal's `dyneq.c`
+  does: soft (grey), as far as it can go (dashed) and now. For "now" the page adds `&dyn=<block>` to `/api/meters`, and
+  `d` in the answer has each band's gain (64 + 2 x dB; left out while not known). Its live spectrum is off until turned on (kept
+  apart from the EQs', `dynspectrum`), as that pauses the loudness. Before pedal firmware 1.3.73 all of them play one set.
 - Behind the EQ's curve, the live spectrum of what goes into the block (grey) and comes out (blue): the page asks
   `/api/spectrum?block=` about 10 times a second while an EQ shows and its sound plays; the controller asks the pedal
   (`0x53 <block>`, again each second, so the pedal stops 3 s after the page does) and keeps its last frames
@@ -96,7 +102,7 @@ How it works:
   place of the sound's own; every other effect that is on keeps its block and its side of the amps. When no block is empty,
   an EQ takes the block of an effect that is off, and the page says which.
 - Favourites are `favs` in the library: `{id, name, m, p, ext, own, vol, div, before}`, `fav_t` in `rig_jam.h`; what is 0 is
-  left out. `own` is an EQ's 35 bytes (bands and cuts) or a 4-tap's 21 (its unit without the block). `wide` (since 3.42) is
+  left out. `own` is an EQ's 35 bytes (bands and cuts) or a 4-tap's 21 (its unit without the block), or a Dynamic EQ's 32. `wide` (since 3.42) is
   what a sound has once for all its delays or reverbs: low cut, 127 - high cut, ducking for a delay; the cuts and Shimmer's
   interval for a reverb; Freeze's motion. Loading the favourite sets it for the sound. Kill Dry isn't in it. The controller drops entries the pedal can't
   play, and keeps its own when a page sends no `favs` (one that was open since before 3.39).

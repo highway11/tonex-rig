@@ -31,10 +31,6 @@ int orl_ext_used(int block, uint8_t model)
 static unsigned extras_68(const uint8_t *b)
 {
     unsigned x = 0;
-    for (int blk = 0; blk < ORL_BLOCKS; blk++) {
-        const uint8_t model = b[ORL_ST_FX + blk * 6 + 1];
-        if (orl_category(blk, model) == 15 && (model & 7) == 0) x |= ORL_EXTRA_DYNEQ;      // the others of 15 came with 1.4.0
-    }
     if (b[ORL_ST68_NAM_CAL] & 0x3F) x |= ORL_EXTRA_NAM_CAL;
     return x;
 }
@@ -112,6 +108,7 @@ void orl_eq_tidy(orl_state_t *s)
         if (!orl_is_eq(s, b) || !orl_eq_cut(s, b, cut) || (cut[0] == 0 && cut[1] == 127)) orl_eq_set_cut(s, b, NULL);
     }
     memcpy(s->b + ORL_ST_EQ_EXT, sound, 32);
+    for (int b = 0; b < ORL_EQ_BLOCKS; b++) orl_dyneq_set(s, b, orl_is_dyneq(s, b) ? orl_dyneq(s, b) : NULL);
     s->b[ORL_ST_FXX] &= ORL_FXX_LOG_MIX | ORL_FXX_UNITY;
     s->b[ORL_ST_LOOP_PRE] &= 1;
     for (int b = 0; b < ORL_BLOCKS; b++) {
@@ -120,6 +117,44 @@ void orl_eq_tidy(orl_state_t *s)
         // A delay's first is a Kill Dry of its own. Here that is one switch for the sound, as with the other types.
         if (orl_category(b, orl_fx_c(s, b)[1]) == 9) s->b[ORL_ST_EXT_P + b * 4] = 0;
     }
+}
+
+// ---- the Dynamic EQs
+
+// dyneq_cfg_default in OpenRig's fw/dyneq.c (1.3.68): what an empty slot holds
+static const uint8_t DYNEQ_DEFAULT[32] = {
+    31, 36, 64, 48, 97, 50, 61, 29,  65, 91, 64, 53, 70, 60, 49, 20,
+    98, 52, 64, 51, 78, 33, 44, 12,  46, 43, 64, 53, 80, 55, 57, 28,
+};
+
+bool orl_is_dyneq(const orl_state_t *s, int b)           // dsp_block_is_dyneq in OpenRig's dsp.c
+{
+    if (b < 0 || b == 3 || b == 4 || b >= ORL_EQ_BLOCKS) return false;
+    const uint8_t model = orl_fx_c(s, b)[1];
+    return orl_category(b, model) == 15 && orl_sub(model) == 0;
+}
+
+static bool zeros(const uint8_t *p, size_t n)
+{
+    while (n--) if (*p++) return false;
+    return true;
+}
+
+const uint8_t *orl_dyneq(const orl_state_t *s, int b)
+{
+    const uint8_t *own = s->b + ORL_ST_DYNEQ + b * ORL_DYNEQ_LEN;
+    return b < 0 || b >= ORL_EQ_BLOCKS || zeros(own, ORL_DYNEQ_LEN) ? DYNEQ_DEFAULT : own;
+}
+
+void orl_dyneq_set(orl_state_t *s, int b, const uint8_t *bands)
+{
+    uint8_t *own = s->b + ORL_ST_DYNEQ + b * ORL_DYNEQ_LEN;
+    if (!bands || memcmp(bands, DYNEQ_DEFAULT, ORL_DYNEQ_LEN) == 0) {
+        memset(own, 0, ORL_DYNEQ_LEN);
+        return;
+    }
+    memmove(own, bands, ORL_DYNEQ_LEN);
+    if (zeros(own, ORL_DYNEQ_LEN)) own[0] = 1;           // all of it off, which isn't the usual: a band that is off may be at 21 Hz
 }
 
 // ---- reading a preset
@@ -160,6 +195,11 @@ orl_slot_kind_t orl_parse_state(const uint8_t *m, size_t len, orl_state_t *out, 
             const uint8_t *c = b + ORL_ST68_EQ_CUTS + i * 4;
             if (c[0] < ORL_EQ_BLOCKS) orl_eq_set_cut(out, c[0], c + 1);
         }
+    }
+    for (int k = 0; n == ORL_STATE_LEN_68 && k < ORL_EQ_BLOCKS; k++) orl_dyneq_set(out, k, b + ORL_ST68_DYNEQ);     // one for all of them
+    for (int i = 0; (dyneq >= 0 || bands) && i < b[ORL_ST73_DYNEQ_N]; i++) {
+        const uint8_t *e = b + ORL_ST73_DYNEQ + i * 33;
+        if (e[0] < ORL_EQ_BLOCKS) orl_dyneq_set(out, e[0], e + 1);
     }
     if (dyneq >= 0 || bands) out->b[ORL_ST_REV_EXT] = b[ORL_ST73_REV_EXT] & 0x0F;
     for (int i = 0; bands && i < b[bands]; i++) {
@@ -229,11 +269,14 @@ size_t orl_state_msg(const orl_state_t *s, uint8_t slot, int i, uint8_t *cmd, ui
     }
 }
 
-// dyneq_cfg_default in OpenRig's fw/dyneq.c (1.3.68): what an empty slot holds
-static const uint8_t DYNEQ_DEFAULT[32] = {
-    31, 36, 64, 48, 97, 50, 61, 29,  65, 91, 64, 53, 70, 60, 49, 20,
-    98, 52, 64, 51, 78, 33, 44, 12,  46, 43, 64, 53, 80, 55, 57, 28,
-};
+size_t orl_dyneq_msg(const orl_state_t *s, uint8_t slot, uint8_t block, bool own, uint8_t *cmd, uint8_t *p, uint8_t *ack)
+{
+    *cmd = 0x57, *ack = 0x4C;
+    p[0] = slot;
+    size_t n = put(p, 1, orl_dyneq(s, block), ORL_DYNEQ_LEN);
+    if (own) p[n++] = block;
+    return n;
+}
 
 size_t orl_reset_msg(uint8_t slot, int i, uint8_t *cmd, uint8_t *p, uint8_t *ack)
 {

@@ -27,8 +27,8 @@ def weights(seed):
     return b"".join(struct.pack("<f", r.uniform(-1, 1)) for _ in range(1871))
 
 
-def base_state(n=767):
-    st = bytearray(767)
+def base_state(n=1151):
+    st = bytearray(1151)
     st[3], st[4:18] = 14, bytes(CHAIN)
     for b in range(14):
         st[18 + b * 6:24 + b * 6] = bytes([1 if b in (3, 5, 12) else 0, 0, 64, 64, 64, 64])
@@ -65,6 +65,9 @@ def rich_state():
     st[197], st[266], st[267] = 1, 40, 20
     st[695:697] = bytes([3, 1])
     st[697 + 10], st[711 + 6 * 4] = 90, 70
+    for b in (1, 11):                                     # two Dynamic EQs, the second with bands of its own
+        st[18 + b * 6:24 + b * 6] = bytes([1, 15 << 3, 127, 64, 64, 0])
+    st[767 + 11 * 32:799 + 11 * 32] = bytes(range(32))
     return st
 
 

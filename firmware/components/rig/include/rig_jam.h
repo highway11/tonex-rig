@@ -11,7 +11,7 @@ typedef struct {
     uint8_t p[4], ext[4];        // its settings, and the further ones (ORL_ST_EXT_P)
     bool    before;              // in front of the amps, else after them
     uint8_t vol, div;            // ORL_ST_OUT_VOL, ORL_ST_TEMPO_DIV
-    uint8_t own[ORL_EQ_OWN];     // an EQ's bands and cuts, as in ORL_ST_EQ_OWN, or a 4-tap's FAV_TAPS bytes. Zeros: none
+    uint8_t own[ORL_EQ_OWN];     // an EQ's bands and cuts, as in ORL_ST_EQ_OWN, a Dynamic EQ's bands (ORL_ST_DYNEQ) or a 4-tap's FAV_TAPS bytes. Zeros: none
     uint8_t wide[3];             // what the pedal has one of for all delays: low cut, 127 - high cut, ducking; for all reverbs:
                                  // the cuts, the Shimmer Plate's interval; for all freezes: the motion. Zeros: as usual
     uint16_t id;                 // 1..

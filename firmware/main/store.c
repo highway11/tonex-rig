@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "cJSON.h"
+#include "esp_attr.h"
 #include "esp_check.h"
 #include "esp_heap_caps.h"
 #include "esp_littlefs.h"
@@ -22,7 +23,8 @@ static const char *TAG = "store";
 #define ROOT       "/lib"
 #endif
 #define SONGS_FILE ROOT "/songs.json"
-#define TONE_MAGIC 0x33544C52u                   // "RLT3": bump when tone_t changes
+#define TONE_MAGIC 0x34544C52u                   // "RLT4": bump when tone_t changes
+#define TONE_V3    0x33544C52u                   // "RLT3": 3.20 to 3.48, and still any sound without a Dynamic EQ's own bands
 #define TONE_V2    0x32544C52u                   // "RLT2": 3.17 to 3.19, and still any sound with nothing 1.4.0 added
 #define TONE_V1    0x31544C52u                   // "RLT1": before 3.17, and still any sound whose EQs have nothing of their own
 #define CAPTURE_MAGIC 0x31434C52u                // "RLC1": same for capture_t
@@ -196,9 +198,19 @@ typedef struct {
     uint8_t      amp;
     tone_asset_t asset[ORL_KINDS];
 } tone_v2_t;
+typedef struct {
+    uint16_t     id;
+    char         name[TONE_NAME_MAX];
+    uint8_t      st[ORL_ST_DYNEQ];
+    uint16_t     bpm_x10;
+    uint8_t      exp[EXP_PEDALS];
+    uint8_t      amp;
+    tone_asset_t asset[ORL_KINDS];
+} tone_v3_t;
+typedef union { tone_v1_t v1; tone_v2_t v2; tone_v3_t v3; } tone_old_t;      // too big for the stack
 // The tempo and the pedals sit in what was padding: the files are as long as before 3.19, and older versions read them
 // too (an amp preset is an ordinary sound to those before 3.39). The oldest form has room for the tempo only.
-_Static_assert(offsetof(tone_v1_t, asset) == 304 && offsetof(tone_v2_t, asset) == 728 && offsetof(tone_t, asset) == 800,
+_Static_assert(offsetof(tone_v1_t, asset) == 304 && offsetof(tone_v2_t, asset) == 728 && offsetof(tone_v3_t, asset) == 800 && offsetof(tone_t, asset) == 1184,
                "the sound files' layout");
 
 static bool only(const tone_t *t, int len)               // nothing in the state after `len`
@@ -224,37 +236,55 @@ esp_err_t store_write_tone(const tone_t *t, uint8_t *const data[ORL_KINDS])
     }
     snprintf(path, sizeof(path), ROOT "/t%03u", t->id);
     // In the oldest form that loses nothing, so older versions of the controller can read it too.
-    tone_v1_t v1;
-    tone_v2_t v2;
+    if (!only(t, ORL_ST_DYNEQ)) return write_checked(path, TONE_MAGIC, t, sizeof(*t));
+    tone_old_t *o = heap_caps_malloc(sizeof(*o), MALLOC_CAP_SPIRAM);
+    if (!o) return ESP_ERR_NO_MEM;
+    esp_err_t err;
     if (only(t, ORL_STATE_LEN) && !t->exp[0] && !t->exp[1] && !t->amp) {
-        COPY_TONE(&v1, v1.st, t, t->st.b);
-        return write_checked(path, TONE_V1, &v1, sizeof(v1));
+        COPY_TONE(&o->v1, o->v1.st, t, t->st.b);
+        err = write_checked(path, TONE_V1, &o->v1, sizeof(o->v1));
+    } else if (only(t, ORL_ST_FXX)) {
+        COPY_TONE(&o->v2, o->v2.st, t, t->st.b);
+        memcpy(o->v2.exp, t->exp, sizeof(t->exp));
+        o->v2.amp = t->amp;
+        err = write_checked(path, TONE_V2, &o->v2, sizeof(o->v2));
+    } else {
+        COPY_TONE(&o->v3, o->v3.st, t, t->st.b);
+        memcpy(o->v3.exp, t->exp, sizeof(t->exp));
+        o->v3.amp = t->amp;
+        err = write_checked(path, TONE_V3, &o->v3, sizeof(o->v3));
     }
-    if (only(t, ORL_ST_FXX)) {
-        COPY_TONE(&v2, v2.st, t, t->st.b);
-        memcpy(v2.exp, t->exp, sizeof(v2.exp));
-        v2.amp = t->amp;
-        return write_checked(path, TONE_V2, &v2, sizeof(v2));
+    free(o);
+    return err;
+}
+
+static bool read_old(const char *path, size_t size, tone_t *t)
+{
+    tone_old_t *o = heap_caps_malloc(sizeof(*o), MALLOC_CAP_SPIRAM);
+    bool ok = false;
+    if (o && size == sizeof(o->v1) && (ok = read_checked(path, TONE_V1, &o->v1, sizeof(o->v1)))) {
+        COPY_TONE(t, t->st.b, &o->v1, o->v1.st);
+    } else if (o && size == sizeof(o->v2) && (ok = read_checked(path, TONE_V2, &o->v2, sizeof(o->v2)))) {
+        COPY_TONE(t, t->st.b, &o->v2, o->v2.st);
+        memcpy(t->exp, o->v2.exp, sizeof(t->exp));
+        t->amp = o->v2.amp;
+    } else if (o && size == sizeof(o->v3) && (ok = read_checked(path, TONE_V3, &o->v3, sizeof(o->v3)))) {
+        COPY_TONE(t, t->st.b, &o->v3, o->v3.st);
+        memcpy(t->exp, o->v3.exp, sizeof(t->exp));
+        t->amp = o->v3.amp;
+    } else if (o && size != sizeof(o->v1) && size != sizeof(o->v2) && size != sizeof(o->v3)) {     // else it has been said
+        ESP_LOGE(TAG, "%s: %u bytes can't be read", path, (unsigned)size);
     }
-    return write_checked(path, TONE_MAGIC, t, sizeof(*t));
+    free(o);
+    return ok;
 }
 
 bool store_read_tone(const char *path, tone_t *t)
 {
     struct stat st;
-    if (stat(path, &st) == 0 && st.st_size == sizeof(head_t) + sizeof(tone_v1_t)) {
-        tone_v1_t v1;
-        if (!read_checked(path, TONE_V1, &v1, sizeof(v1))) return false;
-        COPY_TONE(t, t->st.b, &v1, v1.st);
-    } else if (stat(path, &st) == 0 && st.st_size == sizeof(head_t) + sizeof(tone_v2_t)) {
-        tone_v2_t v2;
-        if (!read_checked(path, TONE_V2, &v2, sizeof(v2))) return false;
-        COPY_TONE(t, t->st.b, &v2, v2.st);
-        memcpy(t->exp, v2.exp, sizeof(t->exp));
-        t->amp = v2.amp;
-    } else if (!read_checked(path, TONE_MAGIC, t, sizeof(*t))) {
-        return false;
-    }
+    if (stat(path, &st) != 0 || st.st_size <= (long)sizeof(head_t)) return false;
+    const size_t size = (size_t)st.st_size - sizeof(head_t);
+    if (size == sizeof(*t) ? !read_checked(path, TONE_MAGIC, t, sizeof(*t)) : !read_old(path, size, t)) return false;
     if (!TONE_BPM_OK(t->bpm_x10)) t->bpm_x10 = 0;
     for (int i = 0; i < EXP_PEDALS; i++) if (t->exp[i] >= EXP_JOBS) t->exp[i] = EXP_NOTHING;
     t->amp = t->amp == 1;
@@ -453,7 +483,7 @@ char *store_files_json(void)
 
 static esp_err_t write_starter_tones(void)      // made by tools/make_starter.py
 {
-    tone_t t;
+    static EXT_RAM_BSS_ATTR tone_t t;                             // too big for the stack; called once
     for (const uint8_t *p = starter_bin_start; p < starter_bin_end;) {
         uint8_t *data[ORL_KINDS] = { 0 };
         memset(&t, 0, sizeof(t));

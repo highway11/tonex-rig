@@ -15,6 +15,8 @@ CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y
 CONFIG_SPIRAM_RODATA=y
+# EXT_RAM_BSS_ATTR: working copies of whole sounds, which would crowd the internal memory WiFi and USB need
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 
 # Must stay off. In ESP-IDF 6.0.2 that path never resets bb_eof_count, so one missed interrupt leaves
 # the driver refilling the bounce buffer on display: a streak of old pixels every 10 lines, for good.

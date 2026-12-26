@@ -261,6 +261,12 @@ From the source only, and with the controller's code on the PC against a simulat
 from 697 (64, the default, is kept as 0), further settings from 711 (14 x 4, 0 = default). Sounds that use it are RLT3
 files, which a controller older than 3.20 can't read; others are written as RLT1 or RLT2 as before.
 
+**3.49, Dynamic EQ:** the bands are kept and sent, for each block. `orl_state_t` grew from 767 to 1151 bytes: 12 x 32 from
+767, as `0x57` takes them, all zeros = the pedal's usual ones. Sounds with bands of their own are RLT4 files, which a
+controller older than 3.49 can't read; others are written in the older forms as before. Live, `0x57 7F <32> <block>` changes
+RAM only and has no reply worth waiting for; to a slot it is followed by `0x4C`. Before 1.3.73 the message has no block and
+sets all of them, so the first one that is on decides. What each band does comes in the meters' last 40 bytes (4 x 10 blocks).
+
 **Found in the source, not heard:** `dsp_set_mtap` (`dsp.c`) keeps only `MTAP_FLAG_FREE` of the flags it gets, so the louder
 4-tap (`MTAP_FLAG_LOUD`) can't be switched on over SysEx. The OpenRig app already scales the tap levels for it, so a 4-tap
 delay edited in the app on 1.4.1 comes out about 10 dB quieter. The controller never sends that flag, and files made for

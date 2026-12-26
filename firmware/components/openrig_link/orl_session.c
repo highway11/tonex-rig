@@ -251,6 +251,14 @@ uint32_t orl_levels(uint32_t since, uint8_t out[ORL_METERS])
     return n;
 }
 
+bool orl_dyneq_live(int block, uint8_t out[4])
+{
+    xSemaphoreTake(s_mux, portMAX_DELAY);
+    const bool ok = s_st.link == ORL_READY && orl_dyneq_gain(&s_meters, block, out);
+    xSemaphoreGive(s_mux);
+    return ok;
+}
+
 // Keeps the pedal analysing `block`: asks when it is another block, and at least once a second.
 // False while there is no pedal. Call with s_mux held.
 static bool spectrum_of_locked(uint8_t block)
@@ -351,6 +359,13 @@ esp_err_t orl_live_eq_bands(const orl_state_t *s, uint8_t block)
 {
     uint8_t cmd, ack, p[ORL_MAX_TO_PEDAL];
     size_t n = orl_eq_bands_msg(s, ORL_PLAYING, block, &cmd, p, &ack);
+    return live(cmd, p, n);
+}
+
+esp_err_t orl_live_dyneq(const orl_state_t *s, uint8_t block, bool own)
+{
+    uint8_t cmd, ack, p[ORL_MAX_TO_PEDAL];
+    const size_t n = orl_dyneq_msg(s, ORL_PLAYING, block, own, &cmd, p, &ack);
     return live(cmd, p, n);
 }
 

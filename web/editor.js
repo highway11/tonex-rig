@@ -11,8 +11,8 @@ const OWN_CAT = [1, 2, 3, 0, 0, 4, 6, 9, 10, 8, 5, 7, 0, 0];        // what a bl
 const LIMIT = {6: 2, 8: 2, 9: 2, 10: 2, 11: 1, 14: 1};
 // How many of an effect the pedal runs in one sound: [how many, which models of the kind count together]
 const limitOf = (cat, m) => cat === 7 && m === 5 ? [2, x => x === 5] : cat === 12 && m < 2 ? [1, x => x < 2] : cat === 12 && m === 3 ? [2, x => x === 3]
-  : cat === 15 ? [m ? 2 : 1, x => x === m] : LIMIT[cat] ? [LIMIT[cat], () => true] : [99, () => true];
-const DYNEQ = 15 << 3;                       // Dynamic EQ: not offered, its bands aren't kept yet
+  : cat === 15 ? [m ? 2 : 99, x => x === m] : LIMIT[cat] ? [LIMIT[cat], () => true] : [99, () => true];
+const DYNEQ = 15 << 3;                       // the Dynamic EQ: dyneq.js
 const LANES = ['Before the split', 'Path A', 'Path B', 'After the split'];
 const SYNC = ['Set by hand', '1/4', 'Dotted 1/8', '1/8', '1/8 triplet', '1/2', '1/16'];
 let ed = null;
@@ -260,8 +260,8 @@ function typePicker(b) {
   }
   const cat = catOf(b, model), now = typeOf(cat, subOf(model));
   const kinds = select([...ed.amp ? [opt(0, 'Nothing')] : [], ...CATS.filter(c => !ed.amp || TONE_CATS.includes(c)).map(c => opt(c, EFFECTS[c][0]))], cat,
-    v => +v ? setType(b, v << 3 | (+v === 15 ? 1 : 0)) : change(() => blank(ed.st, b)), 'Kind of effect');
-  const models = select(EFFECTS[cat][1].map((m, i) => [typeOf(cat, i), m[0]]).filter(([v]) => v !== DYNEQ || now === DYNEQ)
+    v => +v ? setType(b, v << 3) : change(() => blank(ed.st, b)), 'Kind of effect');
+  const models = select(EFFECTS[cat][1].map((m, i) => [typeOf(cat, i), m[0]])
     .map(([v, name]) => opt(v, name + (isNew(v) && !has14() ? ' (needs OpenRig 1.6)' : v === TWIN && !hasTwin() ? ' (needs OpenRig 1.6.2)' : ''))),
     now, v => setType(b, +v), 'Type');
   return [h('div', {className: 'row'}, h('div', {className: 'grow'}, kinds), h('div', {className: 'grow'}, models)), ...favRow(b)];

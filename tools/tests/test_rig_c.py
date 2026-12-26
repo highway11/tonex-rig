@@ -21,7 +21,7 @@ from dev import tidy  # noqa: E402
 
 FW = ROOT / "firmware/components"
 U8 = ct.c_uint8
-STATE = 767                              # ORL_STATE_FULL
+STATE = 1151                             # ORL_STATE_FULL
 
 
 class State(ct.Structure):
@@ -74,11 +74,11 @@ def lib(tmp_path_factory):
     lib.tone_hash.restype = ct.c_uint64
     for f in ("orl_msg", "orl_state_msg", "orl_upload_begin", "orl_upload_chunk", "orl_upload_commit",
               "orl_clear_asset", "orl_asset_read_payload", "orl_reset_msg", "orl_clear_eq_cut", "orl_eq_cut_msg",
-              "orl_eq_bands_msg", "orl_fxx_msg"):
+              "orl_eq_bands_msg", "orl_fxx_msg", "orl_dyneq_msg"):
         getattr(lib, f).restype = ct.c_size_t
     for f in ("orl_parse_assets", "orl_parse_asset_read", "orl_allowed", "win_next", "orl_asset_ok",
               "tweak_put", "tone_ok", "orl_parse_params", "orl_parse_tuner", "master_eq_flat",
-              "orl_band_eq", "orl_eq_cut", "orl_is_eq", "orl_parse_fxx", "orl_parse_ping", "tone_new_fx", "tone_follows_tempo"):
+              "orl_band_eq", "orl_is_dyneq", "orl_dyneq_gain", "orl_eq_cut", "orl_is_eq", "orl_parse_fxx", "orl_parse_ping", "tone_new_fx", "tone_follows_tempo"):
         getattr(lib, f).restype = ct.c_bool
     lib.orl_category.restype = ct.c_uint8
     lib.jam_free.restype = ct.c_uint16
@@ -111,7 +111,7 @@ def body(st):
 
 def lib_body(st, duck=0, motion=0, rev=0):
     """The library's layout (orl_preset.h): 207 marks it, 266 and 267 are ducking and motion, 197 the
-    reverb extras. From 275 on, what each EQ has of its own (dev.tidy)."""
+    reverb extras. From 275 on, what each EQ has of its own, from 767 what each Dynamic EQ has (dev.tidy)."""
     b = bytearray(body(st)).ljust(STATE, b"\0")
     b[207], b[266], b[267], b[197] = 3, duck, motion, rev
     for i in range(0, 12 if st.has_extras else 0, 4):
@@ -121,6 +121,13 @@ def lib_body(st, duck=0, motion=0, rev=0):
     for i in range(st["eq_blocks"][0] if st.has_81 else 0):
         blk, *bands = st["eq_blocks"][1 + i * 33:34 + i * 33]
         b[275 + blk * 35:275 + blk * 35 + 32] = bytes(bands[:31] + [bands[31] | 64])
+    if st.has_73:
+        for i in range(st["dyneq_blocks"][0]):
+            blk, *bands = st["dyneq_blocks"][1 + i * 33:34 + i * 33]
+            if blk < 12:
+                b[767 + blk * 32:799 + blk * 32] = bytes(bands)
+    elif st.has_extras:                                          # one set for all of them
+        b[767:1151] = st["dyneq"] * 12
     return tidy(b)
 
 
@@ -805,12 +812,7 @@ def test_spectrum_loudness(lib):
 
 def extras_used(st):
     """ORL_EXTRA_* of a 1.3.68 state, worked out independently of the C code."""
-    x = 0
-    for b in range(14):
-        if b not in (3, 4, 12, 13) and st.block(b)[1] & 127 == 15 << 3:           # its other models came with 1.4.0
-            x |= 1
-    x |= 2 * bool(st["nam_cal"][0] & 0x3F)
-    return x                                  # ducking and motion are kept since 3.7, each EQ's cuts since 3.17
+    return 2 * bool(st["nam_cal"][0] & 0x3F)  # ducking and motion are kept since 3.7, each EQ's cuts since 3.17, Dynamic EQs since 3.49
 
 
 def test_68_layout_reads_into_the_library_layout(lib, presets):
@@ -820,7 +822,7 @@ def test_68_layout_reads_into_the_library_layout(lib, presets):
         st = rnd_state(r, base) if i else base
         x = st.with_extras()
         if i % 3 == 1:
-            x = x.replace(nam_cal=bytes(r.randrange(128) for _ in range(9)), dly_duck=bytes([r.randrange(2)]),
+            x = x.replace(dyneq=bytes(r.randrange(128) for _ in range(32)), nam_cal=bytes(r.randrange(128) for _ in range(9)), dly_duck=bytes([r.randrange(2)]),
                           eq_cuts=bytes(r.choice([[0x7F, 0, 127, 0], [r.randrange(12), 5, 6, 7]])[k] for k in range(4))
                           + bytes([0x7F, 0, 127, 0] * 2), frz_motion=bytes([r.randrange(3)]))
         reply = bytes(c.HEADER) + b"\x63" + b"".join(x[n] for n, _ in c._LAYOUT_68) + b"\xF7"
@@ -854,7 +856,7 @@ def test_68_reset_messages_match_an_empty_slot(lib, presets):
         assert lib.orl_allowed(m, len(m), 2, ct.c_uint32(1)) and not lib.orl_allowed(m, len(m), 2, ct.c_uint32(1 << 6))
     q = c.msg(0x5C, bytes([6]))
     assert lib.orl_allowed(q, len(q), 0, ct.c_uint32(0))
-    for bad in (c.msg(0x57, bytes(33)), c.msg(0x59, bytes(11)), c.msg(0x5B, bytes([6, 2, 0, 127])), c.msg(0x5C, bytes([6, 0]))):
+    for bad in (c.msg(0x57, bytes(32)), c.msg(0x59, bytes(11)), c.msg(0x5B, bytes([6, 2, 0, 127])), c.msg(0x5C, bytes([6, 0]))):
         assert not lib.orl_allowed(bad, len(bad), 2, ct.c_uint32(1))
 
 
@@ -931,20 +933,25 @@ def test_firmware_versions(lib):
 
 def test_meters_68(lib):
     class Meters(ct.Structure):
-        _fields_ = [("n", ct.c_uint32), ("v", U8 * 47 * 64)]
+        _fields_ = [("n", ct.c_uint32), ("v", U8 * 47 * 64), ("dyn", U8 * 40), ("has_dyn", ct.c_bool)]
     lib.orl_parse_meters.restype = ct.c_bool
     lib.orl_meters_since.argtypes = [ct.c_void_p, ct.c_uint32, ct.c_void_p]
     s, out = Meters(), (U8 * 47)()
+    gains = lambda b: list(d) if lib.orl_dyneq_gain(ct.byref(s), b, d) else None
+    d = (U8 * 4)()
     m = bytes([0xF0, 0x7D, 0x4E, 0x32, 0x42, 10, 20, *NO_COMP, 99, 99, 99, *range(30, 44), 3, 64, 62, 66, 64, 0xF7])
     assert len(m) == 60 and lib.orl_parse_meters(m, ct.c_size_t(60), ct.byref(s))
     lib.orl_meters_since(ct.byref(s), 0, out)
     assert list(out) == [10, 20, *range(30, 44), 3, *NO_COMP]
     assert not lib.orl_parse_meters(m[:58] + b"\xF7", ct.c_size_t(59), ct.byref(s))
-    m73 = m[:-1] + bytes([64] * 40) + b"\xF7"                  # 1.3.73: and four bands for each of 10 blocks
+    assert gains(0) is None
+    m73 = m[:-1] + bytes(range(60, 100)) + b"\xF7"                  # 1.3.73: and four bands for each of 10 blocks
     assert len(m73) == 100 and lib.orl_parse_meters(m73, ct.c_size_t(100), ct.byref(s)) and s.n == 2
     lib.orl_meters_since(ct.byref(s), 1, out)
     assert list(out) == [10, 20, *range(30, 44), 3, *NO_COMP]
     assert not lib.orl_parse_meters(m73[:-2] + b"\xF7", ct.c_size_t(99), ct.byref(s))
+    assert [gains(b) for b in (0, 2, 5, 11)] == [[60, 61, 62, 63], [68, 69, 70, 71], [72, 73, 74, 75], [96, 97, 98, 99]]
+    assert all(gains(b) is None for b in (-1, 3, 4, 12, 13))
     m144 = m73[:-1] + b"\x05\xF7"                             # 1.4.4: and the Level Trigger
     assert len(m144) == 101 and lib.orl_parse_meters(m144, ct.c_size_t(101), ct.byref(s)) and s.n == 3
     lib.orl_meters_since(ct.byref(s), 2, out)
@@ -962,13 +969,13 @@ def test_73_layout_reads_into_the_library_layout(lib, presets):
         x = st.with_extras().replace(dly_duck=bytes([r.randrange(128)]), frz_motion=bytes([r.randrange(128)]),
                                      nam_cal=bytes(r.randrange(128) if i % 2 else 0 for _ in range(9)))
         x = x.with_73().replace(rev_ext=bytes([r.randrange(16)]),
-                                dyneq_blocks=bytes([n]) + bytes(r.randrange(128) for _ in range(33 * n)))
+                                dyneq_blocks=bytes([n]) + b"".join(bytes([b]) + bytes(r.randrange(128) for _ in range(32)) for b in r.sample(range(14), n)))
         reply = bytes(c.HEADER) + b"\x63" + b"".join(x[k] for k, _ in c.layout(x)) + b"\xF7"
         assert len(reply) == 338 + 33 * n <= 668
         s, used = State(), ct.c_uint(99)
         assert lib.orl_parse_state(reply, len(reply), ct.byref(s), ct.byref(used)) == 1, i
         duck, motion, rev = x["dly_duck"][0], x["frz_motion"][0], x["rev_ext"][0]
-        assert bytes(s.b) == lib_body(st, duck, motion, rev), i
+        assert bytes(s.b) == lib_body(x, duck, motion, rev), i
         assert used.value == extras_used(x), i
         for k, (m, _) in enumerate(lib_messages(st, 4, duck, motion, rev)):
             cmd, p, a = out3()
@@ -977,6 +984,47 @@ def test_73_layout_reads_into_the_library_layout(lib, presets):
         for bad in (reply[:324 + 5] + bytes([n + 1]) + reply[325 + 5:],      # the count doesn't match the length
                     reply[:-1] + bytes(33) + b"\xF7" if n == 10 else reply[:-1] + b"\x00\xF7"):
             assert lib.orl_parse_state(bad, len(bad), ct.byref(s), None) == 2, i
+
+
+def test_dynamic_eqs(lib, presets):
+    """Each block's own bands: kept, sent, told apart in the key only, and made one set for an older pedal."""
+    usual = tuple(presets[0][0].with_extras()["dyneq"])
+    lib.orl_dyneq.restype = ct.POINTER(U8)
+    bands = lambda s, b: tuple(lib.orl_dyneq(ct.byref(s), b)[:32])
+    s, t = State(tuple(lib_body(presets[0][0]))), Tone()
+    for b in (0, 8, 10):
+        s.b[18 + b * 6:24 + b * 6] = [b != 0, 15 << 3, 127, 64, 64, 0]
+    assert [b for b in range(-1, 15) if lib.orl_is_dyneq(ct.byref(s), b)] == [0, 8, 10] and bands(s, 0) == usual
+    base, key = lib.tone_base(ct.byref(t), ct.byref(s)), lib.tone_key(ct.byref(t), ct.byref(s))
+    mine, off = bytes(range(40, 72)), bytes(32)
+    lib.orl_dyneq_set(ct.byref(s), 8, mine)
+    lib.orl_dyneq_set(ct.byref(s), 10, off)                      # all zeros is not the usual, though it is kept as nothing else
+    lib.orl_eq_tidy(ct.byref(s))
+    assert bands(s, 8) == tuple(mine) and bands(s, 10) == (1, *off[1:]) and bands(s, 0) == usual and not any(s.b[767:799])
+    assert lib.tone_ok(ct.byref(s)) and lib.tone_base(ct.byref(t), ct.byref(s)) == base and lib.tone_key(ct.byref(t), ct.byref(s)) != key
+    cmd, p, a = out3()
+    for slot, level in ((4, 2), (0x7F, 1)):
+        for own in (True, False):
+            n = lib.orl_dyneq_msg(ct.byref(s), slot, 8, own, ct.byref(cmd), p, ct.byref(a))
+            assert (cmd.value, a.value, bytes(p[:n])) == (0x57, 0x4C, bytes([slot]) + mine + bytes([8] if own else []))
+            m = c.msg(0x57, bytes(p[:n]))
+            assert lib.orl_allowed(m, len(m), level, ct.c_uint32(1)) and not lib.orl_allowed(m, len(m), level - 1, ct.c_uint32(1))
+        for bad in (bytes([slot]) + mine + b"\x03", bytes([slot]) + mine + b"\x0c", bytes([slot]) + mine + b"\x08\x00"):
+            m = c.msg(0x57, bad)
+            assert not lib.orl_allowed(m, len(m), 2, ct.c_uint32(1))
+    m = c.msg(0x57, bytes([4]) + mine + b"\x08")
+    assert not lib.orl_allowed(m, len(m), 2, ct.c_uint32(1 << 4))         # never the slot that sounds
+    old = State.from_buffer_copy(s)
+    lib.tone_dyneq_fit(ct.byref(old), True)
+    assert bytes(old) == bytes(s)
+    lib.tone_dyneq_fit(ct.byref(old), False)                     # the first in the chain that is on, not block 0
+    first = next(b for b in s.b[4:18] if b in (8, 10))
+    assert {bands(old, b) for b in (0, 8, 10)} == {bands(s, first)}
+    lib.orl_dyneq_set(ct.byref(s), 8, bytes(usual))
+    assert not any(s.b[767 + 8 * 32:799 + 8 * 32])
+    s.b[19 + 10 * 6] = 4 << 3                                    # another effect now: they go
+    lib.orl_eq_tidy(ct.byref(s))
+    assert not any(s.b[767:])
 
 
 # ---- firmware 1.3.81 (OpenRig v1.5.20-rc.1)
@@ -994,7 +1042,7 @@ def test_81_layout_reads_into_the_library_layout(lib, presets):
         bands = {b: bytes(r.randrange(128) for _ in range(31)) + b"\x47" for b in eqs}         # the pedal marks them as set
         if i % 3 == 0:                                        # all the same: nothing is lost
             bands = {b: bytes(st["eq_ext"]) for b in eqs}
-        x = x.replace(rev_ext=b"\x02", dyneq_blocks=bytes([dyn]) + bytes(r.randrange(128) for _ in range(33 * dyn)),
+        x = x.replace(rev_ext=b"\x02", dyneq_blocks=bytes([dyn]) + b"".join(bytes([b]) + bytes(r.randrange(128) for _ in range(32)) for b in r.sample(range(14), dyn)),
                       eq_blocks=bytes([len(eqs)]) + b"".join(bytes([b]) + bands[b] for b in eqs))
         reply = bytes(c.HEADER) + b"\x63" + b"".join(x[k] for k, _ in c.layout(x)) + b"\xF7"
         assert len(reply) == 339 + 33 * (dyn + len(eqs)) <= 669
@@ -1004,7 +1052,7 @@ def test_81_layout_reads_into_the_library_layout(lib, presets):
         assert bytes(s.b) == lib_body(x, 0, 0, 2) and used.value == extras_used(x), i
         assert all(bands_of(lib, s, b)[:31] == bands[b][:31] for b in eqs), i
         differ = len(set(bands.values())) > 1
-        assert any(s.b[275:]) == differ, i
+        assert any(s.b[275:767]) == differ, i
         kinds.add((min(len(eqs), 2), differ))
         at = 5 + 325 + 33 * dyn
         for bad in (reply[:at] + bytes([len(eqs) + 1]) + reply[at + 1:], reply[:-1] + b"\x00\xF7"):
@@ -1082,7 +1130,7 @@ def test_141_settings_reach_the_pedal_whole(lib, presets):
         want.b[:275] = list(lib_body(presets[0][0]))[:275]
         for b in range(14):
             want.b[19 + b * 6] = r.randrange(120 if b not in (3, 4, 12, 13) else 16)
-        want.b[695:] = few(72)
+        want.b[695:767] = few(72)
         lib.orl_eq_tidy(ct.byref(want))
         assert want.b[695] < 4 and want.b[696] < 2 and 64 not in want.b[697:711]
         reply = pedal(bytes(have), slot)
@@ -1108,7 +1156,7 @@ def test_141_settings_reach_the_pedal_whole(lib, presets):
                 have[2] = v[0]
         level = lambda x: 0 if x == 64 else x
         assert have[:3] == [want.b[695], 0, want.b[696]] and [level(x) for x in have[3:17]] == want.b[697:711] \
-            and have[17:] == want.b[711:], i
+            and have[17:] == want.b[711:767], i
         assert lib.orl_parse_fxx(pedal(bytes(have), slot), ct.c_size_t(81), slot, ct.byref(there), ct.byref(trig))
         cmd, p = U8(), (U8 * 320)()
         assert not any(lib.orl_fxx_msg(ct.byref(want), ct.byref(there), slot, k, ct.byref(cmd), p) for k in range(17))
@@ -1165,7 +1213,7 @@ def test_new_effects(lib, presets):
     assert not lib.tone_new_fx(3, 9) and not lib.tone_new_fx(12, 16)                             # amp and cab models
 
     x = put(b0=(13, 4), b5=(15, 1), b11=(7, 4))
-    x.b[695:] = [3, 1] + [80] * 14 + [5] * 56
+    x.b[695:767] = [3, 1] + [80] * 14 + [5] * 56
     new, old = State.from_buffer_copy(x), State.from_buffer_copy(x)
     lib.tone_fx_fit(ct.byref(new), True), lib.tone_fx_fit(ct.byref(old), False)
     assert bytes(new) == bytes(x)
@@ -1599,7 +1647,7 @@ class Board(ct.Structure):
     _fields_ = [("id", ct.c_uint16), ("name", ct.c_char * 24), ("amp", ct.c_uint16), ("sw", JamSwitch * 10), ("exp", JamExp * 2)]
 
 
-FAV_KINDS = [(3, 2), (13, 1), (2, 0), (5, 2), (6, 0), (6, 2), (7, 3), (7, 5), (8, 5), (8, 3), (9, 1), (9, 6), (9, 3), (10, 6), (10, 4), (10, 0), (4, 6), (15, 1), (12, 0)]
+FAV_KINDS = [(3, 2), (13, 1), (2, 0), (5, 2), (6, 0), (6, 2), (7, 3), (7, 5), (8, 5), (8, 3), (9, 1), (9, 6), (9, 3), (10, 6), (10, 4), (10, 0), (4, 6), (15, 1), (15, 0), (12, 0)]
 
 
 def test_jam_fill(lib, presets):
@@ -1806,7 +1854,7 @@ def test_favorite_from_a_sound(lib, presets):                    # what jam_put 
         if own == 35:
             f.own[:] = [r.randrange(128) for _ in range(31)] + [r.randrange(64) | 64] + [r.randrange(1, 60), 100, 64 | r.randrange(16)]
         elif own:
-            f.own[:21] = [r.randrange(128) for _ in range(21)]
+            f.own[:own] = [r.randrange(128) for _ in range(own)]
         block = r.choice(HOLDS)
         lib.jam_put(ct.byref(s), block, ct.byref(f), True)
         got = Fav()
@@ -1837,7 +1885,7 @@ def test_new_favorite(lib):
             assert f.model == (11 if (cat, sub) == (9, 8) else cat << 3 | sub)
             assert f.before == (cat in (2, 3, 5, 8, 11, 13, 14))
     assert made > 70
-    assert not any(lib.fav_start(ct.byref(Fav()), c, m) for c, m in ((0, 0), (1, 0), (15, 0), (32, 0), (9, 9)))
+    assert not any(lib.fav_start(ct.byref(Fav()), c, m) for c, m in ((0, 0), (1, 0), (32, 0), (9, 9)))
 
 
 class Ctl(ct.Structure):

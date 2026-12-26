@@ -101,6 +101,7 @@ The songs and sounds shown are examples.
 - Sound editor: effects and their settings, amps and cabs, drag to reorder the chain, one or two
   paths with pan and blend. You hear every change live. On a wide screen it uses a desktop layout like
   the OpenRig app's, with level meters on each block and a gain reduction meter on compressors.
+- Dynamic EQ: four bands that act only while their range is loud, on a curve that shows live what they do.
 - Level matching on a wide screen: audition either amp alone, compare left and right (peaks and loudness)
   with a one-click fix for the louder amp, and match every sound to a loudness target in LUFS.
 - Save an effect with its settings as a favorite, or a pair of amps as a preset, and load them into any sound.

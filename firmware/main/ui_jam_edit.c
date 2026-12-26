@@ -1,5 +1,6 @@
 // The pages of the touchscreen that change a jam board, its favourite effects and the amp presets. Everything is heard at
 // once. What a favourite or a preset has is only changed by Save; a board's switches and pedals are at once.
+#include "esp_attr.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -9,7 +10,7 @@ static enum { NO_PAGE, EFFECT, AMPS, AMP, PEDAL } s_page;
 static lv_obj_t *s_on;                   // the panel s_page belongs to
 static int s_sw, s_block, s_ped;         // what it shows
 static uint16_t s_fav;
-static stage_chain_t s_amps;             // screen task only
+static EXT_RAM_BSS_ATTR stage_chain_t s_amps;             // screen task only
 static fav_t s_f;                        // the favourite on the page
 static bool s_lit, s_changed;            // as drawn
 static lv_obj_t *s_value[2], *s_sub;
@@ -120,7 +121,7 @@ void page_switch(int n)
         page_job(n);
         return;
     }
-    static orl_state_t s_st;             // a screen task's stack is small
+    static EXT_RAM_BSS_ATTR orl_state_t s_st;             // a screen task's stack is small
     const uint8_t cat = fav_category(&s_f), type = orl_sub(s_f.model);
     char t[80];
     s_fav = s_f.id;
@@ -382,7 +383,7 @@ static jam_exp_t pedal_now(void)
 
 static const orl_state_t *state_of(const fav_t *f)
 {
-    static orl_state_t st;
+    static EXT_RAM_BSS_ATTR orl_state_t st;
     fav_state(&st, f);
     return &st;
 }

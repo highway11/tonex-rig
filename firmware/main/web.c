@@ -33,6 +33,7 @@ static const char *TAG = "web";
 extern const char page_start[] asm("_binary_index_html_start"), page_end[] asm("_binary_index_html_end");
 extern const char editor_start[] asm("_binary_editor_js_start"), editor_end[] asm("_binary_editor_js_end");
 extern const char desk_start[] asm("_binary_desk_js_start"), desk_end[] asm("_binary_desk_js_end");
+extern const char dyneq_start[] asm("_binary_dyneq_js_start"), dyneq_end[] asm("_binary_dyneq_js_end");
 extern const char extras_start[] asm("_binary_extras_js_start"), extras_end[] asm("_binary_extras_js_end");
 extern const char presets_start[] asm("_binary_presets_js_start"), presets_end[] asm("_binary_presets_js_end");
 extern const char jam_start[] asm("_binary_jam_js_start"), jam_end[] asm("_binary_jam_js_end");
@@ -140,6 +141,7 @@ static esp_err_t get_script(httpd_req_t *r)
     httpd_resp_set_hdr(r, "Cache-Control", "no-store");
     if (strcmp(r->uri, "/editor.js") == 0) return httpd_resp_send(r, editor_start, editor_end - editor_start);
     if (strcmp(r->uri, "/desk.js") == 0) return httpd_resp_send(r, desk_start, desk_end - desk_start);
+    if (strcmp(r->uri, "/dyneq.js") == 0) return httpd_resp_send(r, dyneq_start, dyneq_end - dyneq_start);
     if (strcmp(r->uri, "/extras.js") == 0) return httpd_resp_send(r, extras_start, extras_end - extras_start);
     if (strcmp(r->uri, "/presets.js") == 0) return httpd_resp_send(r, presets_start, presets_end - presets_start);
     if (strcmp(r->uri, "/jam.js") == 0) return httpd_resp_send(r, jam_start, jam_end - jam_start);
@@ -257,11 +259,12 @@ static esp_err_t post_trim(httpd_req_t *r)                // the guitar's level 
 
 // The page asks about 10 times a second while its meters show. With spec=<block>&ss=<number> it also gets the
 // loudness of that block's input and output (orl_loudness): "s": {"b": block, "n": newest, "e": [[in, out], ...]}
+// and with dyn=<block> what that Dynamic EQ does to its bands now, 64 + 2 x dB: "d": [four of them]
 static esp_err_t get_meters(httpd_req_t *r)
 {
     if (!allowed(r)) return ESP_FAIL;
     uint8_t v[ORL_METERS];
-    char since[16], out[128 + 4 * ORL_METERS + 14 * ORL_SPEC_KEPT];
+    char since[16], out[160 + 4 * ORL_METERS + 14 * ORL_SPEC_KEPT];
     const uint32_t n = orl_levels(query(r, "since", since, sizeof(since)) ? strtoul(since, NULL, 10) : UINT32_MAX, v);
     int len = snprintf(out, sizeof(out), "{\"n\":%lu,\"v\":[", (unsigned long)n);
     for (int i = 0; i < ORL_METERS; i++) len += snprintf(out + len, sizeof(out) - len, "%s%d", i ? "," : "", v[i]);
@@ -275,6 +278,8 @@ static esp_err_t get_meters(httpd_req_t *r)
         for (int i = 0; i < frames; i++) len += snprintf(out + len, sizeof(out) - len, "%s[%d,%d]", i ? "," : "", e[i][0], e[i][1]);
         len += snprintf(out + len, sizeof(out) - len, "]}");
     }
+    uint8_t d[4];
+    if (orl_dyneq_live(query_int(r, "dyn", -1), d)) len += snprintf(out + len, sizeof(out) - len, ",\"d\":[%d,%d,%d,%d]", d[0], d[1], d[2], d[3]);
     snprintf(out + len, sizeof(out) - len, "}");
     return send_json(r, strdup(out));
 }
@@ -656,6 +661,7 @@ void web_start(void)
         { .uri = "/", .method = HTTP_GET, .handler = get_page },
         { .uri = "/editor.js", .method = HTTP_GET, .handler = get_script },
         { .uri = "/desk.js", .method = HTTP_GET, .handler = get_script },
+        { .uri = "/dyneq.js", .method = HTTP_GET, .handler = get_script },
         { .uri = "/extras.js", .method = HTTP_GET, .handler = get_script },
         { .uri = "/effects.js", .method = HTTP_GET, .handler = get_script },
         { .uri = "/import.js", .method = HTTP_GET, .handler = get_script },

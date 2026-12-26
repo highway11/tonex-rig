@@ -170,7 +170,7 @@ void tone_fx_fit(orl_state_t *st, bool new_fx)
         uint8_t *fx = orl_fx(st, b);
         if (tone_new_fx(b, fx[1])) memcpy(fx, (const uint8_t[]){ 0, FX_EQ << 3, 64, 64, 64, 42 }, 6);
     }
-    memset(st->b + ORL_ST_FXX, 0, ORL_STATE_FULL - ORL_ST_FXX);
+    memset(st->b + ORL_ST_FXX, 0, ORL_ST_DYNEQ - ORL_ST_FXX);
 }
 
 void tone_twin_fit(orl_state_t *st, bool twin)
@@ -208,6 +208,16 @@ void tone_eq_fit(orl_state_t *st, eq_own_t own)
         if (own < EQ_OWN_BANDS) orl_eq_set_bands(st, b, NULL);
         if (orl_eq_cut(st, b, cut) && (own < EQ_OWN_CUTS || ++cuts > ORL_CUTS_MAX)) orl_eq_set_cut(st, b, NULL);
     }
+}
+
+void tone_dyneq_fit(orl_state_t *st, bool own)
+{
+    int first = -1;
+    for (int i = 0; i < ORL_BLOCKS && !own; i++) {
+        const int b = st->b[ORL_ST_ORDER + i];
+        if (orl_is_dyneq(st, b) && (first < 0 || (orl_fx(st, b)[0] && !orl_fx(st, first)[0]))) first = b;
+    }
+    for (int b = 0; b < ORL_EQ_BLOCKS && first >= 0; b++) if (orl_is_dyneq(st, b)) orl_dyneq_set(st, b, orl_dyneq(st, first));
 }
 
 int tone_master_eq(orl_state_t *st, const master_eq_t *eq, uint16_t keep, eq_own_t own)
@@ -318,22 +328,23 @@ static uint64_t hash_if_set(uint64_t h, const uint8_t *d, size_t n)
     return h;
 }
 
-uint64_t tone_key(const tone_t *t, const orl_state_t *s)
+static uint64_t key_of(const tone_t *t, const uint8_t *b, bool all)      // all: with what is after ORL_STATE_LEN
 {
     // Skip the slot number, "capture loaded" flags and the pedal's BPM: they are not the sound.
-    uint64_t h = tone_hash(TONE_HASH_START, s->b + ORL_ST_ORDER, 125 - ORL_ST_ORDER);
-    h = tone_hash(h, s->b + ORL_ST_MICS, 197 - ORL_ST_MICS);
-    h = tone_hash(h, s->b + ORL_ST_KNOB_MAIN, 9);
-    h = tone_hash(h, s->b + ORL_ST_MTAP, ORL_ST_DUCK - ORL_ST_MTAP);
-    const uint8_t mark = s->b[ORL_ST_LIB_MARK];            // 2: 3.7's layout, ORL_LIB_MARK: 3.9's (orl_lib_layout)
+    uint64_t h = tone_hash(TONE_HASH_START, b + ORL_ST_ORDER, 125 - ORL_ST_ORDER);
+    h = tone_hash(h, b + ORL_ST_MICS, 197 - ORL_ST_MICS);
+    h = tone_hash(h, b + ORL_ST_KNOB_MAIN, 9);
+    h = tone_hash(h, b + ORL_ST_MTAP, ORL_ST_DUCK - ORL_ST_MTAP);
+    const uint8_t mark = b[ORL_ST_LIB_MARK];            // 2: 3.7's layout, ORL_LIB_MARK: 3.9's (orl_lib_layout)
     const bool marked = mark == 2 || mark == ORL_LIB_MARK;
-    const uint8_t later[2] = { marked ? s->b[ORL_ST_DUCK] : 0, marked ? s->b[ORL_ST_MOTION] : 0 };
+    const uint8_t later[2] = { marked ? b[ORL_ST_DUCK] : 0, marked ? b[ORL_ST_MOTION] : 0 };
     h = tone_hash(h, later, 2);
-    const uint8_t rev = mark == ORL_LIB_MARK ? s->b[ORL_ST_REV_EXT] & 0x0F : 0;
+    const uint8_t rev = mark == ORL_LIB_MARK ? b[ORL_ST_REV_EXT] & 0x0F : 0;
     if (rev) h = tone_hash(h, &rev, 1);                  // only when set: keys from before 3.9 stay
-    h = tone_hash(h, s->b + ORL_ST_SCALARS, 7);
-    h = hash_if_set(h, s->b + ORL_ST_EQ_OWN, ORL_ST_FXX - ORL_ST_EQ_OWN);            // likewise: from before 3.17
-    h = hash_if_set(h, s->b + ORL_ST_FXX, ORL_STATE_FULL - ORL_ST_FXX);              // and 3.20
+    h = tone_hash(h, b + ORL_ST_SCALARS, 7);
+    if (all) h = hash_if_set(h, b + ORL_ST_EQ_OWN, ORL_ST_FXX - ORL_ST_EQ_OWN);            // likewise: from before 3.17
+    if (all) h = hash_if_set(h, b + ORL_ST_FXX, ORL_ST_DYNEQ - ORL_ST_FXX);                // and 3.20
+    if (all) h = hash_if_set(h, b + ORL_ST_DYNEQ, ORL_STATE_FULL - ORL_ST_DYNEQ);          // and 3.49
     for (int k = 0; k < ORL_KINDS; k++) {
         uint64_t a = t->asset[k].a.present ? t->asset[k].hash : 0;
         h = tone_hash(h, &a, sizeof(a));
@@ -341,25 +352,27 @@ uint64_t tone_key(const tone_t *t, const orl_state_t *s)
     return h ? h : 1;
 }
 
+uint64_t tone_key(const tone_t *t, const orl_state_t *s) { return key_of(t, s->b, true); }
+
 uint64_t tone_base(const tone_t *t, const orl_state_t *s)
 {
-    orl_state_t x = *s;
+    uint8_t x[ORL_STATE_LEN];                            // not what comes after: each block's own is changed live
+    memcpy(x, s->b, sizeof(x));
     for (int b = 0; b < ORL_BLOCKS; b++) {
-        uint8_t *fx = orl_fx(&x, b);
+        uint8_t *fx = x + ORL_ST_FX + b * 6;
         fx[0] = 0;
         memset(fx + 2, 0, 4);
     }
-    memset(x.b + ORL_ST_SCALARS, 0, 4);                  // copies of block settings
-    memset(x.b + ORL_ST_SPLIT + 2, 0, 5);                // crossover, levels, pans; not 7, the phase
-    x.b[ORL_ST_SPLIT + 8] = 0;                           // blend
-    memset(x.b + ORL_ST_EQ_EXT, 0, 32);                  // the preset's own messages (orl_live_settings)
-    memset(x.b + ORL_ST_EQ_CUT, 0, 2);
-    memset(x.b + ORL_ST_EQ_OWN, 0, ORL_STATE_FULL - ORL_ST_EQ_OWN);      // and what 1.4.0 added
-    memset(x.b + ORL_ST_FX_TONE, 0, 5);
-    memset(x.b + ORL_ST_MTAP, 0, 44);
-    memset(x.b + ORL_ST_TEMPO_DIV, 0, ORL_BLOCKS);       // orl_live_div
-    x.b[ORL_ST_DUCK] = x.b[ORL_ST_MOTION] = x.b[ORL_ST_REV_EXT] = 0;
-    return tone_key(t, &x);
+    memset(x + ORL_ST_SCALARS, 0, 4);                  // copies of block settings
+    memset(x + ORL_ST_SPLIT + 2, 0, 5);                // crossover, levels, pans; not 7, the phase
+    x[ORL_ST_SPLIT + 8] = 0;                           // blend
+    memset(x + ORL_ST_EQ_EXT, 0, 32);                  // the preset's own messages (orl_live_settings)
+    memset(x + ORL_ST_EQ_CUT, 0, 2);
+    memset(x + ORL_ST_FX_TONE, 0, 5);
+    memset(x + ORL_ST_MTAP, 0, 44);
+    memset(x + ORL_ST_TEMPO_DIV, 0, ORL_BLOCKS);       // orl_live_div
+    x[ORL_ST_DUCK] = x[ORL_ST_MOTION] = x[ORL_ST_REV_EXT] = 0;
+    return key_of(t, x, false);
 }
 
 // ---- expression pedals

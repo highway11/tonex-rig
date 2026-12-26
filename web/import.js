@@ -213,6 +213,12 @@ function presetState(p, globalKnobs) {       // the bytes of orl_preset.h, in th
   put(127, mics.flat());
   put(AT.eqExt, p.eq_ext ? eqBytes(p.eq_ext) : eqStart('g10'));
   for (const b of EQ_SLOTS) if (p.eq_ext?.blocks?.[b]) put(AT.eqOwn + b * EQ_OWN, eqBytes(p.eq_ext.blocks[b]));
+  // Each Dynamic EQ's bands (OpenRig 1.5.15, pedal firmware 1.3.73 on), else the preset's one set for all of them
+  const DYN = ['freq_cc', 'q_cc', 'gain_cc', 'range_cc', 'thr_cc', 'att_cc', 'rel_cc', 'flags'];
+  for (const b of EQ_SLOTS) {
+    const d = p.dyneq?.blocks?.[b] || p.dyneq;
+    if (dynEq(st, b) && d?.bands?.length === 4) put(AT.dyn + b * 32, d.bands.flatMap(x => DYN.map(k => x[k])));
+  }
   for (const c of p.eq_cut_ext?.entries || []) {
     if (c && c.blk !== 5 && EQ_SLOTS.includes(c.blk)) put(AT.eqOwn + c.blk * EQ_OWN + 32, [c.lo_cc, c.hi_cc, c.lo_slope & 3 | (c.hi_slope & 3) << 2 | CUT_SET]);
   }
@@ -251,7 +257,6 @@ function presetState(p, globalKnobs) {       // the bytes of orl_preset.h, in th
 // OpenRig 1.5 (pedal firmware 1.3.61 on) settings the library doesn't keep yet: copied without them.
 function newerSettings(p) {
   const out = [], plain = m => m === undefined || m === null || m === 0 || m === 'Raw';
-  if (p.fx.some((f, b) => ![3, 4, 12, 13].includes(b) && (num7(f.model) & 127) === DYNEQ)) out.push('Dynamic EQ');
   if (p.nam_cal?.units?.some(u => u && (u.in_cal_on || !plain(u.out_mode)))) out.push('NAM calibration');
   return out;
 }

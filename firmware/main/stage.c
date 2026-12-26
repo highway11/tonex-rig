@@ -7,6 +7,7 @@
 
 #include "board.h"
 #include "cJSON.h"
+#include "esp_attr.h"
 #include "esp_check.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -87,6 +88,7 @@ static struct { bool ours; uint8_t v; uint32_t epoch; } s_trim;          // like
 static struct { bool ours, on; uint8_t ceiling; } s_limiter;     // ours: set here; until then the pedal's own stays
 static bool s_master_on = true;         // off: plays as if flat, the settings kept to compare
 static eq_own_t s_eq_own = EQ_OWN_CUTS; // what the pedal keeps for each EQ block
+static bool s_dyn_own = true;            // its firmware keeps bands for each Dynamic EQ (1.3.73), not one set for all
 static bool s_new_fx = true;            // it has 1.4.0's effects and settings
 static bool s_loud_taps = true;         // and plays 4-tap delays on the louder scale (1.4.2)
 static bool s_twin = true;              // and has the Twin Echo
@@ -95,7 +97,7 @@ static bool s_twin = true;              // and has the Twin Echo
 // solo: 1 or 2 = only path A or B is heard, in the centre (the page's audition). Only what plays has it:
 // t, what is kept and shown again, keeps the mixer as it is.
 // own: opened by itself, not from a song part, so it is heard at its own tempo if it has one.
-static struct { bool open, heard, own; uint8_t solo; tone_t t; } s_edit;
+static EXT_RAM_BSS_ATTR struct { bool open, heard, own; uint8_t solo; tone_t t; } s_edit;
 static int s_eq_block = -1;              // where the master EQ sits in the part playing
 
 // Jam mode. While on it plays instead of the song, which stays where it is.
@@ -247,6 +249,7 @@ static const tone_t *resolve(const song_t *s, int part, bool current, orl_state_
         tone_twin_fit(out, s_twin);
         tone_taps_fit(out, s_loud_taps);
         tone_eq_fit(out, s_eq_own);
+        tone_dyneq_fit(out, s_dyn_own);
         master_eq_t off;
         const int eq = tone_master_eq(out, master_playing(&off), switched(s), s_eq_own);
         if (current && part == s_part) s_eq_block = eq;
@@ -290,6 +293,19 @@ static void sync_eqs(const orl_state_t *want)
     take(want, ORL_ST_EQ_OWN, ORL_ST_FXX - ORL_ST_EQ_OWN);
 }
 
+// The Dynamic EQs' bands. The pedal keeps a block's while it plays another effect, so s_programmed does too: what
+// is noted there for a block that is no Dynamic EQ now is what it will have when it becomes one again.
+static void sync_dyneqs(const orl_state_t *want)
+{
+    if (s_eq_own == EQ_SHARED) return;                       // 1.3.60 has no Dynamic EQ
+    for (uint8_t b = 0; b < ORL_EQ_BLOCKS; b++) {
+        const uint8_t *bands = orl_dyneq(want, b);
+        if (!orl_is_dyneq(want, b) || memcmp(orl_dyneq(&s_programmed, b), bands, ORL_DYNEQ_LEN) == 0) continue;
+        orl_live_dyneq(want, b, s_dyn_own);
+        for (uint8_t o = 0; o < ORL_EQ_BLOCKS; o++) if (o == b || !s_dyn_own) orl_dyneq_set(&s_programmed, o, bands);
+    }
+}
+
 // The tempo for the pedal's beat clock. Before the sound that needs it, which may come from a slot loaded for this tempo.
 static void tell_tempo(void)
 {
@@ -331,8 +347,8 @@ static void exp_follow(bool now)
     }
     sent = t;
     if (jam_now() && s_new_fx) {                         // the further settings and output levels, which only a board moves
-        static orl_state_t want;                         // only used locked
-        const size_t tail = ORL_STATE_FULL - ORL_ST_OUT_VOL;
+        static EXT_RAM_BSS_ATTR orl_state_t want;                         // only used locked
+        const size_t tail = ORL_ST_DYNEQ - ORL_ST_OUT_VOL;
         want = s_live;
         memcpy(want.b + ORL_ST_OUT_VOL, s_programmed.b + ORL_ST_OUT_VOL, tail);
         for (int b = 0; b < ORL_BLOCKS; b++) {
@@ -390,6 +406,7 @@ static void sync_live(const orl_state_t *want)
 {
     // Settings of the whole preset, one message each (orl_state_msg)
     sync_eqs(want);
+    sync_dyneqs(want);
     if (take(want, ORL_ST_FX_TONE, 5) | take(want, ORL_ST_LIB_MARK, 1) | take(want, ORL_ST_DUCK, 2) |
         take(want, ORL_ST_REV_EXT, 1)) orl_live_settings(want, 3);
     if (take(want, ORL_ST_MTAP, 44)) {
@@ -398,7 +415,7 @@ static void sync_live(const orl_state_t *want)
     }
     if (s_new_fx) {
         orl_live_fxx(want, &s_programmed);
-        take(want, ORL_ST_FXX, ORL_STATE_FULL - ORL_ST_FXX);
+        take(want, ORL_ST_FXX, ORL_ST_DYNEQ - ORL_ST_FXX);
     }
     for (int b = 0; b < ORL_BLOCKS; b++) {
         const uint8_t *w = orl_fx_c(want, b);
@@ -468,7 +485,7 @@ static void play(int part)
     s_part = part;
     tell_tempo();
 
-    orl_state_t st;
+    static EXT_RAM_BSS_ATTR orl_state_t st;               // locked, and big for the stack
     const tone_t *t = resolve(s, part, true, &st);
     if (!t) return;
     exp_use(t);
@@ -494,7 +511,7 @@ static void play(int part)
 static void update_live(void)
 {
     const song_t *s = stage_song();
-    orl_state_t st;
+    static EXT_RAM_BSS_ATTR orl_state_t st;               // locked, and big for the stack
     s_load_after = esp_timer_get_time() + SETTLE_US;
     if (jam_now()) {
         jam_play();
@@ -845,6 +862,7 @@ static uint16_t jam_build(const tone_t *t, jam_in_t in[ORL_BLOCKS], orl_state_t 
     tone_twin_fit(st, s_twin);
     tone_taps_fit(st, s_loud_taps);
     tone_eq_fit(st, s_eq_own);
+    tone_dyneq_fit(st, s_dyn_own);
     tone_knobs_out(st);
     return lost;
 }
@@ -858,7 +876,7 @@ static void jam_measure(void)            // the CPU, from now on
 
 static void jam_sync(const tone_t *t)    // these are the amps that sound
 {
-    orl_state_t st;
+    static EXT_RAM_BSS_ATTR orl_state_t st;               // locked, and big for the stack
     const uint16_t lost = jam_build(t, s_jam.in, &st, &s_eq_block, &s_jam.free);
     const fav_t *f = fav_of(lost);
     if (f) NOTE("No room for %s beside these amps", f->name);
@@ -1167,7 +1185,7 @@ static const char *after_colon(const char *name)          // "Amp 1: Twin" -> "T
 
 void stage_jam_chain(stage_jam_chain_t *o)
 {
-    static orl_state_t st;                               // these two only used locked
+    static EXT_RAM_BSS_ATTR orl_state_t st;                               // these two only used locked
     static chain_t chain[CHAIN_MAX];
     memset(o, 0, sizeof(*o));
     lock();
@@ -1342,7 +1360,7 @@ void stage_tweak(int block, int field, uint8_t value)
 {
     lock();
     const song_t *s = stage_song();
-    orl_state_t st;
+    static EXT_RAM_BSS_ATTR orl_state_t st;               // locked, and big for the stack
     if (s_edit.heard) NOTE("%s is open on the web page: change it there", s_edit.t.name);
     const bool ours = s && !s_edit.heard && !s_jam.on && (s_tw_song == 0 || (s_tw_song == s->id && s_tw_part == s_part));
     if (ours && block >= 0 && block <= TWEAK_MIX && tweaked(s, s_part, &st)) {
@@ -1769,7 +1787,7 @@ esp_err_t stage_jam_amps_keep(const char *name)
     tone_t *t = (tone_t *)jam_amp(0), *to = t;
     if (t && (name || t->amp)) {
         const bool plays = s_jam.heard == t->id && s_jam.key == jam_key(t);
-        static orl_state_t st;                           // only used locked: this comes from deep in the keyboard's events
+        static EXT_RAM_BSS_ATTR orl_state_t st;                           // only used locked: this comes from deep in the keyboard's events
         st = t->st;
         jam_amps(&st);
         amps_try(t, &st);
@@ -1800,7 +1818,7 @@ esp_err_t stage_jam_amps_keep(const char *name)
 
 static void jam_sound(const tone_t *t, orl_state_t *st)  // what plays, before the tempo is worked in and without the master EQ
 {
-    static orl_state_t heard;                            // only used locked: this comes from deep in the keyboard's events
+    static EXT_RAM_BSS_ATTR orl_state_t heard;                            // only used locked: this comes from deep in the keyboard's events
     const fav_t *fav[JAM_SWITCHES];
     const int n = jam_favs(fav);
     const tone_tempo_t tempo = { s_bpm, 0, s_tapped, s_clocked };
@@ -1831,7 +1849,7 @@ static void jam_sound(const tone_t *t, orl_state_t *st)  // what plays, before t
 
 esp_err_t stage_jam_sound_keep(const char *name)
 {
-    static orl_state_t st;                               // likewise
+    static EXT_RAM_BSS_ATTR orl_state_t st;                               // likewise
     esp_err_t err = ESP_ERR_INVALID_STATE;
     tone_t *to;
     lock();
@@ -2089,7 +2107,7 @@ void stage_play(int set, int pos, int part)
 
 static cJSON *sound_json(const tone_t *t)
 {
-    char hex[ORL_STATE_FULL * 2 + 1];
+    static EXT_RAM_BSS_ATTR char hex[ORL_STATE_FULL * 2 + 1];             // only used locked
     for (int i = 0; i < ORL_STATE_FULL; i++) snprintf(hex + i * 2, 3, "%02x", t->st.b[i]);
     cJSON *o = cJSON_CreateObject();
     cJSON_AddStringToObject(o, "st", hex);
@@ -2140,8 +2158,8 @@ static bool sound_from(const cJSON *j, tone_t *t)        // locked
     const char *hex = cJSON_GetStringValue(cJSON_GetObjectItem(j, "st"));
     const cJSON *a = cJSON_GetObjectItem(j, "a");
     const size_t n = hex ? strlen(hex) : 0;
-    // A page from before 3.17 sends the first part only, one from before 3.20 not the last
-    if ((n != ORL_STATE_LEN * 2 && n != ORL_ST_FXX * 2 && n != ORL_STATE_FULL * 2) || strspn(hex, "0123456789abcdef") != n) return false;
+    // A page from before 3.17 sends the first part only, those from before 3.20 and 3.49 a little more each
+    if ((n != ORL_STATE_LEN * 2 && n != ORL_ST_FXX * 2 && n != ORL_ST_DYNEQ * 2 && n != ORL_STATE_FULL * 2) || strspn(hex, "0123456789abcdef") != n) return false;
     memset(&t->st, 0, sizeof(t->st));
     for (size_t i = 0; i < n / 2; i++) {
         const char two[3] = { hex[i * 2], hex[i * 2 + 1], 0 };
@@ -2165,7 +2183,7 @@ static bool sound_from(const cJSON *j, tone_t *t)        // locked
 esp_err_t stage_edit_set(const char *json)
 {
     esp_err_t err = ESP_ERR_INVALID_ARG;
-    static tone_t t;                                     // only used locked
+    static EXT_RAM_BSS_ATTR tone_t t;                                     // only used locked
     cJSON *j = cJSON_Parse(json);
     const int id = cJSON_IsNumber(cJSON_GetObjectItem(j, "id")) ? cJSON_GetObjectItem(j, "id")->valueint : 0;
     lock();
@@ -2256,7 +2274,7 @@ bool stage_saved(void)
 esp_err_t stage_tone_put(const char *json, uint16_t *id)
 {
     esp_err_t err = ESP_ERR_INVALID_ARG;
-    static tone_t t;                                     // only used locked
+    static EXT_RAM_BSS_ATTR tone_t t;                                     // only used locked
     cJSON *j = cJSON_Parse(json);
     const char *name = cJSON_GetStringValue(cJSON_GetObjectItem(j, "name"));
     lock();
@@ -2721,6 +2739,7 @@ static esp_err_t look_at_pedal(void)
     s_pedal_bpm = -1;
     s_one = false;
     s_ones.n = 0;
+    s_dyn_own = orl_fw(fw) >= ORL_FW_73;
     s_eq_own = orl_fw(fw) >= ORL_FW_81 ? EQ_OWN_BANDS : orl_fw(fw) >= ORL_FW_68 ? EQ_OWN_CUTS : EQ_SHARED;
     unlock();
     ESP_RETURN_ON_ERROR(orl_request(ORL_READ, 0x2A, NULL, 0, ORL_RX_PRESETS, -1, 0, reply, NULL), TAG, "names");
@@ -2827,7 +2846,7 @@ static void copy_presets(void)
 
 static void save_tones(void)             // those changed with "everywhere"
 {
-    static tone_t t;
+    static EXT_RAM_BSS_ATTR tone_t t;
     for (int i = 0; i < MAX_TONES; i++) {
         lock();
         const bool due = i < lib.tones && s_tone_dirty[i];

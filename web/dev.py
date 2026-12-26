@@ -58,15 +58,15 @@ def reset():                                              # captures: hash, name
     S.update(rev=1, temp=0, tones=tones, lib=json.loads((LIB / "starter.json").read_text(encoding="utf-8")), set=0, pos=0, jam=None,
              part=0, build="aaaaaaaa", restored={}, trial=0, away=0, home="", bad_update=False, captures=captures, edit=None, sent=0, data={},
              eq=MASTER_FLAT, eq_on=True, late=50, limiter=[0, 117], trim=64, eq_block=10, fits=True, levels=None, asked=0, spectrum=None, spec_block=-1, tempo=None, pedal="1.3.73", twin=False,
-             volume=64, loud=None, loud_asked=[], loud_n=0, loud_every=None, loud_t=0,
+             volume=64, dyn=None, loud=None, loud_asked=[], loud_n=0, loud_every=None, loud_t=0,
              pfw={"file": None, "auto": False, "state": "idle", "progress": 0, "why": "", "running": "", "installed": True,
                   "loader": False}, pfw_fail=False, restart_cleared=False)
 
 
 def tidy(st):
     """orl_eq_tidy, as orl_lib_layout ends: a sound of the library with what each EQ has of its own and
-    what pedal firmware 1.4.0 added (767 bytes)."""
-    st = bytearray(st.ljust(767, b"\0"))
+    what pedal firmware 1.4.0 added (767 bytes) and each Dynamic EQ's own bands (1151)."""
+    st = bytearray(st.ljust(1151, b"\0"))
     cat = lambda b: -1 if b in (3, 4, 12, 13) else st[19 + b * 6] >> 3 & 15 or (4 if b == 5 else 0)
     bands = lambda b: cat(b) == 4 and st[19 + b * 6] & 7 >= 4
     own = lambda b: slice(275 + b * 35, 275 + b * 35 + 32)
@@ -87,7 +87,14 @@ def tidy(st):
         st[711 + b * 4 + used:715 + b * 4] = bytes(4 - used)
         if st[19 + b * 6] == 11 and OWN_CAT[b]:             # the Twin Echo's first is a Kill Dry of its own
             st[711 + b * 4] = 0
+    for b in range(12):
+        at = slice(767 + b * 32, 799 + b * 32)
+        if cat(b) != 15 or st[19 + b * 6] & 7 or st[at] == DYNEQ_USUAL:
+            st[at] = bytes(32)
     return bytes(st)
+
+
+DYNEQ_USUAL = bytes([31, 36, 64, 48, 97, 50, 61, 29, 65, 91, 64, 53, 70, 60, 49, 20, 98, 52, 64, 51, 78, 33, 44, 12, 46, 43, 64, 53, 80, 55, 57, 28])
 
 
 OWN_CAT = [1, 2, 3, 0, 0, 4, 6, 9, 10, 8, 5, 7, 0, 0]
@@ -142,7 +149,7 @@ class Handler(BaseHTTPRequestHandler):
         path = u.path.removeprefix("/api/")
         if u.path == "/":
             return self.reply((ROOT / "web/index.html").read_bytes(), kind="text/html; charset=utf-8")
-        if u.path in ("/editor.js", "/extras.js", "/effects.js", "/import.js", "/desk.js", "/presets.js", "/jam.js"):
+        if u.path in ("/editor.js", "/extras.js", "/dyneq.js", "/effects.js", "/import.js", "/desk.js", "/presets.js", "/jam.js"):
             return self.reply((ROOT / "web" / u.path[1:]).read_bytes(), kind="text/javascript; charset=utf-8")
         if path == "pair":
             return self.reply(KEY, kind="text/plain") if body == b"123456" else self.fail(403, "no")
@@ -200,7 +207,7 @@ class Handler(BaseHTTPRequestHandler):
     @staticmethod
     def fav_ok(f):                                          # rig_jam.c
         cat = 9 if f["m"] == 11 else f["m"] >> 3
-        own = 35 if cat == 4 else 21 if f["m"] == 9 << 3 | 6 else 0
+        own = 35 if cat == 4 else 32 if f["m"] == 15 << 3 else 21 if f["m"] == 9 << 3 | 6 else 0
         vals = f.get("p", []) + f.get("ext", []) + f.get("own", [])
         return f["id"] > 0 and 0 < len(f["name"]) < 24 and 2 <= cat <= 15 and all(0 <= x < 128 for x in vals) and len(f.get("own", [])) in (0, own) \
             and f.get("vol", 0) < 128 and f.get("div", 0) < 7
@@ -240,6 +247,8 @@ class Handler(BaseHTTPRequestHandler):
         gain = int(64 + 2 * (6 * lift - 12 * strum ** 2)) if strum > 0 else 64
         levels += [gain] * 10 + levels[:10] + [max(0, x - 8) for x in levels[:10]]
         out = {"n": int(t * 25), "v": S["levels"] or levels}
+        if S["dyn"] is not None and int(q.get("dyn", -1)) in S["dyn"]:       # what that Dynamic EQ does to its bands
+            out["d"] = S["dyn"][int(q["dyn"])]
         if "spec" in q:                                     # orl_loudness: two frames each time, of block `spec`
             b = int(q["spec"])
             S["loud_asked"].append(b)
@@ -337,7 +346,7 @@ class Handler(BaseHTTPRequestHandler):
         st, a = bytes.fromhex(e["st"]), e["a"]
         fx = [((m >> 3 & 15) or OWN_CAT[b], m & 7) for b, m in enumerate(st[19:19 + 84:6]) if OWN_CAT[b]]
         cats = [c for c, _ in fx]
-        return len(st) in (275, 695, 767) and len(a) == 4 and a[0] and max(st) < 128 and sorted(st[4:18]) == list(range(14)) \
+        return len(st) in (275, 695, 767, 1151) and len(a) == 4 and a[0] and max(st) < 128 and sorted(st[4:18]) == list(range(14)) \
             and all(cats.count(c) <= 2 for c in (6, 8, 9, 10)) and all(fx.count(x) <= 2 for x in fx if x[0] == 15 and x[1]) \
             and all(not h or h in S["captures"] for h in a) \
             and all(not h or (S["captures"][h][2] == 7484) == (k < 2) for k, h in enumerate(a)) \

@@ -123,6 +123,7 @@ void net_on(bool on)
 // 1.3.73's reverb extras and how many Dynamic EQ blocks its reply lists.
 typedef struct { bool filled; orl_state_t st; orl_asset_t a[4]; uint8_t data[4][ORL_ASSET_MAX]; char name[24]; uint8_t x[57];
                  uint8_t eq[14][33];                 // 1.3.77's: 1 = the block has bands of its own, then those
+                 uint8_t dq[14][33];                 // 1.3.73's for the Dynamic EQs, likewise (without: X_DYNEQ)
                  uint8_t v16[73 + ORL_TRIGGER]; } pslot_t;         // 1.4.0's as 0x6B <7> sends them: flags (2), looper, 14 levels, 14 x 4
 static pslot_t s_flash[16], s_ram[16];
 static orl_state_t s_live;
@@ -140,6 +141,8 @@ static int64_t s_fw_one_at;
 static int s_fw_bpm = 1200, s_fw_one;    // its tempo; how often beat one was set, -1 = forgotten
 static uint8_t s_live_v16[73 + ORL_TRIGGER];
 static uint8_t s_live_eq[14][32];        // 1.3.81: the bands of each block, as they play
+
+static uint8_t s_live_dq[14][32];        // the Dynamic EQs' as they play. A block keeps its own while it plays another effect
 
 // 1.3.68's extra records: as an empty slot has them, and as a preset made in OpenRig 1.5.11 might.
 enum { X_DYNEQ = 0, X_CAL = 32, X_CUTS = 41, X_DUCK = 53, X_MOTION = 54, X_REV = 55, X_DQN = 56 };
@@ -163,8 +166,8 @@ static void x_used(uint8_t *x)
     x[X_REV] = 2, x[X_DQN] = 3;          // +1 oct & +5th; three Dynamic EQ blocks make a reply of 437 bytes
 }
 // Ducking, motion and the reverb extras are the preset's own, kept by the library since 3.7 and 3.9
-// The EQ cuts are checked as they play: the master EQ may have its own (check_sound)
-static bool x_is_neutral(const uint8_t *x) { uint8_t n[57]; x_neutral(n); return !memcmp(x, n, X_CUTS); }
+// The EQ cuts and the Dynamic EQs' bands are checked as they play: the master EQ may have its own (check_sound)
+static bool x_is_neutral(const uint8_t *x) { uint8_t n[57]; x_neutral(n); return !memcmp(x + X_CAL, n + X_CAL, X_CUTS - X_CAL); }
 static uint8_t dyneq_blocks(const orl_state_t *st)       // dsp_block_is_dyneq
 {
     uint8_t n = 0;
@@ -224,6 +227,7 @@ static void live_from(const pslot_t *s)  // the slot now playing, as orl_parse_s
     s_live.b[ORL_ST_REV_EXT] = s_fw73 ? s->x[X_REV] : 0;
     memcpy(s_live_cuts, s->x + X_CUTS, 12);
     memcpy(s_live_v16, s->v16, sizeof(s_live_v16));
+    for (int b = 0; b < 14; b++) memcpy(s_live_dq[b], s->dq[b][0] ? s->dq[b] + 1 : s->x + X_DYNEQ, 32);
     for (int b = 0; b < 14; b++) memcpy(s_live_eq[b], s->eq[b][0] ? s->eq[b] + 1 : s->st.b + ORL_ST_EQ_EXT, 32);   // eqs_slot_load
 }
 
@@ -308,7 +312,11 @@ static size_t pedal(uint8_t cmd, const uint8_t *p, size_t n, uint8_t *r)
             memcpy(r + 5, s->st.b, ORL_ST_SCALARS); memcpy(r + 5 + ORL_ST_SCALARS, s->x, 55);
             r[5] = p[0]; r[5 + ORL_ST73_REV_EXT] = s->x[X_REV]; r[5 + ORL_ST73_DYNEQ_N] = s->x[X_DQN];
             k += ORL_ST73_DYNEQ;
-            for (int i = 0; i < s->x[X_DQN]; i++, k += 33) r[k] = (uint8_t)i, memcpy(r + k + 1, s->x + X_DYNEQ, 32);
+            const bool real = dyneq_blocks(&s->st) == s->x[X_DQN];
+            for (int i = 0, b = 0; i < s->x[X_DQN]; i++, b++, k += 33) {
+                while (real && !orl_is_dyneq(&s->st, b)) b++;
+                r[k] = (uint8_t)b, memcpy(r + k + 1, s->dq[b][0] ? s->dq[b] + 1 : s->x + X_DYNEQ, 32);
+            }
             size_t eqs = 0;
             if (s_fw81) {                // and each band EQ block's
                 uint8_t *count = r + k++;
@@ -418,7 +426,18 @@ static size_t pedal(uint8_t cmd, const uint8_t *p, size_t n, uint8_t *r)
         static pslot_t live;
         if (p[0] == 0x7F) s = &live, memcpy(live.x + X_CUTS, s_live_cuts, 12);
         r[k++] = p[0];
-        if (cmd == 0x57) { r[4] = 0x4C; memcpy(s->x + X_DYNEQ, p + 1, 32); memcpy(r + k, s->x + X_DYNEQ, 32); k += 32; break; }
+        if (cmd == 0x57) {               // dsp_set_dyneq: one block's, or every one's
+            CHECK(n == 33 || s_fw73, "bands of one Dynamic EQ sent to older firmware");
+            for (int b = 0; b < 14; b++) {
+                if (n == 34 && b != p[33]) continue;
+                if (p[0] == 0x7F) memcpy(s_live_dq[b], p + 1, 32);
+                else s->dq[b][0] = n == 34, memcpy(s->dq[b] + 1, p + 1, 32);
+            }
+            if (p[0] == 0x7F) { s_live_msgs++; return 0; }
+            if (n == 33) memcpy(s->x + X_DYNEQ, p + 1, 32);
+            r[4] = 0x4C; memcpy(r + k, p + 1, 32); k += 32;
+            break;
+        }
         if (cmd == 0x59) { r[4] = 0x4D; memcpy(s->x + X_CAL, p + 1, 9); memcpy(r + k, s->x + X_CAL, 9); k += 9; break; }
         if (cmd == 0x5B) {               // dsp_set_eq_cut_block for a block other than the first EQ
             CHECK(p[1] != 5, "first EQ's cuts changed through 0x5B");
@@ -541,6 +560,12 @@ esp_err_t orl_live_eq_bands(const orl_state_t *s, uint8_t b)
 {
     uint8_t cmd, ack, p[ORL_MAX_TO_PEDAL];
     size_t n = orl_eq_bands_msg(s, ORL_PLAYING, b, &cmd, p, &ack);
+    return talk(ORL_LIVE, cmd, p, n, NULL, NULL);
+}
+esp_err_t orl_live_dyneq(const orl_state_t *s, uint8_t b, bool own)
+{
+    uint8_t cmd, ack, p[ORL_MAX_TO_PEDAL];
+    size_t n = orl_dyneq_msg(s, ORL_PLAYING, b, own, &cmd, p, &ack);
     return talk(ORL_LIVE, cmd, p, n, NULL, NULL);
 }
 void orl_live_fxx(const orl_state_t *s, const orl_state_t *was)
@@ -706,7 +731,8 @@ static orl_state_t heard(const orl_state_t *want)
     for (int i = 0; s_fw68 && i < 3; i++) if (s_live_cuts[i * 4] != 0x7F) orl_eq_set_cut(&x, s_live_cuts[i * 4], s_live_cuts + i * 4 + 1);
     x.b[ORL_ST_FXX] = s_live_v16[0] | (s_live_v16[1] ? 0x40 : 0);
     memcpy(x.b + ORL_ST_LOOP_PRE, s_live_v16 + 2, 71);
-    if (!s_fw141) memset(x.b + ORL_ST_FXX, 0, ORL_STATE_FULL - ORL_ST_FXX);
+    if (!s_fw141) memset(x.b + ORL_ST_FXX, 0, ORL_ST_DYNEQ - ORL_ST_FXX);
+    for (int b = 0; s_fw68 && b < ORL_EQ_BLOCKS; b++) orl_dyneq_set(&x, b, s_live_dq[b]);
     if (s_fw81 && !any) memcpy(x.b + ORL_ST_EQ_EXT, want->b + ORL_ST_EQ_EXT, 32);         // no EQ plays them
     orl_eq_tidy(&x);
     return x;
@@ -757,6 +783,7 @@ static void check_sound(const char *where)
             tone_twin_fit(&want, s_fw1419);
     tone_taps_fit(&want, s_fw145);
             tone_eq_fit(&want, eq_own());
+            tone_dyneq_fit(&want, s_fw73);
             // 1.3.60 shares the cuts between all EQs: with cuts the master EQ steps aside where another one plays
             const bool cuts = s_eq.cut[0] != 0 || s_eq.cut[1] != 127;
             CHECK(tone_master_eq(&want, &s_eq, keep, eq_own()) >= 0 || (!s_fw68 && cuts), "%s: no room for the EQ", where);
@@ -804,7 +831,7 @@ static uint16_t s_at;                    // the tempo it should be heard at; 0 =
 
 static esp_err_t edit_send(int id, const tone_t *t, bool hear)
 {
-    char js[1900];
+    static char js[2 * ORL_STATE_FULL + 600];
     int n = sprintf(js, "{\"id\":%d,\"hear\":%s,\"solo\":%d,\"st\":\"", id, hear ? "true" : "false", s_solo);
     for (int i = 0; i < ORL_STATE_FULL; i++) n += sprintf(js + n, "%02x", t->st.b[i]);
     n += sprintf(js + n, "\",\"a\":[");
@@ -833,6 +860,8 @@ static orl_state_t played(const tone_t *t)      // the sound being edited, as th
     tone_twin_fit(&want, false);
     tone_taps_fit(&want, s_fw145);
     tone_eq_fit(&want, eq_own());
+    tone_dyneq_fit(&want, s_fw73);
+    if (!s_fw68) memset(want.b + ORL_ST_DYNEQ, 0, ORL_STATE_FULL - ORL_ST_DYNEQ);      // it has no such effect
     tone_master_eq(&want, &s_eq, keep, eq_own());
     tone_knobs_out(&want);
     return want;
@@ -862,10 +891,11 @@ static void set_eq(orl_state_t *st, int b, int sub, int seed, const uint8_t *cut
 
 // An EQ for each amp and one after the mixer, each with its own bands and cuts: 1.3.81 plays them all, with
 // the master EQ beside them. Before, there is one set of bands per preset and the master EQ steps aside.
-static bool uses_14(const tone_t *t)     // only 3.20 and later can read its file: copied from a preset with 1.4's settings
+static long file_size(const tone_t *t)   // of its file, in the oldest of the four forms that loses nothing (store.c)
 {
-    for (int i = ORL_ST_FXX; i < ORL_STATE_FULL; i++) if (t->st.b[i]) return true;
-    return false;
+    int used = ORL_STATE_FULL;
+    while (!t->st.b[used - 1]) used--;
+    return used > ORL_ST_DYNEQ ? 1352 : used > ORL_ST_FXX ? 968 : used > ORL_STATE_LEN || t->exp[0] || t->exp[1] || t->amp ? 896 : 472;
 }
 
 static void own_eqs(void)
@@ -952,12 +982,81 @@ static void own_eqs(void)
     CHECK(edit_send(t.id, &old, true) == ESP_OK && stage_edit_keep(NULL, &id) == ESP_OK, "as it was"); run(4000);
     check_edit("as it was", &old);
     struct stat f;
-    CHECK(stat(path, &f) == 0 && (f.st_size < (long)sizeof(tone_t)) == !uses_14(&old) && store_read_tone(path, &back) && tone_key(&back, &back.st) == tone_key(&old, &old.st),
+    CHECK(stat(path, &f) == 0 && f.st_size == file_size(&old) && store_read_tone(path, &back) && tone_key(&back, &back.st) == tone_key(&old, &old.st),
           "a sound without them is saved as older versions did");
     stage_edit_end(); run(1500);
     s_eq = kept;
     stage_master_set(&s_eq); run(3000);
     check_sound("without its own EQs");
+}
+
+// Two Dynamic EQs, each with its own bands. Pedal firmware 1.3.68 has one set for all, an older one no such effect.
+static void own_dyneqs(void)
+{
+    printf("== a sound with two Dynamic EQs\n");
+    enum { A = 5, B = 8 };
+    stage_goto(0, 4); run(3000);
+    press(3); run(1500);
+    const song_t *s = stage_song();
+    const tone_t *lt = lib_tone(s->part[0].tone);
+    if (!lt) lt = lib_tone(lib.role[s->part[0].role]);
+    static tone_t t, back, old;
+    t = old = *lt;
+    uint16_t id;
+    uint8_t bands[2][32];
+    for (int i = 0; i < 32; i++) bands[0][i] = (uint8_t)(20 + i), bands[1][i] = (uint8_t)(90 - i);
+    for (int k = 0; k < 2; k++) {
+        const int b = k ? B : A;
+        memcpy(orl_fx(&t.st, b), (uint8_t[]){ 1, FX_EXT << 3, 127, 64, (uint8_t)(64 + k), 0 }, 6);
+        orl_dyneq_set(&t.st, b, bands[k]);
+    }
+    orl_eq_tidy(&t.st);
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "two Dynamic EQs"); run(1500);
+    check_edit("two Dynamic EQs", &t);
+    if (s_fw68) CHECK(!memcmp(s_live_dq[A], bands[0], 32) && !memcmp(s_live_dq[B], bands[s_fw73], 32), "each its own from 1.3.73 on");
+    int sel = s_selects;
+    for (int k = 0; k < 2; k++) {                                           // one message for each change, heard at once
+        const int b = k ? B : A, msgs = s_live_msgs;
+        t.st.b[ORL_ST_DYNEQ + b * ORL_DYNEQ_LEN + 3] = 12;
+        CHECK(edit_send(t.id, &t, true) == ESP_OK, "a band");
+        check_edit("a band of a Dynamic EQ", &t);
+        const int due = k ? s_fw73 : s_fw68;
+        CHECK(s_live_msgs == msgs + due && s_selects == sel, "%d messages for block %d, not %d, no restart", s_live_msgs - msgs, b, due);
+    }
+    const tone_t with = t;                                                  // another effect in the block, and the same again
+    memcpy(orl_fx(&t.st, A), (uint8_t[]){ 1, FX_BOOST << 3, 64, 64, 64, 64 }, 6);
+    orl_eq_tidy(&t.st);
+    CHECK(!t.st.b[ORL_ST_DYNEQ + A * ORL_DYNEQ_LEN], "its bands went with it");
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "another effect"); run(1500);
+    check_edit("another effect instead", &t);
+    memcpy(orl_fx(&t.st, A), orl_fx_c(&with.st, A), 6);                     // with the usual bands, not those it had
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "a new Dynamic EQ"); run(1500);
+    check_edit("a new Dynamic EQ", &t);
+    t = with;
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "undone"); run(1500);
+    check_edit("undone", &t);
+
+    CHECK(stage_edit_keep(NULL, &id) == ESP_OK, "saved"); run(5000);
+    char path[40], *js;
+    struct stat f;
+    sprintf(path, "lib/t%03u", t.id);
+    CHECK(store_read_tone(path, &back) && !memcmp(back.st.b + ORL_ST_DYNEQ, t.st.b + ORL_ST_DYNEQ, ORL_STATE_FULL - ORL_ST_DYNEQ), "kept on disk whatever the pedal can play");
+    CHECK(stat(path, &f) == 0 && f.st_size == 1352 && file_size(&t) == 1352, "in the newest form (%ld)", (long)f.st_size);
+    sel = s_selects;
+    const int msgs = s_live_msgs;
+    press(4); run(800);
+    check_sound("a part without them");
+    press(3); run(800);
+    check_edit("back from the other part", &t);
+    CHECK(s_selects == sel + 2 && s_live_msgs == msgs, "from its slot, nothing to correct (%d messages)", s_live_msgs - msgs);
+    js = stage_edit_get(t.id);
+    CHECK(js && strstr(js, "\"st\":\"") && strcspn(strstr(js, "\"st\":\"") + 6, "\"") == 2 * ORL_STATE_FULL, "the page gets all of it");
+    free(js);
+    CHECK(edit_send(t.id, &old, true) == ESP_OK && stage_edit_keep(NULL, &id) == ESP_OK, "as it was"); run(5000);
+    check_edit("as it was", &old);
+    CHECK(stat(path, &f) == 0 && f.st_size == file_size(&old), "in the oldest form (%ld)", (long)f.st_size);
+    stage_edit_end(); run(1500);
+    check_sound("without Dynamic EQs");
 }
 
 // Pedal firmware 1.4.1's effects and settings. An older one plays the sound without them, and never hears of them.
@@ -1022,7 +1121,7 @@ static void new_effects(void)
     CHECK(edit_send(t.id, &old, true) == ESP_OK && stage_edit_keep(NULL, &id) == ESP_OK, "as it was"); run(5000);
     check_edit("as it was", &old);
     CHECK(stat(path, &f) == 0 && store_read_tone(path, &back) && tone_key(&back, &back.st) == tone_key(&old, &old.st), "as it was on disk");
-    if (!s_fw141) CHECK(f.st_size < (long)sizeof(tone_t) - 400, "in the oldest form (%ld)", (long)f.st_size);
+    CHECK(f.st_size == file_size(&old), "in the oldest form (%ld)", (long)f.st_size);
     stage_edit_end(); run(1500);
     check_sound("without 1.4.1's effects");
 }
@@ -1989,7 +2088,7 @@ static void jam(void)
     int n = 0;
     for (int i = 0; i < had && n < 3; i++) {
         static tone_t t;
-        static char js[2200];
+        static char js[2 * ORL_STATE_FULL + 600];
         t = lib.tone[i];
         jam_amps(&t.st);
         int k = sprintf(js, "{\"amp\":1,\"name\":\"%s\",\"st\":\"", NAME[n]);
@@ -2293,7 +2392,7 @@ static void own_tempos(void)
     free(js);
     CHECK(stage_edit_keep(NULL, &id) == ESP_OK, "saved"); run(5000);
     CHECK(store_read_tone(path, &back) && back.bpm_x10 == 905, "on disk: %d", back.bpm_x10);
-    CHECK(stat(path, &f) == 0 && (f.st_size < (long)sizeof(tone_t)) == !uses_14(&t), "in the form older versions read");
+    CHECK(stat(path, &f) == 0 && f.st_size == file_size(&t), "in the form older versions read");
     js = stage_edit_get(t.id);
     CHECK(js && strstr(js, "\"bpm\":90.5"), "the page gets it");
     free(js);
@@ -2601,7 +2700,7 @@ static void amps_and_favorites(void)
     char path[32];
     static tone_t back;
     tone_t t = *lib_tone(lib.role[ROLE_LEAD]);
-    static char js[2200];
+    static char js[2 * ORL_STATE_FULL + 600];
     const char *name = t.name;
     for (int pass = 0; pass < 2; pass++) {               // with its effects it isn't one
         if (pass) for (int b = 0; b < 12; b++) if (b != 3 && b != 4) jam_empty(&t.st, b);
@@ -2799,6 +2898,7 @@ int main(int argc, char **argv)
         if (s_fw68) s_eq.cut[0] = 40, s_eq.cut[1] = 100, s_eq.slopes = 1 | 3 << 2;
         stage_master_set(&s_eq); run(2500);
         own_eqs();
+        own_dyneqs();
         own_tempos();
         pedals_in_a_sound();
         new_effects();

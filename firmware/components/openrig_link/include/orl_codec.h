@@ -91,7 +91,7 @@ typedef struct {
 // without the two amps (0 1 2 5 6 7 8 9 10 11), 64 when that slot runs no compressor: ORL_COMP_GAIN + slot
 // is what it does to the level, out against in, as 64 + 2 x dB (below 64: turned down); ORL_COMP_IN +
 // slot and ORL_COMP_OUT + slot are its peak in and out, in the same steps as the levels.
-// (1.3.68 adds four Dynamic EQ band meters at the end, 1.3.73 four more per block: not kept.)
+// (1.3.68 adds four Dynamic EQ band meters at the end, 1.3.73 four more per slot: only the newest of those are kept, orl_dyneq_gain.)
 #define ORL_COMPS      10
 #define ORL_COMP_GAIN  (2 + ORL_BLOCKS + 1)
 #define ORL_COMP_IN    (ORL_COMP_GAIN + ORL_COMPS)
@@ -101,11 +101,14 @@ typedef struct {
 typedef struct {
     uint32_t n;                  // how many came in
     uint8_t  v[ORL_METER_KEPT][ORL_METERS];
+    uint8_t  dyn[ORL_COMPS][4];  // what each slot's Dynamic EQ does to its bands: 64 + 2 x dB
+    bool     has_dyn;
 } orl_meters_t;
 bool orl_parse_meters(const uint8_t *m, size_t len, orl_meters_t *io);      // adds one
 // The highest of each since number `since` (for the compressor gains: the furthest from 64), so nobody
 // misses a peak or takes it from another reader.
 // A `since` we can't know (first time, or from before a restart) gives the last few.
+bool orl_dyneq_gain(const orl_meters_t *in, int block, uint8_t out[4]);      // false: not a block with an effect, or older firmware
 void orl_meters_since(const orl_meters_t *in, uint32_t since, uint8_t out[ORL_METERS]);
 
 // The pedal's Input Trim, after its converters: -15 to +15 dB, 64 = 0 dB (dsp_set_input_trim_cc in OpenRig's dsp.c).

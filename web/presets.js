@@ -33,6 +33,7 @@ function blank(st, b) {
   st[AT.div + b] = st[AT.vol + b] = 0;
   st.fill(0, AT.ext + b * 4, AT.ext + b * 4 + 4);
   st.fill(0, AT.eqOwn + b * EQ_OWN, AT.eqOwn + b * EQ_OWN + 32);
+  if (b < 12) dynBands(st, b).fill(0);
   setCutsIn(st, b, [0, 0, 0]);
 }
 const isBlank = (st, b) => blockOf(st, b).every((x, i) => x === [0, EMPTY, 64, 64, 64, 64][i]);
@@ -53,7 +54,7 @@ function setWide(st, b, [low, high, more] = [0, 0, 0]) {
 function take(st, b) {                       // as a favourite has it
   const x = blockOf(st, b), cat = catIn(st, b), f = {m: typeOf(cat, subOf(x[1])), p: [...x.slice(2)]}, u = isTap(st, b) && unitIn(st, b);
   f.ext = [...st.slice(AT.ext + b * 4, AT.ext + b * 4 + 4)];
-  f.own = cat === 4 ? [...(bandEq(st, b) ? ownBands(st, b) : Array(32).fill(0)), ...cutsIn(st, b)] : u ? [...u.slice(1)] : [];
+  f.own = cat === 4 ? [...(bandEq(st, b) ? ownBands(st, b) : Array(32).fill(0)), ...cutsIn(st, b)] : u ? [...u.slice(1)] : dynEq(st, b) ? [...dynBands(st, b)].map((x, i, all) => all.every((y, k) => y === DYN_USUAL[k]) ? 0 : x) : [];
   if (cat === 4 && f.own[32] === 0 && f.own[33] === 127) f.own.fill(0, 32);
   for (const k of ['ext', 'own']) if (!f[k].some(Boolean)) delete f[k];
   if (st[AT.vol + b] && st[AT.vol + b] !== 64) f.vol = st[AT.vol + b];
@@ -68,6 +69,7 @@ function give(st, b, f, on) {
   st.set(f.ext || [0, 0, 0, 0], AT.ext + b * 4);
   st[AT.vol + b] = f.vol || 0;
   st[AT.div + b] = f.div || 0;
+  if (dynEq(st, b)) dynBands(st, b).set(f.own?.some(Boolean) ? f.own : DYN_USUAL);
   if (kindIn(f.m) === 4) {
     if (bandEq(st, b)) ownBands(st, b).set(f.own?.[31] & VALID ? f.own.slice(0, 32) : eqStart(START[subOf(f.m)]));
     if (f.own?.[34] & CUT_SET) setCutsIn(st, b, f.own.slice(32));

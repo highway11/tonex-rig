@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "crash.h"
+#include "esp_attr.h"
 #include "esp_timer.h"
 #include "net.h"
 #include "orl_session.h"
@@ -135,7 +136,7 @@ static void on_reset(lv_event_t *e)
     page_part();
 }
 
-static stage_chain_t s_chain;            // screen task only
+static EXT_RAM_BSS_ATTR stage_chain_t s_chain;            // screen task only
 
 void page_part(void)
 {

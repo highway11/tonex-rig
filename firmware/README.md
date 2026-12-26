@@ -110,6 +110,13 @@ live spectrum of what goes into and comes out of the EQ while you play. On a wid
 shows how much it turns your level down or lifts it, and its levels in and out. Not here yet, so still in OpenRig:
 cab microphones.
 
+The **Dynamic EQ** (under Extended FX, pedal firmware 1.3.68 or later) has four bands that each turn their own range down
+or up, but only while that range is loud: to hold back the thump of palm mutes, or harsh highs when you dig in. **Start from** has
+OpenRig's three ready-made settings. On the curve, drag a band's dot for its frequency and gain and its arrow for how far
+it moves; the thick line shows what it does while you play. The touchscreen has its three main controls: Amount, Level and
+Threshold. From pedal firmware 1.3.73 on each Dynamic EQ in a sound has its own bands. A controller older than 3.49 can't open
+a sound whose bands were changed.
+
 On a wide screen a **Levels** column stays beside the chain. **Audition** plays one amp alone, in the centre, while
 you dial it in; **Both** brings the mixer back, and the sound is saved with the mixer as it was. **Left and right**
 shows each amp's path as it leaves the mixer: its highest level over the last few seconds (**Memory**) and its

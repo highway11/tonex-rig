@@ -107,6 +107,9 @@ bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint32_t sound
     if (ONE_OF(cmd, 0x3B, 0x3F, 0x4B) && n > 0 && p[0] == 0x7F) {
         return level >= ORL_LIVE && n == (cmd == 0x3B ? 35u : cmd == 0x3F ? 9u : 24u);
     }
+    // 0x57: the bands of the Dynamic EQs of the preset playing (dsp_set_dyneq with -1), with a 34th byte of that block alone: RAM only
+    if (cmd == 0x57 && n == 34 && (p[33] >= 12 || p[33] == 3 || p[33] == 4)) return false;
+    if (cmd == 0x57 && n > 0 && p[0] == 0x7F) return level >= ORL_LIVE && (n == 33 || n == 34);
     // The beat clock (orl_parse_beat): 4 <what> [<BPM x 10>] and 2 <0x7F> <block> <division>, RAM only. 0 and 1 store the BPM.
     if (cmd == 0x4F && n > 1 && p[0] == 4) return level >= ORL_LIVE && p[1] <= 2 && (n == 2 || n == 4);
     if (cmd == 0x4F && n == 4 && p[0] == 2 && p[1] == 0x7F) return level >= ORL_LIVE && p[2] < ORL_BLOCKS && p[3] <= 6;
@@ -118,7 +121,7 @@ bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint32_t sound
     // Slot writes
     if (level < ORL_SLOT || n == 0) return false;
     uint8_t slot;
-    if ((cmd == 0x57 && n != 33) || (cmd == 0x59 && n != 10) || (cmd == 0x5B && n != 5)) return false;
+    if ((cmd == 0x57 && n != 33 && n != 34) || (cmd == 0x59 && n != 10) || (cmd == 0x5B && n != 5)) return false;
     if (ONE_OF(cmd, 0x10, 0x11, 0x13, 0x14, 0x15, 0x17, 0x35, 0x3B, 0x3C, 0x3F, 0x4B, 0x57, 0x59, 0x5B)) {
         slot = p[0];                                 // 0x7F would be the live preset: refused below
     } else if (fxx) {
@@ -275,6 +278,15 @@ bool orl_parse_meters(const uint8_t *m, size_t len, orl_meters_t *io)
     memcpy(v, m + 5, 2);
     memcpy(v + 2, m + 40, ORL_BLOCKS + 1);
     memcpy(v + ORL_COMP_GAIN, m + 7, 3 * ORL_COMPS);
+    io->has_dyn = len >= 100;
+    if (io->has_dyn) memcpy(io->dyn, m + 59, sizeof(io->dyn));
+    return true;
+}
+
+bool orl_dyneq_gain(const orl_meters_t *in, int block, uint8_t out[4])
+{
+    if (!in->has_dyn || block < 0 || block >= 12 || block == 3 || block == 4) return false;
+    memcpy(out, in->dyn[block < 3 ? block : block - 2], 4);              // fx_slot_index in OpenRig
     return true;
 }
 

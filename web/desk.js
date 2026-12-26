@@ -420,16 +420,16 @@ function takeLevels(v) {
   drawMeters();
 }
 async function watchLevels() {               // only while they can be seen, and this is the sound that plays
-  const run = metersOn && key && lib && !covered && !document.hidden && desk() && editing() && ed.hear && !wanted, t = performance.now();
+  const run = (metersOn && desk() || dynAsk()) && key && lib && !covered && !document.hidden && editing() && ed.hear && !wanted, t = performance.now();
   let wait = 200;
   if (run) {
     try {
-      const of = ed.id, m = await api('GET', 'meters?since=' + (meterAt < 0 ? 4294967295 : meterAt) + specAsk());
+      const of = ed.id, m = await api('GET', 'meters?since=' + (meterAt < 0 ? 4294967295 : meterAt) + specAsk() + dynAsk());
       meterAt = m.n;
-      if (ed?.id === of) { takeLoud(m.s); takeLevels(m.v); }
+      if (ed?.id === of) { takeLoud(m.s); takeLevels(m.v); takeDyn(m.d); }
       wait = Math.max(20, METER_MS - (performance.now() - t));
     } catch { wait = 2000; }
-  } else if (levels.some(x => x)) { noLevels(); drawMeters(); meterAt = -1; }
+  } else if (dynNow || levels.some(x => x)) { noLevels(); drawMeters(); takeDyn(null); meterAt = -1; }
   setTimeout(watchLevels, wait);
 }
 const meterSwitch = () => btn(metersOn ? 'Meters: on' : 'Meters: off', () => {
@@ -653,8 +653,7 @@ const dbText = x => x == null ? '–' : x.toFixed(1);
 // go on fading from the memory and look alive: it is forgotten instead.
 const loudWaits = () => !!eqSpectrumBox();
 function measureLoud() {                      // gives the analyser back, by turning the spectrum off
-  specShow = 'off';
-  localStorage.setItem('spectrum', specShow);
+  eqSpectrumBox()?.setShow('off');
   render();
 }
 function fixButton(box, moves, text) {        // the same button stays while it says the same
@@ -717,7 +716,7 @@ function listenTo() {
   return [...new Set(pts.map(p => p.b).filter(b => b >= 0))];
 }
 function specAsk() {
-  const bs = metersOn && !eqSpectrumBox() ? listenTo() : [];
+  const bs = metersOn && desk() && !eqSpectrumBox() ? listenTo() : [];
   if (!bs.length) { rot.b = -1; frames = []; return ''; }
   const t = performance.now();
   if (rot.b < 0) rot.heard = t;

@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "esp_attr.h"
 #include "esp_check.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -136,8 +137,14 @@ esp_err_t orl_slot_write(uint8_t slot, const orl_slot_write_t *w)
             ESP_RETURN_ON_ERROR(orl_request(ORL_SLOT, cmd, p, n, ack, 5, slot, s_reply, NULL), TAG, "EQ bands");
         }
     }
+    for (uint8_t b = 0; b < ORL_EQ_BLOCKS && fw >= ORL_FW_68; b++) {       // reset_extras gave them all the usual bands
+        if (!orl_is_dyneq(w->state, b)) continue;
+        n = orl_dyneq_msg(w->state, slot, b, fw >= ORL_FW_73, &cmd, p, &ack);
+        ESP_RETURN_ON_ERROR(orl_request(ORL_SLOT, cmd, p, n, ack, 5, slot, s_reply, NULL), TAG, "Dynamic EQ");
+        if (fw < ORL_FW_73) break;                       // every block's: tone_dyneq_fit made them the same
+    }
     if (fw >= ORL_FW_141) {                              // these stay from what the slot held before, so always look
-        static orl_state_t there;
+        static EXT_RAM_BSS_ATTR orl_state_t there;
         bool trigger;
         ESP_RETURN_ON_ERROR(orl_slot_fxx(slot, &there, &trigger), TAG, "slot %d", slot + 1);
         if (trigger) {

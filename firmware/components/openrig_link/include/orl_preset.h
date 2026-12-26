@@ -44,6 +44,7 @@ enum {
 #define ORL_EQ_OWN     35
 #define ORL_EQ_VALID   0x40
 #define ORL_CUT_SET    0x40
+#define ORL_DYNEQ_LEN  32
 #define ORL_CUTS_MAX   3         // blocks the pedal keeps cuts for, besides 5
 enum { ORL_ST_EQ_OWN = ORL_STATE_LEN };
 // Then what 1.4.0 added to a preset (its 0x6B messages). All zeros: as before, and so it is kept for a sound
@@ -53,7 +54,10 @@ enum {
     ORL_ST_LOOP_PRE,             // the looper in front of the chain instead of after it
     ORL_ST_OUT_VOL,              // 14: each block's output level. 0 and 64 = 0 dB, 1 = -18 dB, 127 = +12 dB
     ORL_ST_EXT_P   = ORL_ST_OUT_VOL + ORL_BLOCKS,                    // 14 x 4: more settings (orl_ext_used). 0 = the usual
-    ORL_STATE_FULL = ORL_ST_EXT_P + ORL_BLOCKS * 4,                  // 767
+    // Then each Dynamic EQ block's own bands (since 3.49), for blocks 0 to 11: 4 x { frequency, Q, gain, range, threshold,
+    // attack, release, on | knee << 1 }, as the pedal's 0x57 has them. All zeros: its usual ones (orl_dyneq).
+    ORL_ST_DYNEQ   = ORL_ST_EXT_P + ORL_BLOCKS * 4,                  // 767
+    ORL_STATE_FULL = ORL_ST_DYNEQ + ORL_EQ_BLOCKS * ORL_DYNEQ_LEN,   // 1151
 };
 enum {                           // the pedal's preset flags
     ORL_FXX_LOG_MIX = 1,         // the Mix of delays and reverbs goes up like a volume knob
@@ -72,6 +76,10 @@ void orl_eq_set_cut(orl_state_t *s, int block, const uint8_t *cut);       // NUL
 // The sound's bands become those of the first band EQ in the chain, a block has its own only where they
 // differ, and what no EQ uses goes. Likewise what no block uses of 1.4.0's settings. What plays stays the same.
 void orl_eq_tidy(orl_state_t *s);
+
+bool orl_is_dyneq(const orl_state_t *s, int block);
+const uint8_t *orl_dyneq(const orl_state_t *s, int block);                // its 32 bytes: its own or the usual ones
+void orl_dyneq_set(orl_state_t *s, int block, const uint8_t *bands);      // NULL = the usual ones
 
 uint8_t orl_category(int block, uint8_t model);          // the effect's, numbered as OpenRig does; 0 for amps and cabs
 // The type within its category: 0..7, and 8 for the Twin Echo, the Delay's ninth. Its number is one the Gate doesn't use.
@@ -105,9 +113,8 @@ enum {
 // 1.3.77 adds each band EQ block's own bands, in the same form, between those and the scalars.
 #define ORL_STATE_LEN_81 333
 // Settings from 1.3.61 on that the library does not keep yet: a preset using them is copied without.
-// (Delay ducking and freeze motion are kept since 3.7, each EQ's bands and cuts since 3.17.)
+// (Delay ducking and freeze motion are kept since 3.7, each EQ's bands and cuts since 3.17, a Dynamic EQ's bands since 3.49.)
 enum {
-    ORL_EXTRA_DYNEQ   = 1,       // a Dynamic EQ block (its bands go back to the pedal's defaults)
     ORL_EXTRA_TRIGGER = 4,       // 1.4.4's Level Trigger: switched off in what we write
     ORL_EXTRA_NAM_CAL = 2,       // NAM Input Cal or an Output other than Raw
 };
@@ -128,7 +135,11 @@ size_t orl_state_msg(const orl_state_t *s, uint8_t slot, int i, uint8_t *cmd, ui
 // message 1, which sets every block's. It carries the sound's cuts too: the pedal takes them for block 5.
 size_t orl_eq_bands_msg(const orl_state_t *s, uint8_t slot, uint8_t block, uint8_t *cmd, uint8_t *payload, uint8_t *ack);
 
-// 1.3.68 and later: after the settings, put what the library doesn't keep back to an empty slot's values,
+// 1.3.68 and later: a Dynamic EQ's bands, to a slot or with ORL_PLAYING live. `own`: for that block alone (1.3.73 and
+// later; the pedal then sets it); without, for every block.
+size_t orl_dyneq_msg(const orl_state_t *s, uint8_t slot, uint8_t block, bool own, uint8_t *cmd, uint8_t *payload, uint8_t *ack);
+
+// 1.3.68 and later: after the settings, put what the library doesn't keep, and every block's Dynamic EQ bands, back to an empty slot's values,
 // so nothing is left from the preset that was in the slot before.
 #define ORL_RESET_MSGS 2
 size_t orl_reset_msg(uint8_t slot, int i, uint8_t *cmd, uint8_t *payload, uint8_t *ack);   // 0x57, 0x59

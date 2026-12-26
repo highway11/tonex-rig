@@ -116,6 +116,8 @@ typedef enum { EQ_SHARED, EQ_OWN_CUTS, EQ_OWN_BANDS } eq_own_t;
 // Leaves what this pedal can keep of what each EQ has of its own. With shared bands all play those of the
 // first one in the chain that is on.
 void tone_eq_fit(orl_state_t *st, eq_own_t own);
+// Before 1.3.73 (`own` false) the pedal has one set of bands for all Dynamic EQs: those of the first in the chain that is on.
+void tone_dyneq_fit(orl_state_t *st, bool own);
 // What came with pedal firmware 1.4.0, out of a state for an older pedal: the new effects are off there, as a
 // flat EQ (so no button brings anything up in their place), and the further settings are gone. Before tone_eq_fit.
 void tone_fx_fit(orl_state_t *st, bool new_fx);

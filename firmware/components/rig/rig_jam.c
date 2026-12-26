@@ -7,6 +7,7 @@ static bool holds_effect(int b) { return b < 12 && b != 3 && b != 4; }
 int fav_own(const fav_t *f)
 {
     const uint8_t cat = fav_category(f);
+    if (cat == FX_EXT && orl_sub(f->model) == 0) return ORL_DYNEQ_LEN;
     return cat == FX_EQ ? ORL_EQ_OWN : cat == FX_DELAY && orl_sub(f->model) == 6 ? FAV_TAPS : 0;
 }
 
@@ -127,6 +128,7 @@ static void clear(orl_state_t *st, int block)            // what is kept beside 
     memset(st->b + ORL_ST_EXT_P + block * 4, 0, 4);
     orl_eq_set_bands(st, block, NULL);
     set_cut(st, block, NULL);
+    if (holds_effect(block)) orl_dyneq_set(st, block, NULL);
     for (int u = 0; u < 2; u++) {                        // a 4-tap's taps
         uint8_t *unit = st->b + ORL_ST_MTAP + u * (FAV_TAPS + 1);
         if (unit[0] != block) continue;
@@ -149,6 +151,8 @@ void jam_put(orl_state_t *st, int block, const fav_t *f, bool on)
     if (fav_category(f) == FX_EQ) {
         if (f->own[31] & ORL_EQ_VALID) orl_eq_set_bands(st, block, f->own);
         if (f->own[34] & ORL_CUT_SET) set_cut(st, block, f->own + 32);
+    } else if (orl_is_dyneq(st, block)) {
+        memcpy(st->b + ORL_ST_DYNEQ + block * ORL_DYNEQ_LEN, f->own, ORL_DYNEQ_LEN);     // zeros are the usual ones there too
     } else if (fav_own(f) == FAV_TAPS && memcmp(f->own, (const uint8_t[FAV_TAPS]){ 0 }, FAV_TAPS) != 0) {
         for (int u = 0; u < 2; u++) {                    // free, or left behind by a block that is no 4-tap any more
             uint8_t *unit = st->b + ORL_ST_MTAP + u * (FAV_TAPS + 1);
@@ -167,7 +171,7 @@ static bool in_front(uint8_t cat) { return rank(cat) <= rank(FX_FEEDBACK); }
 bool fav_start(fav_t *f, uint8_t cat, uint8_t type)
 {
     memset(f, 0, sizeof(*f));
-    if (cat < 2 || cat > FX_EXT || (cat == FX_EXT && type == 0)) return false;       // 15/0: the Dynamic EQ
+    if (cat < 2 || cat > FX_EXT) return false;
     bool any = cat == FX_EQ;
     for (int i = 0; i < 4; i++) {
         any |= fx_param_name(cat, type, i) != NULL;
@@ -222,6 +226,8 @@ bool fav_take(fav_t *f, const orl_state_t *st, int block)
             memcpy(f->own + 32, cut, 3);
             f->own[34] |= ORL_CUT_SET;
         }
+    } else if (orl_is_dyneq(st, block)) {
+        memcpy(f->own, st->b + ORL_ST_DYNEQ + block * ORL_DYNEQ_LEN, ORL_DYNEQ_LEN);
     } else if (fav_own(f) == FAV_TAPS) {
         for (int u = 0; u < 2; u++) {
             const uint8_t *unit = st->b + ORL_ST_MTAP + u * (FAV_TAPS + 1);
