@@ -450,3 +450,18 @@ pedal only, "until it is tried on a ToneX One". Our branch `pedal-jam-fade` (loc
 `firmware/updates/pedal-1.4.14-sweep4-fade.orb`. The image was full, so the fade and three other functions moved to the part
 that is loaded into ITCM or SDRAM at the start (2.4 KB of ITCM left). Three host tests fail with the fade on, with our moves or
 without: they send a pulse in the first millisecond, which the fade mutes. Neither build has been listened to for this yet.
+
+## No live spectrum on busy sounds (from the source of 1.4.14 and a simulation), 2026-12-25
+
+The EQ graph's spectrum and the page's loudness both come from `0x7A`. Since 1.4.5 the pedal works it out in some 60 slices of
+under 0.1 ms each (#138), and runs one only while few samples wait for the next audio block (`main.c`, `spec_max_rx`): at most
+8 of 12 since the 12-sample blocks, at most 30 of 48 before. A block that takes over three quarters of its time (about 65% with 48
+samples) always leaves more waiting, so no slice ever runs and the pedal sends nothing at all. The CPU figure leaves out
+the audio conversion, so on the pedal's own display the limit is lower. The sounds measured on the rig showed 64 to 93%.
+
+Our branch `pedal-spectrum` (local, on `pedal-jam-fade`) also runs a slice while 32 of the 48 samples of the output buffer are
+filled: `firmware/updates/pedal-1.4.14-sweep4-spectrum.orb`. Simulated: 4 to 14 spectra a second from 96 to 80% load, where the old
+rule gives none, and the buffer never below 13 samples, even with slices twice as slow. Not tried on the pedal yet. v1.6.2 (1.4.16) and
+v1.6.3-rc.1 (1.4.17) still have the old rule.
+
+From 3.46 on the page's loudness manages with 2 to 3 spectra a second, and says so when the pedal sends none.

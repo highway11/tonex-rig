@@ -58,7 +58,7 @@ def reset():                                              # captures: hash, name
     S.update(rev=1, temp=0, tones=tones, lib=json.loads((LIB / "starter.json").read_text(encoding="utf-8")), set=0, pos=0, jam=None,
              part=0, build="aaaaaaaa", restored={}, trial=0, away=0, home="", bad_update=False, captures=captures, edit=None, sent=0, data={},
              eq=MASTER_FLAT, eq_on=True, late=50, limiter=[0, 117], trim=64, eq_block=10, fits=True, levels=None, asked=0, spectrum=None, spec_block=-1, tempo=None, pedal="1.3.73", twin=False,
-             volume=64, loud=None, loud_asked=[], loud_n=0,
+             volume=64, loud=None, loud_asked=[], loud_n=0, loud_every=None, loud_t=0,
              pfw={"file": None, "auto": False, "state": "idle", "progress": 0, "why": "", "running": "", "installed": True,
                   "loader": False}, pfw_fail=False, restart_cleared=False)
 
@@ -243,13 +243,19 @@ class Handler(BaseHTTPRequestHandler):
         if "spec" in q:                                     # orl_loudness: two frames each time, of block `spec`
             b = int(q["spec"])
             S["loud_asked"].append(b)
-            S["loud_n"] = S["loud_n"] + 2 if S["spec_block"] == b else 0
+            had = S["loud_n"]
+            if S["loud_every"] is None:
+                S["loud_n"] = had + 2 if S["spec_block"] == b else 0
+            else:                                           # a busy pedal: a piece every so many seconds (0: none at all)
+                if S["spec_block"] != b:
+                    had, S["loud_t"] = 0, t
+                S["loud_n"] = int((t - S["loud_t"]) / S["loud_every"]) if S["loud_every"] else 0
             S["spec_block"] = b
             if S["loud"] is not None:                       # {block: [in, out]} in tenths of a dB
                 e = S["loud"].get(b, [-1000, -1000])
             else:                                           # a strum, louder at the end of path A
                 e = [int(10 * (-24 - 20 * (1 - strum) + 3 * (b == 12) - 3 * (i == 0))) if strum > 0 else -1000 for i in (0, 1)]
-            out["s"] = {"b": b, "n": S["loud_n"], "e": [e, e] if S["loud_n"] else []}
+            out["s"] = {"b": b, "n": S["loud_n"], "e": [e] * min(2, max(0, S["loud_n"] - had))}
         self.reply(out)
 
     def get_spectrum(self, q, body):                        # orl_spectrum: a strummed chord, unless a test says what

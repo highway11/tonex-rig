@@ -1931,6 +1931,29 @@ def test_wide_levels(wide):
     assert page.evaluate("localStorage.getItem('target')") == "-17"
 
 
+def test_wide_levels_busy_pedal(wide):
+    page = wide
+    expect.set_options(timeout=20000)
+    dev.S["loud_every"] = 0                                                          # it never gets to measuring
+    pick(page, "LP Vox/Match")
+    col = page.locator(".levels")
+    vs = col.locator(".diff").nth(1)
+    expect(vs).to_have_text("Set a target to match your sounds to.")
+    expect(vs).to_have_text("The pedal sends no measurements. It may be too busy.")
+    assert page.evaluate("document.querySelectorAll('.levels .diff')[1].scrollHeight <= document.querySelectorAll('.levels .diff')[1].clientHeight")
+    # two or three pieces a second, for four places to listen at: slower, but the loudness is there
+    w = where(page)
+    dev.S["loud"] = {w["a"]: [-300, -200], w["b"]: [-300, -230], w["mix"]: [-250, -260], w["end"]: [-300, -240]}
+    dev.S["loud_every"] = 0.42
+    col.get_by_label("Target loudness (LUFS)").fill("-14")
+    col.get_by_label("Target loudness (LUFS)").press("Enter")
+    expect(vs).to_have_text("Play to measure.")
+    expect(col.locator(".lvrow").first).to_contain_text("-20.7 LUFS")
+    expect(col.locator(".big")).to_contain_text("-")
+    expect(col.locator(".big")).not_to_have_text("– LUFS")
+    expect(vs).to_contain_text("the target")
+
+
 def test_wide_audition(wide):
     page = wide
     expect.set_options(timeout=10000)

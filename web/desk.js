@@ -444,17 +444,18 @@ const meterSwitch = () => btn(metersOn ? 'Meters: on' : 'Meters: off', () => {
 // level, blend and pan are known, so each amp's share is worked out as the pedal's merge does it (dsp.c).
 // Loudness: the pedal's analyser (the EQ graph's) gives the energy of 43 ms of a block's input or output, and
 // the controller weighs it as LUFS does (BS.1770's K filter, orl_spectrum_kdb). The page moves the analyser
-// between the ends of path A and B, the mixer and the end of the chain, 0.4 s each, and works out the
+// between the ends of path A and B, the mixer and the end of the chain, 0.4 s each (longer when a busy pedal
+// has sent less than two pieces by then), and works out the
 // loudness of the whole sound from them: L = A x its left gain + B x its left gain, the share A and B have in
 // common taken from what the mixer measures. All of it before the pedal's volume, so sounds compare
 // whatever the volume knob does.
 
-const HOLD_S = [3, 5, 10, 20], DWELL_MS = 400, GATE = -60, RELATIVE = 10, ENOUGH = 6, EVEN = 0.5;
+const HOLD_S = [3, 5, 10, 20], DWELL_MS = 400, DWELL_MAX_MS = 2000, DEAF_MS = 5000, GATE = -60, RELATIVE = 10, ENOUGH = 6, EVEN = 0.5;
 const LEVEL_DB = 4 * 20 * Math.log10(2) / 127;                         // a built-in amp's Level: dB a step (amp_sim.c)
 let holdS = HOLD_S.includes(+localStorage.getItem('memory')) ? +localStorage.getItem('memory') : 5;     // the memory, seconds
 let target = parseFloat(localStorage.getItem('target'));                // the loudness all sounds should have; NaN = none
 let polls = [], frames = [];                                            // {t, v}: the levels; {t, b, i, o}: loudness, dB
-const rot = {b: -1, since: 0, until: 0};                                // the block being analysed
+const rot = {b: -1, since: 0, until: 0, got: 0, heard: 0};              // the block being analysed; how much of it came; when the pedal last sent any
 function forget() { polls = []; frames = []; drawLevels(); }
 
 const auditionable = () => !!ed && !!split()[0] && !split()[1];         // two paths with the full sound each
@@ -512,10 +513,13 @@ function mixer() {
 const dbOf = g => 20 * Math.log10(Math.abs(g));
 
 // The loudness at point p over the memory, in dB (K-weighted, before the volume): the 43 ms pieces above
-// -60 dB, then those within 10 dB of their mean, as LUFS gates. null until there are enough.
+// -60 dB, then those within 10 dB of their mean, as LUFS gates. null until there are enough: a busy pedal
+// sends only a few a second, so the last ones of three times the memory do too.
 function loudAt(p, since) {
   if (p.b < 0) return null;
-  const xs = frames.filter(f => f.b === p.b && f.t >= since).map(f => (p.side ? f.o : f.i) / 10).filter(x => x > GATE);
+  const from = t => frames.filter(f => f.b === p.b && f.t >= t).map(f => (p.side ? f.o : f.i) / 10).filter(x => x > GATE);
+  let xs = from(since);
+  if (xs.length < ENOUGH) xs = from(since - 2 * holdS * 1000).slice(-ENOUGH);
   const mean = ys => 10 * Math.log10(ys.reduce((s, x) => s + 10 ** (x / 10), 0) / ys.length);
   if (xs.length < ENOUGH) return null;
   const m = mean(xs);
@@ -675,7 +679,7 @@ function drawLevels() {
   lv.whole.textContent = soloNow() ? 'Shows with Both' : m.whole == null ? '– LUFS' : `${m.whole.toFixed(1)} LUFS`;
   lv.whole.classList.toggle('dim', m.whole == null || !!soloNow());
   const off = m.whole != null && !isNaN(target) ? m.whole - target : null;
-  lv.vs.textContent = soloNow() ? 'You hear one amp alone.' : isNaN(target) ? 'Set a target to match your sounds to.'
+  lv.vs.textContent = soloNow() ? 'You hear one amp alone.' : m.whole == null && deaf() ? 'The pedal sends no measurements. It may be too busy.' : isNaN(target) ? 'Set a target to match your sounds to.'
     : off == null ? 'Play to measure.' : Math.abs(off) < EVEN ? 'On the target.' : `${Math.abs(off).toFixed(1)} dB ${off > 0 ? 'above' : 'below'} the target.`;
   lv.vs.title = lv.vs.textContent;
   let moves = null;
@@ -691,6 +695,8 @@ function ampName(l) {
   return amp >= 0 ? blockTitle(amp)[0] : '';
 }
 
+// The pedal is asked and sends nothing: its analyser only gets the time the sound leaves over
+const deaf = () => rot.b >= 0 && performance.now() - rot.heard > DEAF_MS;
 // Which block the analyser looks at now: each in turn, DWELL_MS each, while nothing else needs it
 function listenTo() {
   const P = points(), pts = !P.two ? [P.end] : soloNow() ? [P.a, P.b] : [P.a, P.b, P.mix, P.end];
@@ -700,10 +706,12 @@ function specAsk() {
   const bs = metersOn && !eqSpectrumBox() ? listenTo() : [];
   if (!bs.length) { rot.b = -1; return ''; }
   const t = performance.now();
-  if (!bs.includes(rot.b) || (bs.length > 1 && t >= rot.until)) {
+  if (rot.b < 0) rot.heard = t;
+  if (!bs.includes(rot.b) || (bs.length > 1 && t >= rot.until + (rot.got > 1 ? 0 : DWELL_MAX_MS - DWELL_MS))) {
     rot.b = bs[(bs.indexOf(rot.b) + 1) % bs.length];
     rot.since = 0;
     rot.until = t + DWELL_MS;
+    rot.got = 0;
   }
   return `&spec=${rot.b}&ss=${rot.since}`;
 }
@@ -711,6 +719,7 @@ function takeLoud(s) {
   if (!s || s.b !== rot.b) return;
   const t = performance.now(), keep = t - HOLD_S.at(-1) * 1000;
   if (s.n) rot.since = s.n;
+  if (s.e.length) { rot.got += s.e.length; rot.heard = t; }
   for (const [i, o] of s.e) frames.push({t, b: s.b, i, o});
   while (frames.length && frames[0].t < keep) frames.shift();
 }
