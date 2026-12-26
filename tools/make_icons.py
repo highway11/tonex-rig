@@ -187,7 +187,8 @@ def render(shapes, size):
 
 
 BY_CATEGORY = {1: "gate", 2: "comp", 3: "drive", 4: "eq", 5: "filter", 6: "mod1", 7: "mod2", 8: "pitch", 9: "delay",
-               10: "reverb", 11: "acoustic", 12: "freeze", 13: "boost", 14: "feedback", 15: "unknown", 0: "amp"}
+               10: "reverb", 11: "acoustic", 12: "freeze", 13: "boost", 14: "feedback", 15: "unknown", 0: "amp", 16: "cab"}
+SMALL = 28                               # for the two paths of the chain view, which are half as high
 
 
 def main():
@@ -211,13 +212,15 @@ def main():
 #include "lvgl.h"
 
 """
-    for name in BY_CATEGORY.values():
-        px = render(ICONS[name], SIZE)
-        rows = "\n".join("    " + ",".join(str(v) for v in px[i:i + SIZE]) + "," for i in range(0, len(px), SIZE))
-        text += f"static const uint8_t {name}_px[] = {{\n{rows}\n}};\n"
-    text += "\n#define ICON(d) { .header = { .cf = LV_IMG_CF_ALPHA_8BIT, .w = %d, .h = %d }, .data_size = sizeof(d), .data = d }\n" % (SIZE, SIZE)
-    text += "const lv_img_dsc_t FX_ICON[16] = {       // by category, 0 = an amp\n"
-    text += "".join(f"    [{c}] = ICON({name}_px),\n" for c, name in sorted(BY_CATEGORY.items())) + "};\n"
+    for size, tail in (SIZE, "px"), (SMALL, "small"):
+        for name in BY_CATEGORY.values():
+            px = render(ICONS[name], size)
+            rows = "\n".join("    " + ",".join(str(v) for v in px[i:i + size]) + "," for i in range(0, len(px), size))
+            text += f"static const uint8_t {name}_{tail}[] = {{\n{rows}\n}};\n"
+    text += "\n#define ICON(d, size) { .header = { .cf = LV_IMG_CF_ALPHA_8BIT, .w = size, .h = size }, .data_size = sizeof(d), .data = d }\n"
+    for array, size, tail in ("FX_ICON", SIZE, "px"), ("FX_ICON_SMALL", SMALL, "small"):
+        text += f"const lv_img_dsc_t {array}[17] = {{       // by category, 0 = an amp, 16 = a cab\n"
+        text += "".join(f"    [{c}] = ICON({name}_{tail}, {size}),\n" for c, name in sorted(BY_CATEGORY.items())) + "};\n"
     out.write_text(text, encoding="utf-8", newline="\n")
     print(f"{out.name}: {len(BY_CATEGORY)} icons")
 

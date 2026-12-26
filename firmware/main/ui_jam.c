@@ -6,15 +6,15 @@
 #include "foot.h"
 #include "ui_parts.h"
 
-extern const lv_img_dsc_t FX_ICON[16];           // fx_icons.c
+extern const lv_img_dsc_t FX_ICON[17];           // fx_icons.c
 
 #define C_AMP  0xF25A48
 #define C_NO   0x8E1B1B
 #define TILE_W 190
 #define TILE_H 132
 
-static lv_obj_t *s_all, *s_board, *s_amp, *s_line, *s_bpm, *s_beat, *s_cpu, *s_exp[EXP_PEDALS], *s_bar[EXP_PEDALS];
-static struct { lv_obj_t *box, *icon, *name, *state; } s_tile[JAM_SWITCHES];
+static lv_obj_t *s_all, *s_chain, *s_look, *s_look_label, *s_board, *s_amp, *s_line, *s_bpm, *s_beat, *s_cpu, *s_exp[EXP_PEDALS], *s_bar[EXP_PEDALS];
+static struct { lv_obj_t *box, *icon, *name, *state, *number; } s_tile[JAM_SWITCHES];
 static lv_obj_t *s_edit_btn, *s_edit_label, *s_open[1 + EXP_PEDALS];     // while editing: the amps and the pedals
 static bool s_edit, s_force;
 static uint16_t s_amp_was;               // before the press that is held
@@ -53,16 +53,16 @@ static void on_open(lv_event_t *e)       // 0 = the amps, 1.. = a pedal
     else page_amps();
 }
 
-static void on_tile(lv_event_t *e)
+static void on_look(lv_event_t *e)
+{
+    (void)e;
+    stage_jam_look_set(!stage_jam_look());
+    s_force = true;
+}
+
+static void touched(lv_event_code_t c, int n)            // a tile, here or in the chain: pressed, or held
 {
     static stage_jam_t v;
-    const lv_event_code_t c = lv_event_get_code(e);
-    const int n = DATA(e);
-    if (s_edit) {
-        if (c == LV_EVENT_CLICKED) page_switch(n);
-        return;
-    }
-    if (c != LV_EVENT_PRESSED && c != LV_EVENT_LONG_PRESSED) return;
     stage_jam_view(&v);
     const uint8_t job = v.tile[n].job;
     if (c == LV_EVENT_PRESSED) {
@@ -76,6 +76,13 @@ static void on_tile(lv_event_t *e)
         if (s_amp_was && s_amp_was != v.amp_id) stage_jam_amp(s_amp_was);
         page_amps();
     }
+}
+
+static void on_tile(lv_event_t *e)
+{
+    const lv_event_code_t c = lv_event_get_code(e);
+    if (s_edit && c == LV_EVENT_CLICKED) page_switch(DATA(e));
+    else if (!s_edit && (c == LV_EVENT_PRESSED || c == LV_EVENT_LONG_PRESSED)) touched(c, DATA(e));
 }
 
 static void on_song(lv_event_t *e)
@@ -102,6 +109,7 @@ static void draw_tile(int i, const stage_jam_t *v)
     show(s_tile[i].icon, fav || amp);
     lv_obj_set_style_text_color(s_tile[i].name, lv_color_hex(ink), 0);
     lv_obj_set_style_text_color(s_tile[i].state, lv_color_hex(no || on ? ink : C_SOFT), 0);
+    lv_obj_set_style_text_color(s_tile[i].number, lv_color_hex(no || on ? ink : C_SOFT), 0);
     lv_label_set_text(s_tile[i].name, v->tile[i].name[0] ? v->tile[i].name : JOB[job]);
     lv_obj_set_style_border_width(s_tile[i].box, s_edit ? 3 : 0, 0);
     lv_obj_set_style_pad_all(s_tile[i].box, s_edit ? 7 : 10, 0);         // the border counts too
@@ -125,7 +133,11 @@ void jam_refresh(const stage_view_t *stage)
         lv_label_set_text(s_edit_label, s_edit ? LV_SYMBOL_OK "  Done" : LV_SYMBOL_EDIT "  Edit");
         lv_obj_set_style_bg_color(s_edit_btn, lv_color_hex(s_edit ? C_WAIT : C_OFF), 0);
         for (int i = 0; i <= EXP_PEDALS; i++) show(s_open[i], s_edit);
+        lv_label_set_text(s_look_label, stage_jam_look() ? "Tiles" : "Chain");
+        show(s_look, !s_edit);
+        show(s_chain, stage_jam_look() && !s_edit);      // it covers the tiles, which edit the switches as they lie on the floor
     }
+    if (stage_jam_look() && !s_edit) jam_chain_refresh(&v, note, all);
     if (all || strcmp(v.board, s_was.board) != 0) lv_label_set_text(s_board, v.board);
     if (all || strcmp(v.amp, s_was.amp) != 0 || v.wait != s_was.wait) {
         const lv_coord_t w = lv_txt_get_width(v.amp, strlen(v.amp), &lv_font_montserrat_48, 0, LV_TEXT_FLAG_NONE);
@@ -180,20 +192,22 @@ void jam_build_view(lv_event_cb_t on_menu)
 {
     lv_obj_t *p = s_all = plain(lv_scr_act(), 0, 0, LCD_W, LCD_H, 0);
     lv_obj_add_flag(p, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_set_size(ui_button(p, LV_SYMBOL_LIST "  Menu", LV_ALIGN_TOP_LEFT, 8, 6, on_menu, 0, NULL), 116, 48);
-    lv_obj_t *b = ui_button(p, "", LV_ALIGN_TOP_LEFT, 132, 6, open_boards, 0, NULL);
-    lv_obj_set_size(b, 224, 48);
+    lv_obj_set_size(ui_button(p, LV_SYMBOL_LIST "  Menu", LV_ALIGN_TOP_LEFT, 8, 6, on_menu, 0, NULL), 112, 48);
+    lv_obj_t *b = ui_button(p, "", LV_ALIGN_TOP_LEFT, 128, 6, open_boards, 0, NULL);
+    lv_obj_set_size(b, 186, 48);
     lv_obj_del(lv_obj_get_child(b, 0));
-    s_board = ui_label(b, &lv_font_montserrat_28, C_TEXT, LV_ALIGN_LEFT_MID, 0, 0, 164);
+    s_board = ui_label(b, &lv_font_montserrat_28, C_TEXT, LV_ALIGN_LEFT_MID, 0, 0, 130);
     lv_obj_set_height(s_board, 32);
     lv_label_set_text(ui_label(b, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_RIGHT_MID, 0, 0, 0), LV_SYMBOL_DOWN);
-    s_beat = plain(p, 370, 13, 14, 14, C_OFF);
+    s_beat = plain(p, 324, 13, 14, 14, C_OFF);
     lv_obj_set_style_radius(s_beat, LV_RADIUS_CIRCLE, 0);
-    s_bpm = ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_TOP_LEFT, 392, 8, 0);
-    s_cpu = ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_TOP_LEFT, 392, 32, 0);
+    s_bpm = ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_TOP_LEFT, 344, 8, 0);
+    s_cpu = ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_TOP_LEFT, 344, 32, 0);
     lv_obj_set_size(ui_button(p, "Song mode", LV_ALIGN_TOP_RIGHT, -8, 6, on_song, 0, NULL), 136, 48);
     s_edit_btn = ui_button(p, "", LV_ALIGN_TOP_RIGHT, -152, 6, on_edit, 0, &s_edit_label);
-    lv_obj_set_size(s_edit_btn, 124, 48);
+    lv_obj_set_size(s_edit_btn, 108, 48);
+    s_look = ui_button(p, "", LV_ALIGN_TOP_RIGHT, -268, 6, on_look, 0, &s_look_label);
+    lv_obj_set_size(s_look, 84, 48);
 
     s_amp = ui_label(p, &lv_font_montserrat_48, C_TEXT, LV_ALIGN_TOP_LEFT, 12, 62, 380);
     lv_obj_set_height(s_amp, 54);
@@ -228,8 +242,11 @@ void jam_build_view(lv_event_cb_t on_menu)
         lv_img_set_src(s_tile[i].icon, &FX_ICON[0]);
         lv_obj_set_style_img_recolor_opa(s_tile[i].icon, LV_OPA_COVER, 0);
         s_tile[i].state = ui_label(t, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_TOP_RIGHT, 0, 8, 0);
+        s_tile[i].number = ui_label(t, &lv_font_montserrat_28, C_SOFT, LV_ALIGN_TOP_MID, 0, 6, 0);
+        lv_label_set_text_fmt(s_tile[i].number, "%d", JAM_NUMBER[i]);
         s_tile[i].name = ui_label(t, &lv_font_montserrat_28, C_TEXT, LV_ALIGN_BOTTOM_LEFT, 0, 4, TILE_W - 16);
         lv_obj_set_style_text_line_space(s_tile[i].name, -4, 0);
         lv_obj_set_height(s_tile[i].name, 62);
     }
+    s_chain = jam_chain_build(p, touched);
 }

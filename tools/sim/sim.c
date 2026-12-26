@@ -1399,6 +1399,97 @@ static uint8_t tile_p(int n, int i)      // what the pedal has for that switch's
     return 255;
 }
 
+static void chain_touch(int sw, int block, int ms)
+{
+    lv_point_t p;
+    const bool there = jam_chain_find(sw, block, &p);
+    CHECK(there, "in the chain: switch %d, block %d", sw, block);
+    if (!there) return;
+    s_finger = p;
+    s_touching = true;
+    run(ms);
+    s_touching = false;
+    run(150);
+}
+static int chain_x(int sw) { lv_point_t p = { -1, -1 }; jam_chain_find(sw, -1, &p); return p.y * 1000 + p.x; }        // further on is more
+
+// The second argument plays one part of it all, after the start they share. Without it: everything but these.
+static const char *s_part_only = "";
+static bool only(const char *part) { return !strcmp(s_part_only, part); }
+static int finish(void)
+{
+    printf("%d failures, %d errors logged\n", sim_failures, sim_errors);
+    return sim_failures != 0 || sim_errors != 0;
+}
+
+static void jam_look(void)               // the signal chain in place of the tiles
+{
+    printf("== the chain in jam mode\n");
+    stage_jam_t v;
+    static stage_jam_chain_t c;
+    stage_jam(4); run(2500);
+    for (int i = 0; i < 8; i++) if (jam_on(i)) jam_tap(i);
+    run(1500);
+    CHECK(!stage_jam_look() && find_text(lv_scr_act(), "Chain"), "tiles at first");
+    tap_on("Chain"); run(300);
+    CHECK(stage_jam_look() && find_text(lv_scr_act(), "Tiles"), "the chain");
+    shot("16g_chain");
+    stage_jam_view(&v);
+    stage_jam_chain(&c);
+    int favs = 0, amps = 0;
+    for (int i = 0; i < c.count; i++) {
+        favs += c.item[i].sw >= 0;
+        amps += c.item[i].block == 3 || c.item[i].block == 4;
+        if (c.item[i].sw >= 0) CHECK(!strcmp(c.item[i].name, v.tile[c.item[i].sw].name) && c.item[i].on == v.tile[c.item[i].sw].on, "%s", c.item[i].name);
+    }
+    CHECK(favs == 8 && amps >= 1 && c.amps[0] && c.gain[0].name[0], "all in it: %d, %d", favs, amps);
+    CHECK(chain_x(0) < chain_x(1) && chain_x(1) < chain_x(3) && chain_x(3) < chain_x(5), "RAT, chorus, delay, reverb");
+    chain_touch(1, -1, 60); run(1200);
+    CHECK(jam_on(1), "a tap switches it");
+    chain_touch(0, -1, 60); run(1200);
+    shot("16h_chain_on");
+    stage_jam_view(&v);
+    check_jam("by the chain", v.amp);
+    chain_touch(1, -1, 700);
+    CHECK(ui_open() && jam_on(1) && find_text(ui_open(), "Switch"), "held: its page, and not switched");
+    tap_on("Close"); run(60);
+    chain_touch(-1, 3, 60); run(60);
+    CHECK(ui_open() && find_text(ui_open(), "Amps"), "an amp's page");
+    tap_on("Close"); run(60);
+    touch(100, 80); run(60); shot("16l_presets");
+    CHECK(ui_open() && find_text(ui_open(), "Save as a new amp preset"), "the presets");
+    tap_on("Close"); run(60);
+    touch(100, 160); run(60);
+    CHECK(ui_open() && find_text(ui_open(), "Undo") == NULL && find_text(ui_open(), "Amps"), "a bar opens the amp");
+    tap_on("Close"); run(60);
+    touch(560, 160); run(60);
+    CHECK(ui_open() && find_text(ui_open(), "Expression pedal A"), "and the pedal's bar the pedal");
+    tap_on("Close"); run(60);
+    stage_jam_view(&v);
+    const int first = v.amp_at;
+    for (int i = 0; i < 3; i++) {
+        chain_touch(9, -1, 60); run(2500);               // amp up
+        char name[24];
+        sprintf(name, "16i_chain_amp%d", i);
+        shot(name);
+        stage_jam_view(&v);
+        CHECK(v.amp_at == (first + i) % v.amps + 1 && jam_on(0) && jam_on(1), "preset %d", v.amp_at);
+    }
+    jam_tap(3); jam_tap(5); jam_tap(6); run(300); shot("16j_chain_more");
+    for (int i = 0; i < 8; i++) if (jam_on(i)) jam_tap(i);
+    tap_on("Edit"); run(100);
+    CHECK(find_text(lv_scr_act(), "Done") && find_text(lv_scr_act(), "Pedal A"), "the tiles, to edit them");
+    tile(1); run(60);
+    CHECK(ui_open() && find_text(ui_open(), "Chorus"), "a tile's page");
+    tap_on("Close"); run(60);
+    tap_on("Done"); run(100);
+    CHECK(stage_jam_look(), "and back to the chain");
+    tap_on("Tiles"); run(100);
+    CHECK(!stage_jam_look() && find_text(lv_scr_act(), "Chain"), "the tiles again");
+    shot("16k_tiles");
+    run(1500);
+}
+
 static void jam_touch(void)              // boards, favourites and amps changed on the touchscreen
 {
     printf("== editing in jam mode\n");
@@ -1411,7 +1502,13 @@ static void jam_touch(void)              // boards, favourites and amps changed 
     run(1500);
     tap_on("Ambient"); run(60); tap_on("New board"); run(60); shot("17_keyboard"); name_it("Touch"); run(1500);
     stage_jam_view(&v);
-    CHECK(lib.boards == boards + 1 && !strcmp(v.board, "Touchq") && lib.board[boards].sw[0].fav == lib.fav[0].id && lib.board[boards].sw[9].job == SW_AMP_UP, "a new board: %s", v.board);
+    CHECK(lib.boards == boards + 1 && !strcmp(v.board, "Touchq") && lib.board[boards].sw[3].fav == lib.fav[0].id && lib.board[boards].sw[7].fav == lib.fav[3].id
+          && lib.board[boards].sw[0].fav == lib.fav[4].id && lib.board[boards].sw[9].job == SW_AMP_UP, "a new board, filled from switch 1 on: %s", v.board);
+    stage_lock();
+    for (int i = 0; i < 8; i++) lib.board[boards].sw[i] = (jam_switch_t){ SW_FAV, lib.fav[i].id };       // as the rest expects
+    stage_edited();
+    stage_unlock();
+    run(1500);
     CHECK(find_text(lv_scr_act(), "Done") && find_text(lv_scr_act(), "Pedal A"), "to be filled");
     shot("17b_jam_edit");
 
@@ -1858,7 +1955,8 @@ static void jam(void)
     size_t k = sizeof(kept);
     CHECK(nvs_get_blob(1, "jam", kept, &k) == ESP_OK && kept[0] == 1 && kept[1] == 7 && kept[2] == id[1], "kept for a restart: %d %d %d", kept[0], kept[1], kept[2]);
 
-    jam_touch();
+    if (only("chain")) jam_look();
+    if (only("touch")) jam_touch();
     stage_jam(7); run(2500);
 
     stage_lock();                                        // the board in use is deleted on the page
@@ -2333,6 +2431,7 @@ static int s_part_box(int part)          // the button of a part of the song tha
 
 int main(int argc, char **argv)
 {
+    s_part_only = argc > 2 ? argv[2] : "";
     const bool second = argc > 1 && !strcmp(argv[1], "again");
     s_fw149 = argc > 1 && !strcmp(argv[1], "fw149");
     s_beat_fw = s_fw149 || (argc > 1 && !strcmp(argv[1], "beat"));
@@ -2438,6 +2537,21 @@ int main(int argc, char **argv)
     check_sound("first song");
     shot("05_stage");
 
+    if (only("touch") || only("chain")) {
+        jam();
+        return finish();
+    }
+    if (only("sounds")) {
+        s_eq.ext[1] = 90;                                // the master EQ as the main part sets it by hand
+        if (s_fw68) s_eq.cut[0] = 40, s_eq.cut[1] = 100, s_eq.slopes = 1 | 3 << 2;
+        stage_master_set(&s_eq); run(2500);
+        own_eqs();
+        own_tempos();
+        pedals_in_a_sound();
+        new_effects();
+        return finish();
+    }
+    if (only("songs")) {
     printf("== every song and part of the setlist\n");
     int worst = 0, waits = 0, parts = 0;
     for (int pos = 0; pos < lib.set[0].count; pos++) {
@@ -2518,6 +2632,8 @@ int main(int argc, char **argv)
     run(2500);
     press(3);
     check_sound("after random presses");
+    return finish();
+    }
 
     printf("== effects, hold, tap tempo\n");
     int off = orl_fx(&s_live, 7)[0];
@@ -2702,15 +2818,6 @@ int main(int argc, char **argv)
         s_eq.cut[0] = 0, s_eq.cut[1] = 127;
         stage_master_set(&s_eq); run(2500);
         check_sound("EQ without cuts again");
-    }
-    {
-        int set, pos;
-        stage_where(&set, &pos);
-        own_eqs();
-        own_tempos();
-    pedals_in_a_sound();
-        new_effects();
-        stage_goto(set, pos); run(3000);
     }
     WaitForSingleObject(s_pm, INFINITE); s_status.params.volume = 100; ReleaseSemaphore(s_pm, 1, 0);   // the pedal's knob
     shot("20_master_knob");

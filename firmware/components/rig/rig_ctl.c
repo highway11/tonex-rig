@@ -456,6 +456,97 @@ static float delay_ms(int type, int v)                   // fx_curves.h
     return type == 5 ? 35 + t * 115 : 20 + (type == 7 ? 980 : 1980) * (0.2f * t + 0.8f * t * t);
 }
 
+// What the pedal makes of a knob, as OpenRig's own app says it (views/tonex.rs, tonex_comp.rs)
+
+static void fine_ms(float t, char *o, size_t n)
+{
+    if (t < 10) snprintf(o, n, "%.1f ms", (double)t);
+    else ms(t, o, n);
+}
+
+static float ratio(float from, float to, float t) { return from * powf(to / from, t); }
+
+static float twelve(int v) { return (v - 64) * (v < 64 ? 12 / 64.0f : 12 / 63.0f); }     // dB, 0 in the middle
+
+static bool gate_text(int type, int i, int v, char *o, size_t n)
+{
+    const float t = v / 127.0f, r = v / 126.0f;
+    if (i == 0) snprintf(o, n, "%.0f dB", (double)(-80 + 60 * t));
+    else if (type == 2 && i == 1 && v == 127) snprintf(o, n, "Limiter");
+    else if (type == 2 && i == 1) snprintf(o, n, "%.1f:1", (double)(1.5f + 18.5f * r * r));
+    else if (type == 2 && i == 2) snprintf(o, n, "%.1f dB", (double)(20 * t));
+    else if (type == 2) fine_ms(exp2f(6.90689f * t), o, n);
+    else if (i == 1) ms(20 + 480 * t, o, n);
+    else if (i == 2) ms(148 * t, o, n);
+    else if (v) return false;
+    else snprintf(o, n, "Mute");
+    return true;
+}
+
+static bool comp_text(int type, int i, int v, char *o, size_t n)
+{
+    static const char *const FET[] = { "4:1", "8:1", "12:1", "20:1", "All" };
+    static const uint8_t DRIVE[8] = { 30, 0, 30, 30, 30, 36, 36, 24 };
+    const float t = v / 127.0f;
+    if (i == 3) {
+        db((v - 64) * (type == 1 ? 12 : 15) / 63.0f, o, n);
+        return true;
+    }
+    if (i == 0 && type != 1) {
+        snprintf(o, n, "+%.0f dB", (double)(DRIVE[type & 7] * t));
+        return true;
+    }
+    switch (type << 4 | i) {
+    case 0x01: fine_ms(2000 * powf(0.15f, t), o, n); return true;
+    case 0x10: snprintf(o, n, "%.0f dB", (double)(-10 - 40 * t)); return true;
+    case 0x11:
+        if (v == 127) snprintf(o, n, "Limiter");
+        else snprintf(o, n, "%.1f:1", (double)(1.5f + 18.5f * t * t));
+        return true;
+    case 0x12: fine_ms(ratio(0.3f, 60, t), o, n); return true;
+    case 0x21: case 0x31: fine_ms(ratio(1, 25, t), o, n); return true;
+    case 0x22: case 0x32:
+        if (v) hz(type == 2 ? ratio(4500, 12000, t) : ratio(6000, 14000, t), o, n);
+        else snprintf(o, n, "Stock");
+        return true;
+    case 0x42: db((v - 64) * 8 / 63.0f, o, n); return true;
+    case 0x51: fine_ms(ratio(0.5f, 40, t), o, n); return true;
+    case 0x52: db((v - 64) * 10 / 63.0f, o, n); return true;
+    case 0x61: snprintf(o, n, "%s", FET[v * 5 / 128]); return true;
+    case 0x62: fine_ms(ratio(50, 1100, t), o, n); return true;
+    case 0x71: hz(ratio(2500, 10000, t), o, n); return true;
+    }
+    return false;
+}
+
+static void curve_db(int v, bool steep, char *o, size_t n)       // fx.c: eq_curve, and the amps' input (steep)
+{
+    const float t = v / 127.0f, up = (t - 0.5f) * 2;
+    if (v == 64) snprintf(o, n, "0.0 dB");
+    else db(20 * log10f(t <= 0.5f ? 0.25f + 1.5f * t : 1 + (steep ? 3 * up * up : 1.5f * up)), o, n);
+}
+
+static void amp_text(int block, int model, int i, int v, char *o, size_t n)      // the percentage is there already
+{
+    const float t = v / 127.0f;
+    if (block >= 12) {                                   // a cab
+        if (i == 2) db(twelve(v), o, n);
+        else if (i == 3) snprintf(o, n, "%.2f ms", (double)(5 * t));
+        else if (i == 0 ? v <= 1 : v >= 126) snprintf(o, n, "Off");
+        else hz(i ? 2000 * powf(9, t) : 20 * powf(15, t), o, n);
+    } else if (model) {                                  // built in
+        if (i == 2) db((v - 64) * 6 / 64.0f, o, n);
+        else if (i == 3) db(twelve(v), o, n);
+    } else if (i == 0) {
+        curve_db(v, true, o, n);
+    } else if (i == 1) {
+        if (v) db(20 * log10f(v / 64.0f), o, n);
+        else snprintf(o, n, "Mute");
+    } else if (i == 3) {
+        snprintf(o, n, "%.2f ms", (double)(v <= 80 ? v * 5 / 80.0f : 5 + (v - 80) * 35 / 47.0f));
+    }
+}
+
 static bool param_text(uint8_t cat, int type, int i, int v, char *o, size_t n)   // false: a percentage
 {
     static const char *const NOTE[] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
@@ -464,6 +555,36 @@ static bool param_text(uint8_t cat, int type, int i, int v, char *o, size_t n)  
     static const char *const DROP[] = { "Std", "-1 (Eb)", "-2 (D)", "-3 (C#)", "-4 (C)", "-5 (B)", "-6 (Bb)", "-7 (A)", "-8 st", "-9 st", "-10 st", "-11 st", "-1 oct" };
     const float t = v / 127.0f;
     const int at = cat << 8 | type << 4 | i;
+    if (cat == 1) return gate_text(type, i, v, o, n);
+    if (cat == FX_COMP) return comp_text(type, i, v, o, n);
+    if (cat == FX_EQ) {
+        if (i < 3) curve_db(v, false, o, n);
+        else db(20 * log10f(0.5f + 1.5f * t), o, n);
+        return true;
+    }
+    if (cat == FX_FEEDBACK && i < 3) {
+        if (i == 0) snprintf(o, n, "%.0f%%", (double)(160 * t * t));
+        else if (i == 1) ms(100 * exp2f(5 * t), o, n);
+        else snprintf(o, n, "%.0f dB", (double)(-12 - 48 * t));
+        return true;
+    }
+    if (cat == FX_FREEZE && type < 2 && i < 3) {
+        if (i == 0) snprintf(o, n, "%.0f%%", (double)(150 * t));
+        else fine_ms(i == 1 ? 5 * exp2f(8.2288f * t) : 20 * exp2f(7.2288f * t), o, n);
+        return true;
+    }
+    if (cat == FX_ACOUSTIC && i == 1 && v != 64) {
+        snprintf(o, n, "%s %d%%", v < 64 ? "Dark" : "Bright", v < 64 ? (int)((64 - v) / 0.64f + 0.5f) : (int)((v - 64) / 0.63f + 0.5f));
+        return true;
+    }
+    if (cat == FX_ACOUSTIC && i == 1) {
+        snprintf(o, n, "Centre");
+        return true;
+    }
+    if (cat == FX_ACOUSTIC && i == 3) {
+        db(twelve(v), o, n);
+        return true;
+    }
     #define AT(c, s, k) ((c) << 8 | (s) << 4 | (k))
     switch (at) {
     case AT(FX_MOD2, 6, 0): snprintf(o, n, "%.1f Hz", (double)(0.5f + 11.5f * t)); return true;
@@ -484,6 +605,10 @@ static bool param_text(uint8_t cat, int type, int i, int v, char *o, size_t n)  
     case AT(FX_FREEZE, 2, 1): ms(20 * exp2f(6.643856f * t), o, n); return true;
     case AT(FX_FREEZE, 3, 0): ms(15 * exp2f(6.058894f * t), o, n); return true;
     case AT(FX_FREEZE, 3, 1): snprintf(o, n, "%+.1f st", (double)(-12 + 24 * t)); return true;
+    case AT(FX_FILTER, 4, 0): snprintf(o, n, "%.1f Hz", (double)(0.25f + 7.5f * t)); return true;
+    case AT(FX_BOOST, 0, 0): db(20 * log10f(1 + 9 * t * t), o, n); return true;
+    case AT(FX_BOOST, 0, 1): case AT(FX_BOOST, 0, 3): db((v - 64) * 15 / 63.0f, o, n); return true;
+    case AT(FX_EXT, 0, 1): case AT(FX_EXT, 0, 2): db(twelve(v), o, n); return true;      // the Dynamic EQ
     case AT(FX_BOOST, 3, 0): snprintf(o, n, "%d bits", step(v, 14) > 14 ? 2 : 16 - step(v, 14)); return true;
     case AT(FX_BOOST, 3, 1): hz(48000 * exp2f(-6.321928f * t), o, n); return true;
     case AT(FX_BOOST, 3, 3): hz(600 * exp2f(4.736966f * t), o, n); return true;
@@ -581,7 +706,9 @@ void ctl_text(const orl_state_t *st, int b, int field, uint8_t v, char *o, size_
         }
         return;
     }
-    if (!has(st, b, field) || !cat) return;
+    if (!has(st, b, field)) return;
+    if (!cat && field < TWEAK_EXT) amp_text(b, orl_fx_c(st, b)[1], field - TWEAK_P0, v, o, n);
+    if (!cat) return;
     if (field < TWEAK_EXT) {
         param_text(cat, type_of(st, b), field - TWEAK_P0, v, o, n);
         return;

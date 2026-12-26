@@ -289,6 +289,8 @@ void jam_empty(orl_state_t *st, int block)
 
 // ---- boards
 
+const uint8_t JAM_NUMBER[JAM_SWITCHES] = { 5, 6, 7, 1, 2, 3, 8, 4, 9, 10 };
+
 bool board_ok(const board_t *b)
 {
     if (!b->id || !b->name[0]) return false;
@@ -304,7 +306,10 @@ void board_default(board_t *b, const fav_t *fav, int n)
 {
     memset(b, 0, sizeof(*b));
     strcpy(b->name, "Jam");
-    for (int i = 0; i < 8 && i < n; i++) b->sw[i] = (jam_switch_t){ SW_FAV, fav[i].id };
+    for (int i = 0; i < JAM_SWITCHES; i++) {
+        const int k = JAM_NUMBER[i] - 1;
+        if (k < 8 && k < n) b->sw[i] = (jam_switch_t){ SW_FAV, fav[k].id };
+    }
     b->sw[8].job = SW_AMP_DOWN;
     b->sw[9].job = SW_AMP_UP;
 }
@@ -325,6 +330,40 @@ int jam_where(const jam_in_t in[ORL_BLOCKS], uint16_t fav)
 {
     for (int b = 0; fav && b < ORL_BLOCKS; b++) if (in[b].fav == fav) return b;
     return -1;
+}
+
+int jam_chain(const orl_state_t *st, const jam_in_t in[ORL_BLOCKS], uint16_t hide, const fav_t *const *fav, int n, chain_t out[CHAIN_MAX])
+{
+    const uint8_t *order = st->b + ORL_ST_ORDER, *lane = st->b + ORL_ST_LANES;
+    const bool two = st->b[ORL_ST_SPLIT];
+    uint8_t cat[CHAIN_MAX];
+    int count = 0, first = ORL_BLOCKS, last = -1;
+    for (int i = 0; i < ORL_BLOCKS; i++) {
+        if (holds_effect(order[i])) continue;
+        if (first == ORL_BLOCKS) first = i;
+        last = i;
+    }
+    for (int i = 0; i < ORL_BLOCKS; i++) {
+        const int b = order[i];
+        const uint8_t *fx = orl_fx_c(st, b);
+        if (hide >> b & 1 || (holds_effect(b) && !in[b].fav && !fx[0])) continue;
+        cat[count] = holds_effect(b) ? orl_category(b, fx[1]) : 0;
+        out[count++] = (chain_t){ (uint8_t)b, two ? lane[b] : i < first ? 0 : i > last ? 3 : 1, in[b].fav };
+    }
+    for (int k = 0; k < n; k++) {
+        if (jam_where(in, fav[k]->id) >= 0) continue;
+        const uint8_t c = fav_category(fav[k]), to = fav[k]->before ? 0 : 3;
+        int at = -1;
+        for (int i = 0; i < count; i++) if (out[i].lane == to && cat[i] && rank(cat[i]) <= rank(c)) at = i + 1;      // as place()
+        for (int i = 0; i < count && at < 0; i++) if (out[i].lane == to) at = i;
+        if (at < 0) at = to ? count : 0;
+        memmove(out + at + 1, out + at, (size_t)(count - at) * sizeof(*out));
+        memmove(cat + at + 1, cat + at, (size_t)(count - at));
+        out[at] = (chain_t){ CHAIN_OUT, to, fav[k]->id };
+        cat[at] = c;
+        count++;
+    }
+    return count;
 }
 
 static bool one_kind(const fav_t *a, const fav_t *b)     // that share the pedal's memory, as in jam_pick

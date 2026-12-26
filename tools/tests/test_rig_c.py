@@ -5,6 +5,7 @@ tools/probe/.venv/Scripts/python.exe -m pytest tools/tests
 import ctypes as ct
 import json
 import random
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -1644,6 +1645,55 @@ def test_jam_fill(lib, presets):
         assert lib.tone_ok(ct.byref(other))
 
 
+class Chain(ct.Structure):
+    _fields_ = [("block", U8), ("lane", U8), ("fav", ct.c_uint16)]
+
+
+def test_jam_chain(lib, presets):                    # the order the signal goes, for the screen
+    r = random.Random(343)
+    lib.jam_fill.restype, lib.jam_amps.restype = ct.c_uint16, None
+    paths = set()
+    for n in range(400):
+        s = State(tuple(tidy(lib_body(r.choice(presets)[0]))))
+        lib.jam_amps(ct.byref(s))
+        free = lib.jam_free(ct.byref(s), -1)
+        favs = [fav(*k, bool(r.randrange(2))) for k in r.sample(FAV_KINDS, r.randrange(0, 11))]
+        for i, f in enumerate(favs):
+            f.id = 10 + i
+        ptrs = (ct.c_void_p * 10)(*[ct.addressof(f) for f in favs])
+        state, out = (JamIn * 14)(), (Chain * 24)()
+        lib.jam_fill(ct.byref(s), free, state, ptrs, len(favs))
+        two, order, lanes = s.b[116], list(s.b[4:18]), s.b[102:116]
+        chain = lambda hide=0: [(x.block, x.lane, x.fav) for x in out[:lib.jam_chain(ct.byref(s), state, hide, ptrs, len(favs), out)]]
+        got = chain()
+        paths.add(bool(two))
+        assert sorted(f for _, _, f in got if f) == [f.id for f in favs]           # each once, loaded or not
+        shown = [b for b, _, _ in got if b != 0xFF]
+        assert shown == [b for b in order if b in shown] and {3, 4, 12, 13} <= set(shown)
+        assert all(s.b[18 + b * 6] or b in (3, 4, 12, 13) or state[b].fav for b in shown)
+        assert all(b in shown for b in range(12) if s.b[18 + b * 6])
+        for b, lane, f in got:
+            if f:
+                assert lane == (0 if favs[f - 10].before else 3) and (b == 0xFF or state[b].fav == f)
+            elif two:
+                assert lane == lanes[b]
+        if not two:
+            assert [lane for _, lane, _ in got] == sorted(lane for _, lane, _ in got) and all(lane == 1 for b, lane, _ in got if b in (3, 4, 12, 13))
+        assert chain(1 << 4 | 1 << 13) == [x for x in got if x[0] not in (4, 13)]
+        # Out of its block it stays where it was
+        cats = [f.model >> 3 for f in favs]
+        once = [f for f in favs if cats.count(f.model >> 3) == 1 and f.model >> 3 != 4 and lib.jam_where(state, f.id) >= 0]
+        if once:
+            f = r.choice(once)
+            b = lib.jam_where(state, f.id)
+            state[b].fav = 0
+            lib.jam_empty(ct.byref(s), b)
+            side = 0 if f.before else 3
+            line = lambda c: [x[2] or x[0] for x in c if x[1] == side]
+            assert line(chain()) == line(got)
+    assert paths == {True, False}
+
+
 def test_jam_amps(lib, presets):
     lib.tone_amps_only.restype = lib.tone_ok.restype = ct.c_bool
     for body_, *_ in presets:
@@ -1687,7 +1737,7 @@ def test_jam_pedals(lib):
     for i, f in enumerate(favs):
         f.id = 7 + i
     lib.board_default(ct.byref(b), favs, 3)
-    assert [(x.job, x.fav) for x in b.sw] == [(1, 7), (1, 8), (1, 9)] + [(0, 0)] * 5 + [(2, 0), (3, 0)] and not lib.board_ok(ct.byref(b))
+    assert [(x.job, x.fav) for x in b.sw] == [(0, 0)] * 3 + [(1, 7), (1, 8), (1, 9)] + [(0, 0)] * 2 + [(2, 0), (3, 0)] and not lib.board_ok(ct.byref(b))
     b.id = 1
     assert lib.board_ok(ct.byref(b))
     for bad in (JamExp(5), JamExp(7), JamExp(13), JamExp(8, 1, 9), JamExp(8, 1, 0, 128), JamExp(8, 1, 0, 0, 255)):
@@ -1885,14 +1935,24 @@ def test_controls_on_the_web_page(lib, tmp_path):
         cases.append([before.hex(), b, todo, bytes(s.b).hex()])
     further = {f"{cat}/{sub}": sum(lib.ctl_exp_name(cat << 3 | sub if (cat, sub) != (9, 8) else 11, i) is not None for i in range(4, 8))
                for cat in range(1, 16) for sub in range(9) if sub < 8 or cat == 9}
-    (tmp_path / "cases.json").write_text(json.dumps([cases, further]))
+    texts = {}                                                   # what every value of the main settings says
+    for cat in [*range(1, 16), 32, 33]:
+        for sub in range({1: 3, 9: 9, 32: 17, 33: 3}.get(cat, 8)):       # 1/3 is the Twin Echo
+            s, b = State(), {32: 3, 33: 12}.get(cat, 0)
+            s.b[18 + b * 6:18 + b * 6 + 6] = (U8 * 6)(1, sub if cat > 15 else 11 if (cat, sub) == (9, 8) else cat << 3 | sub, 64, 64, 64, 64)
+            for c_ in controls(lib, s, b):
+                if 1 <= c_.field <= 4:
+                    t = ct.create_string_buffer(24)
+                    texts[f"{cat}/{sub}/{c_.field - 1}"] = [(lib.ctl_text(ct.byref(s), b, c_.field, v, t, 24), t.value.decode())[1] for v in range(128)]
+    assert len(texts) > 280
+    (tmp_path / "cases.json").write_text(json.dumps([cases, further, list(texts)]))
     (tmp_path / "run.js").write_text("""
 const fs = require('fs'), vm = require('vm'), web = process.argv[2] + '/';
 const any = () => new Proxy(function () {}, {get: (t, k) => k === Symbol.toPrimitive ? () => '' : any(), apply: any, set: () => true});
 const ctx = vm.createContext({document: any(), window: any(), localStorage: {getItem: () => null}, setTimeout: () => 0, setInterval: () => 0, addEventListener() {}, console,
   now: {pedal: '1.4.14'}, h: any(), $: any(), lib: {}, structuredClone});
 vm.runInContext("'use strict';" + ['effects', 'editor', 'extras', 'presets'].map(f => fs.readFileSync(web + f + '.js', 'utf8')).join(String.fromCharCode(10)) + `
-globalThis.run = ([cases, exp]) => {
+globalThis.run = ([cases, exp, texts]) => {
   for (const [before, b, todo, after] of cases) {
     const st = spreadEqs(unhex(before));
     for (const [field, v] of todo) ctlSet(st, b, field, v);
@@ -1903,9 +1963,34 @@ globalThis.run = ([cases, exp]) => {
     const [cat, sub] = k.split('/').map(Number), has = further(0, typeOf(cat, sub)).filter(x => x && !Array.isArray(x[2])).length;
     if (EFFECTS[cat]?.[1][sub] && has !== exp[k]) return k + ': ' + has + ' on the page, ' + exp[k] + ' on the touchscreen';
   }
-  return 'same';
+  const says = {};
+  for (const k of texts) {
+    const [cat, sub, i] = k.split('/').map(Number);
+    says[k] = [...Array(128).keys()].map(v => cat > 15 ? ampSays(cat === 33, sub, i, v) : meaningOf(cat, sub, i, v));
+  }
+  return JSON.stringify(says);
 }`, ctx);
 console.log(ctx.run(JSON.parse(fs.readFileSync(process.argv[3], 'utf8'))));
 """, encoding="utf-8")
     out = subprocess.run(["node", tmp_path / "run.js", ROOT / "web", tmp_path / "cases.json"], capture_output=True, text=True, encoding="utf-8")
-    assert out.stdout.strip() == "same", out.stdout + out.stderr[-1500:]
+    assert out.stdout.startswith("{"), out.stdout + out.stderr[-1500:]
+    short = {"Std (0)": "Std", "-12 (-1 oct)": "-1 oct", "Nat Minor": "Minor", "Harm Minor": "Harm min", "Mixolydian": "Mixolyd", "Pent Minor": "Penta", "50% (dual)": "50%"}
+
+    def number(t):                                               # in ms, Hz and so on, and how fine it is
+        m = re.fullmatch(r"[±+]?(-?\d+)(\.\d+)? ?(.*)", t)
+        if not m:
+            return None
+        unit = {"s": ("ms", 1000), "kHz": ("Hz", 1000), "cents": ("cent", 1)}.get(m[3], (m[3], 1))
+        return unit[0], float(m[1] + (m[2] or "")) * unit[1], 10.0 ** -max(len(m[2] or ".") - 1, 0) * unit[1]
+    for k, page in json.loads(out.stdout).items():
+        for v, (a, b) in enumerate(zip(texts[k], page)):
+            b = short.get(b, b)
+            x, y = number(a), number(b)
+            assert a == b or (x and y and x[0] == y[0] and abs(x[1] - y[1]) <= max(x[2], y[2]) * 1.01), (k, v, a, b)
+    # Those that have a unit of their own say it
+    at = lambda k, v: texts[k][v]
+    assert [at("8/5/0", v) for v in (0, 11, 21, 127)] == ["Std", "-1 (Eb)", "-2 (D)", "-1 oct"] and at("8/4/0", 127) == "+12.0 st"
+    assert (at("2/1/0", 127), at("2/1/1", 0), at("2/1/1", 127), at("2/1/2", 0), at("2/6/1", 0), at("2/2/2", 0), at("2/0/0", 127)) == ("-50 dB", "1.5:1", "Limiter", "0.3 ms", "4:1", "Stock", "+30 dB")
+    assert (at("1/0/0", 0), at("1/0/0", 127), at("1/2/1", 127), at("1/0/3", 0)) == ("-80 dB", "-20 dB", "Limiter", "Mute")
+    assert (at("4/0/0", 0), at("4/0/0", 64), at("4/0/0", 127), at("4/0/3", 127)) == ("-12.0 dB", "0.0 dB", "+8.0 dB", "+6.0 dB")
+    assert (at("32/0/0", 64), at("32/0/0", 127), at("32/0/1", 0), at("32/0/3", 80), at("33/1/0", 0), at("33/1/1", 126)) == ("0.0 dB", "+12.0 dB", "Mute", "5.00 ms", "Off", "Off")

@@ -93,6 +93,22 @@ int  stage_jam_board(void);                     // the board in use, or used las
 bool stage_jamming(void);
 void stage_jam_press(int n, bool down);         // a footswitch, numbered as in foot.h
 void stage_jam_view(stage_jam_t *out);
+// The same as the signal goes through it
+typedef struct {
+    uint8_t count;
+    struct {
+        uint8_t block, lane, cat;    // chain_t; cat 0: an amp or a cab
+        int8_t  sw;                  // the switch of a favourite: the rest is in stage_jam_t's tile; -1 = the amps', its page is that of `block`
+        bool    on;
+        char    name[24];
+    } item[CHAIN_MAX];
+    bool    two;                     // paths
+    char    amps[56];                // what the two are called
+    struct { char name[20]; uint8_t value; } gain[2], blend;     // "" = isn't there
+} stage_jam_chain_t;
+void stage_jam_chain(stage_jam_chain_t *out);   // more work than stage_jam_view: not at every screen refresh
+bool stage_jam_look(void);                      // the screen shows the chain, not the switches. Kept over a restart
+void stage_jam_look_set(bool chain);
 board_t *stage_board(void);                     // locked only: the board in use, to change it (then stage_edited)
 
 // Changes to a favourite or to the amps in Jam mode are heard at once. They last until they are saved or undone, or

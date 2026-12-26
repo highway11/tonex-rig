@@ -97,7 +97,8 @@ How it works:
   play, and keeps its own when a page sends no `favs` (one that was open since before 3.39).
 - Both are copies: changing one doesn't change the sounds it was used in.
 - Jam boards are `boards` in the library, since 3.40: `{id, name, amp, sw, exp}`, `board_t` in `rig_jam.h`. `sw` is `[job,
-  favourite]` for each of the ten switches, numbered as in `foot.h`; `exp` is `[job, favourite, control, heel, toe]` for each
+  favourite]` for each of the ten switches, in the order of `foot.h` (the player's numbers 1 to 10 are `JAM_NUMBER` in
+  `rig_jam.c` and `FLOOR` in `jam.js`); `exp` is `[job, favourite, control, heel, toe]` for each
   pedal; control 0-3 are the main settings, 4-7 the further ones and 8 the output level (since 3.42). They only refer to favourites and amp presets, so a change to one is heard on every board. As with favourites, the
   controller keeps its own when a page sends none. `POST /api/jam?board=<id>` starts Jam mode (0 = the first board, -1 = back
   to the song); while it is on, `now` has `jam: {board, name, amp}`.

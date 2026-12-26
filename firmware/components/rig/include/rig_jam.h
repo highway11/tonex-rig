@@ -59,7 +59,8 @@ typedef struct {
     jam_exp_t    exp[EXP_PEDALS];
 } board_t;
 bool board_ok(const board_t *b);
-void board_default(board_t *b, const fav_t *fav, int n);     // the first eight favourites, amp down and up
+extern const uint8_t JAM_NUMBER[JAM_SWITCHES];               // as the player numbers them: 1-4 the front row, 5-8 behind it, 9 and 10 at the back
+void board_default(board_t *b, const fav_t *fav, int n);     // the first eight favourites on 1-8, amp down and up on 9 and 10
 
 typedef struct { uint16_t fav; bool on; uint32_t used; } jam_in_t;       // the favourite in a block, 0 = none
 void jam_amps(orl_state_t *st);          // leaves the amps, cabs, the gate and EQs that are on, and the mixer
@@ -70,6 +71,16 @@ void jam_amps(orl_state_t *st);          // leaves the amps, cabs, the gate and 
 // that was on and has no room, 0 = none.
 uint16_t jam_fill(orl_state_t *st, uint16_t free, jam_in_t in[ORL_BLOCKS], const fav_t *const *fav, int n);
 int jam_where(const jam_in_t in[ORL_BLOCKS], uint16_t fav);  // its block, -1 = not loaded
+
+// What the signal goes through, in order: the blocks of `st` in use, and the board's favourites that have no block now, at the
+// place they would get. hide: blocks (bits) to leave out.
+typedef struct {
+    uint8_t  block, lane;        // CHAIN_OUT = no block. lane: 0 before the amps (or the split), 1 and 2 the paths, 3 after them;
+    uint16_t fav;                // with one path the amps and what is between them have 1. fav: 0 = the amps', else the favourite
+} chain_t;
+#define CHAIN_OUT 0xFF
+#define CHAIN_MAX (ORL_BLOCKS + JAM_SWITCHES)
+int jam_chain(const orl_state_t *st, const jam_in_t in[ORL_BLOCKS], uint16_t hide, const fav_t *const *fav, int n, chain_t out[CHAIN_MAX]);
 // What setting `i` of a block is with the pedals at `at` (exp_position): true if one of them has it
 bool jam_exp(const jam_exp_t e[EXP_PEDALS], const int at[EXP_PEDALS], const jam_in_t in[ORL_BLOCKS], int block, int i, uint8_t *value);
 bool jam_exp_blend(const jam_exp_t e[EXP_PEDALS], const int at[EXP_PEDALS], uint8_t *value);

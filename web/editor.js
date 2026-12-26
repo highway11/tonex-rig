@@ -67,20 +67,68 @@ function pitch(sub, i, v) {                  // fx.c pitch_block, shown as the O
   return percent(v);
 }
 const time = ms => ms < 1000 ? Math.round(ms) + ' ms' : (ms / 1000).toFixed(2) + ' s';
-const ROOTS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const NEW_MEANING = {                        // pedal firmware 1.4.1's effects, as OpenRig 1.6 shows them: kind/model/setting
   '7/6/0': v => (0.5 + v * 11.5 / 127).toFixed(1) + ' Hz', '7/6/3': v => 'P' + (step(v, 15) + 1),
   '12/2/1': v => time(20 * 2 ** (v * 6.643856 / 127)),
   '12/3/0': v => time(15 * 2 ** (v * 6.058894 / 127)), '12/3/1': v => signed(-12 + v * 24 / 127, 1) + ' st',
+  '5/4/0': v => (0.25 + v * 7.5 / 127).toFixed(1) + ' Hz',
+  '13/0/0': v => gainDb(1 + 9 * (v / 127) ** 2), '13/0/1': v => dbs((v - 64) * 15 / 63), '13/0/3': v => dbs((v - 64) * 15 / 63),
+  '15/0/1': v => twelve(v), '15/0/2': v => twelve(v),
   '13/3/0': v => Math.max(2, 16 - step(v, 14)) + ' bits', '13/3/1': v => hz(48000 * 2 ** (-v * 6.321928 / 127)), '13/3/3': v => hz(600 * 2 ** (v * 4.736966 / 127)),
   '13/5/2': v => time(10 * 2 ** (v * 6.321928 / 127)),
   '15/3/0': v => time(20 + 1480 * (v / 127) ** 2), '15/3/1': v => Math.floor(v * 95 / 127) + '%', '15/3/2': v => v <= 42 ? 'Crush' : v <= 84 ? 'Pitch' : 'Stutter',
   '15/4/0': v => (0.4 + v * 9.6 / 127).toFixed(1) + ' s',
-  '15/5/1': v => { const n = step(v, 23); return ROOTS[n % 12] + (2 + Math.floor(n / 12)); },
+  '15/5/1': v => { const n = step(v, 23); return KEYS[n % 12] + (2 + Math.floor(n / 12)); },
   '15/6/1': v => time(2 * 2 ** (v * 7.965784 / 127)),
 };
-const meaning = (b, i, v) => meaningOf(catOf(b, fx(b)[1]), subOf(fx(b)[1]), i, v);
+// The rest as OpenRig's own app says it (views/tonex.rs, tonex_comp.rs). rig_ctl.c has the same for the touchscreen
+const dbs = x => Math.abs(x) < 0.05 ? '0.0 dB' : signed(x, 1) + ' dB', gainDb = gain => dbs(20 * Math.log10(gain));
+const twelve = v => dbs((v - 64) * 12 / (v < 64 ? 64 : 63));
+const fineMs = ms => ms < 10 ? ms.toFixed(1) + ' ms' : time(ms);
+const curveDb = (v, steep) => { const t = v / 127, up = 2 * t - 1; return v === 64 ? '0.0 dB' : gainDb(t <= 0.5 ? 0.25 + 1.5 * t : 1 + (steep ? 3 * up * up : 1.5 * up)); };
+const hertz = f => f < 1000 ? Math.round(f) + ' Hz' : (f / 1000).toFixed(f < 9950 ? 1 : 0) + ' kHz';
+function gateSays(sub, i, v) {
+  const t = v / 127;
+  if (i === 0) return (-80 + 60 * t).toFixed(0) + ' dB';
+  if (sub === 2) return i === 1 ? v === 127 ? 'Limiter' : (1.5 + 18.5 * (v / 126) ** 2).toFixed(1) + ':1' : i === 2 ? (20 * t).toFixed(1) + ' dB' : fineMs(2 ** (6.90689 * t));
+  return i === 1 ? time(20 + 480 * t) : i === 2 ? time(148 * t) : v ? percent(v) : 'Mute';
+}
+function compSays(sub, i, v) {
+  const t = v / 127, log = (from, to) => from * (to / from) ** t;
+  if (i === 3) return dbs((v - 64) * (sub === 1 ? 12 : 15) / 63);
+  if (i === 0) return sub === 1 ? (-10 - 40 * t).toFixed(0) + ' dB' : '+' + ([30, 0, 30, 30, 30, 36, 36, 24][sub] * t).toFixed(0) + ' dB';
+  switch (sub + '/' + i) {
+    case '0/1': return fineMs(log(2000, 300));
+    case '1/1': return v === 127 ? 'Limiter' : (1.5 + 18.5 * t * t).toFixed(1) + ':1';
+    case '1/2': return fineMs(log(0.3, 60));
+    case '2/1': case '3/1': return fineMs(log(1, 25));
+    case '2/2': return v ? hertz(log(4500, 12000)) : 'Stock';
+    case '3/2': return v ? hertz(log(6000, 14000)) : 'Stock';
+    case '4/2': return dbs((v - 64) * 8 / 63);
+    case '5/1': return fineMs(log(0.5, 40));
+    case '5/2': return dbs((v - 64) * 10 / 63);
+    case '6/1': return ['4:1', '8:1', '12:1', '20:1', 'All'][Math.floor(v * 5 / 128)];
+    case '6/2': return fineMs(log(50, 1100));
+    case '7/1': return hertz(log(2500, 10000));
+  }
+  return percent(v);
+}
+function ampSays(cab, model, i, v) {
+  const t = v / 127;
+  if (cab) return i === 0 ? v <= 1 ? 'Off' : hertz(20 * 15 ** t) : i === 1 ? v >= 126 ? 'Off' : hertz(2000 * 9 ** t) : i === 2 ? twelve(v) : (5 * t).toFixed(2) + ' ms';
+  if (model) return i === 2 ? dbs((v - 64) * 6 / 64) : i === 3 ? twelve(v) : percent(v);
+  return i === 0 ? curveDb(v, true) : i === 1 ? v ? gainDb(v / 64) : 'Mute' : i === 2 ? percent(v) : (v <= 80 ? v * 5 / 80 : 5 + (v - 80) * 35 / 47).toFixed(2) + ' ms';
+}
+const meaning = (b, i, v) => isAmp(b) || isCab(b) ? ampSays(isCab(b), fx(b)[1], i, v) : meaningOf(catOf(b, fx(b)[1]), subOf(fx(b)[1]), i, v);
 function meaningOf(cat, sub, i, v) {
+  const t = v / 127;
+  if (cat === 1) return gateSays(sub, i, v);
+  if (cat === 2) return compSays(sub, i, v);
+  if (cat === 4) return i < 3 ? curveDb(v) : gainDb(0.5 + 1.5 * t);
+  if (cat === 14 && i < 3) return i === 0 ? (160 * t * t).toFixed(0) + '%' : i === 1 ? time(100 * 2 ** (5 * t)) : (-12 - 48 * t).toFixed(0) + ' dB';
+  if (cat === 12 && sub < 2 && i < 3) return i === 0 ? (150 * t).toFixed(0) + '%' : fineMs(i === 1 ? 5 * 2 ** (8.2288 * t) : 20 * 2 ** (7.2288 * t));
+  if (cat === 11 && i === 1) return v === 64 ? 'Centre' : v < 64 ? 'Dark ' + Math.round((64 - v) / 0.64) + '%' : 'Bright ' + Math.round((v - 64) / 0.63) + '%';
+  if (cat === 11 && i === 3) return twelve(v);
   const own = NEW_MEANING[[cat, sub, i].join('/')];
   if (own) return own(v);
   if (cat === 8) return pitch(sub, i, v);

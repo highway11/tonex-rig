@@ -36,8 +36,13 @@ brings its own back.
   the ten footswitches does: a favorite effect on or off, the next or previous amp preset, tap tempo, the tuner. The screen
   shows the switches as they are on the floor, the two expression pedals, and the pedal's CPU load. A pedal can move one
   control of an effect or of the amps, the blend of the two amps, the volume or a wah. Boards are made on the web page
-  (**Jam**) or, from 3.41, on the screen, up to 20; without one, the first eight favorites are on the switches. Effects stay as
+  (**Jam**) or, from 3.41, on the screen, up to 20; without one, the first eight favorites are on switches 1 to 8. Effects stay as
   they are when the amps change.
+  - **Chain** (from 3.43) shows the signal chain instead of the tiles, and **Tiles** goes back; the choice is kept. It has the amp
+    preset's number and name, the amps' input, their blend and the pedals as bars, and every effect of the board at its place
+    before or after the amps, with the two paths side by side. An effect the pedal hasn't loaded is dimmer. The number on an
+    effect is its footswitch: 1 to 4 are the front row from left to right, 5 to 8 the row behind it, 9 and 10 the two extra
+    ones. Tap an effect to switch it, hold it for its page; tap an amp, a cab, an EQ or a bar for its settings.
   - **Edit** (from 3.41): tap a tile to adjust its effect or to change what the switch does, **Amps** for the amp preset, **Pedal
     A / B** for what a pedal moves. Holding a tile opens its page without Edit. A new effect can be made there too. Changes to an
     effect or to the amps are heard at once and marked with a `*`; **Save** keeps them for every board that has it, **Save as
@@ -47,6 +52,8 @@ brings its own back.
     down anywhere on them. What doesn't fit side by side is under tabs. An expression pedal can move those further
     settings and the output level too, if the pedal's firmware has them. Kill Dry, Fine mix and the split's Unity are set once
     for a whole sound, so a favorite doesn't have them.
+    From 3.43 the values are what the pedal makes of them, on the web page too: semitones, dB, ms, Hz, ratios. A percentage
+    is left where the pedal has no unit.
   - An effect that isn't loaded is put into a free block at the press. The pedal has memory for two delays, two reverbs, two
     pitch effects and so on: a third one replaces the one switched on longest ago.
   - A press that would take the pedal over 95% CPU is refused, with a message. The guess is OpenRig's table of what each block
@@ -195,5 +202,5 @@ those checks fail with the example one.
 - `components/board`: screen, touch, footswitches.
 - `components/rig`: songs, tones, tempo and the slot planner (plain C).
 - `main`: the app. `stage.c` plays songs and loads slots, `store.c` keeps the library, `ui.c` draws,
-  `ui_ctl.c` the bars that set an effect (which ones: `rig_ctl.c`), `ui_pages.c` the other pages and the tuner, `foot.c` learns the footswitch order,
+  `ui_ctl.c` the bars that set an effect (which ones: `rig_ctl.c`), `ui_jam_chain.c` Jam mode's signal chain, `ui_pages.c` the other pages and the tuner, `foot.c` learns the footswitch order,
   `net.c` runs the WiFi and `web.c` the page's API. The page itself is `../web/index.html`.

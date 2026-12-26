@@ -2354,27 +2354,27 @@ def test_jam_boards_phone(page):
     page.get_by_role("button", name="New board").click()
     saved(page)
     b, = boards()
-    assert b["sw"] == [[1, i + 1] for i in range(8)] + [[2, 0], [3, 0]] and b["exp"] == [[0, 0, 0, 0, 127]] * 2 and dev.Handler.board_ok(b)
+    assert b["sw"] == [[1, i] for i in (5, 6, 7, 1, 2, 3, 8, 4)] + [[2, 0], [3, 0]] and b["exp"] == [[0, 0, 0, 0, 127]] * 2 and dev.Handler.board_ok(b)
     name = page.get_by_label("Name of the board")
     name.fill("Ambient")
     name.press("Enter")
 
     at = lambda place: switch(page, place).bounding_box()             # as on the floor
-    assert at("Back left")["x"] == at("Top 3")["x"] and at("Back right")["x"] == at("Top 4")["x"] == at("Bottom 4")["x"]
-    assert at("Back left")["y"] < at("Top 1")["y"] == at("Top 4")["y"] < at("Bottom 1")["y"] == at("Bottom 4")["y"]
+    assert at("9")["x"] == at("7")["x"] and at("10")["x"] == at("8")["x"] == at("4")["x"] and at("1")["x"] == at("5")["x"] < at("2")["x"]
+    assert at("9")["y"] < at("5")["y"] == at("8")["y"] < at("1")["y"] == at("4")["y"]
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.screenshot(path=OUT / "jam_board_phone.png", full_page=True)
 
-    switch(page, "Top 1").select_option("Cloud")                      # it was on Bottom 2: they trade places
-    expect(switch(page, "Bottom 2")).to_have_value("1,1")
-    switch(page, "Top 4").select_option("Tuner")
-    switch(page, "Bottom 4").select_option("Tap tempo")
-    switch(page, "Bottom 3").select_option("Nothing")
+    switch(page, "6").select_option("Cloud")                          # it was on 5: they trade places
+    expect(switch(page, "5")).to_have_value("1,6")
+    switch(page, "8").select_option("Tuner")
+    switch(page, "4").select_option("Tap tempo")
+    switch(page, "3").select_option("Nothing")
     page.get_by_label("Starts with the amps").select_option("Pair two")
     saved(page)
     b, = boards()
     assert b["name"] == "Ambient" and b["amp"] == 201
-    assert b["sw"] == [[1, 5], [1, 2], [1, 3], [1, 4], [1, 1], [0, 0], [5, 0], [4, 0], [2, 0], [3, 0]]
+    assert b["sw"] == [[1, 6], [1, 5], [1, 7], [1, 1], [1, 2], [0, 0], [5, 0], [4, 0], [2, 0], [3, 0]]
 
     page.get_by_role("button", name="Play", exact=True).click()
     expect(page.locator("#now span").first).to_have_text("Jam: Ambient, Pair two")
@@ -2419,9 +2419,9 @@ def test_wide_jam_pedals(wide):
     page.screenshot(path=OUT / "jam_board_wide.png", full_page=True)
     page.get_by_label("Pedal B moves").select_option("Both amps")
     page.get_by_label("Pedal B control").select_option("1")
-    switch(page, "Bottom 2").select_option("Nothing")
+    switch(page, "5").select_option("Nothing")
     expect(page.get_by_text("isn't on a switch of this board")).to_be_visible()
-    switch(page, "Bottom 2").select_option("Cloud")
+    switch(page, "5").select_option("Cloud")
     expect(page.get_by_text("isn't on a switch of this board")).to_have_count(0)
     page.get_by_label("Pedal B moves").select_option("Volume")
     expect(page.get_by_label("Pedal B control")).to_have_count(0)
@@ -2432,7 +2432,7 @@ def test_wide_jam_pedals(wide):
     saved(page)
     assert "also goes from your jam boards" in page.asked[-1]
     b, = boards()
-    assert b["sw"][4] == [0, 0] and b["exp"] == [[0, 0, 0, 0, 127], [1, 0, 0, 0, 127]] and dev.Handler.board_ok(b)
+    assert b["sw"][0] == [0, 0] and b["exp"] == [[0, 0, 0, 0, 127], [1, 0, 0, 0, 127]] and dev.Handler.board_ok(b)
 
 
 def test_boards_of_an_older_page(page):                               # one from before 3.40 sends none
@@ -2442,7 +2442,7 @@ def test_boards_of_an_older_page(page):                               # one from
     page.reload()
     page.get_by_role("button", name="Jam", exact=True).click()
     page.get_by_role("button", name="Kept", exact=True).click()       # a short one is filled up
-    switch(page, "Bottom 4").select_option("Tuner")
+    switch(page, "4").select_option("Tuner")
     saved(page)
     assert len(boards()[0]["sw"]) == 10 and len(boards()[0]["exp"]) == 2
     page.evaluate("delete lib.boards; edited(false)")

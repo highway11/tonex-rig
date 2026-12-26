@@ -2,6 +2,7 @@
 
 tools/probe/.venv/Scripts/python.exe tools/sim/run.py     ->  pictures in tools/sim/out/shots
 ... run.py fw81                                           only that pedal firmware
+... run.py fw81-chain                                     only one part of it: songs, sounds, chain or touch
 """
 import json
 import shutil
@@ -33,7 +34,10 @@ def presets():
 
 
 # Folder: the runs in it, one after the other. "again" is a restart with the library the first one left.
-RUNS = {"fw60": [[], ["again"]], "fw68": [["fw68"]], "fw73": [["fw73"]], "fw81": [["fw81"]], "fw141": [["fw141"]], "beat": [["beat"]], "fw149": [["fw149"]]}   # pedal firmware 1.3.60, ...
+FIRMWARE = ["fw60", "fw68", "fw73", "fw81", "fw141", "beat", "fw149"]            # pedal firmware 1.3.60, ... 1.4.5, 1.4.9
+PARTS = ["songs", "sounds", "chain", "touch"]     # each from a fresh start, beside the rest: it is all in real time
+RUNS = {fw: [[fw]] for fw in FIRMWARE} | {f"{fw}-{p}": [[fw, p]] for fw in FIRMWARE for p in PARTS}
+RUNS["fw60"].append(["again"])           # the controller restarts with what that left
 
 
 def play(exe, d):
@@ -49,6 +53,7 @@ def play(exe, d):
 
 def main():
     only = sys.argv[1:]
+    only += [f"{fw}-{p}" for fw in only if fw in FIRMWARE for p in PARTS]
     if set(only) - set(RUNS):
         sys.exit(f"choose from {', '.join(RUNS)}")
     runs = [d for d in RUNS if d in only or not only]
@@ -63,7 +68,7 @@ def main():
         for s in ("lib", "shots"):
             (OUT / d / s).mkdir(parents=True)
         (OUT / d / "presets.bin").write_bytes(presets())
-    src = [HERE / "sim.c", *(FW / "main" / f for f in ("stage.c", "store.c", "ui.c", "ui_pages.c", "ui_jam.c", "ui_jam_edit.c", "ui_ctl.c", "fx_icons.c", "note_glyphs.c", "foot.c")),
+    src = [HERE / "sim.c", *(FW / "main" / f for f in ("stage.c", "store.c", "ui.c", "ui_pages.c", "ui_jam.c", "ui_jam_edit.c", "ui_jam_chain.c", "ui_ctl.c", "fx_icons.c", "note_glyphs.c", "foot.c")),
            *(FW / "components/openrig_link" / f for f in ("orl_codec.c", "orl_preset.c", "orl_slots.c")),
            *sorted((FW / "components/rig").glob("*.c"))]
     inc = [HERE / "stub", FW / "main", FW / "components/board/include", FW / "components/openrig_link/include",
@@ -76,7 +81,7 @@ def main():
     rsp = OUT / "files.rsp"
     rsp.write_text("\n".join(f'"{f.as_posix()}"' for f in src))
     subprocess.run([sys.executable, "-m", "ziglang", "cc", *flags, "-w", '-DROOT="lib"', f"@{rsp}", "-lwinmm", "-o", exe], check=True)
-    with ThreadPoolExecutor() as pool:     # they mostly wait, in real time: side by side, each in its own folder
+    with ThreadPoolExecutor(len(runs)) as pool:     # they mostly wait, in real time: side by side, each in its own folder
         ok = all(list(pool.map(lambda d: play(exe, d), runs)))
     for d in runs:
         for p in (OUT / d / "shots").glob("*.ppm"):

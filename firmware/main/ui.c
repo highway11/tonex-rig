@@ -10,7 +10,7 @@
 #include "orl_session.h"
 #include "ui_parts.h"
 
-extern const lv_img_dsc_t FX_ICON[16];           // fx_icons.c
+extern const lv_img_dsc_t FX_ICON[17];           // fx_icons.c
 
 #define LONG_US 600000
 #define TITLE_W 600

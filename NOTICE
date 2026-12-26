@@ -9,7 +9,8 @@ TonexOneController-OpenRig, Copyright (C) 2026 buzzyc, Apache License 2.0
   https://github.com/buzzyc/TonexOneController-OpenRig
   firmware/main/fx_icons.c: the effect icons in Jam mode, drawn by tools/make_icons.py, a changed copy of its
   openrig_icons.py. The look of the tiles follows it and https://github.com/Evo609/ToneX-Stage-Controller;
-  the tall bars that set an effect (firmware/main/ui_ctl.c) follow the look of its block editor.
+  the tall bars that set an effect (firmware/main/ui_ctl.c) follow the look of its block editor,
+  and the signal chain in Jam mode (firmware/main/ui_jam_chain.c) that of its stage screen.
 
 OpenRig, MIT License
   The SysEx protocol in firmware/components/openrig_link and tools/probe follows its

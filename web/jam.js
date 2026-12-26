@@ -8,15 +8,16 @@ const JEXP = {fav: 8, amp1: 9, amp2: 10, amps: 11, blend: 12};
 const JEXP_NAME = {9: 'Amp 1', 10: 'Amp 2', 11: 'Both amps', 12: 'Blend of the amps'};
 // Not the fourth: for a capture that is Align Delay, nothing to sweep
 const AMP_CONTROLS = [[0, 'Input (Preamp Gain of a built-in amp)'], [1, 'Output (Master of a built-in amp)'], [2, 'Mix (Presence of a built-in amp)']];
-// The switches as they are on the floor: number (foot.h), column, row, name
-const FLOOR = [[8, 3, 1, 'Back left'], [9, 4, 1, 'Back right'], [0, 1, 2, 'Top 1'], [1, 2, 2, 'Top 2'], [2, 3, 2, 'Top 3'], [6, 4, 2, 'Top 4'],
-  [3, 1, 3, 'Bottom 1'], [4, 2, 3, 'Bottom 2'], [5, 3, 3, 'Bottom 3'], [7, 4, 3, 'Bottom 4']];
+// The switches as they are on the floor: place in a board's sw (foot.h), column, row, and the number the player knows it by
+// (JAM_NUMBER in rig_jam.c)
+const FLOOR = [[8, 3, 1, 9], [9, 4, 1, 10], [0, 1, 2, 5], [1, 2, 2, 6], [2, 3, 2, 7], [6, 4, 2, 8], [3, 1, 3, 1], [4, 2, 3, 2], [5, 3, 3, 3], [7, 4, 3, 4]];
 const favOf = id => lib.favs.find(f => f.id === id);
 const board = id => lib.boards.find(b => b.id === id);
 const noPedal = () => [0, 0, 0, 0, 127];
 
 function newBoard() {                        // as the controller's own (board_default)
-  const sw = Array.from({length: 10}, (_, i) => i < 8 && lib.favs[i] ? [SW.fav, lib.favs[i].id] : [SW.none, 0]);
+  const sw = Array.from({length: 10}, () => [SW.none, 0]);
+  for (const [i, , , number] of FLOOR) if (number <= 8 && lib.favs[number - 1]) sw[i] = [SW.fav, lib.favs[number - 1].id];
   sw[8] = [SW.ampDown, 0];
   sw[9] = [SW.ampUp, 0];
   return {id: newId(lib.boards), name: 'New board', sw, exp: [noPedal(), noPedal()]};
@@ -68,7 +69,7 @@ function switchTile(b, [n, col, row, place]) {
   }, `Switch ${place}`);
   const kind = f ? EFFECTS[kindIn(f.m)][0] : SW_NAME[job] ? (job < SW.tap ? 'Amps' : 'Tool') : '';
   return h('div', {className: 'switch' + (kind ? '' : ' none'), style: `grid-area:${row}/${col};--hue:${f ? HUE[kindIn(f.m)] : job === SW.ampDown || job === SW.ampUp ? HUE[32] : 'var(--soft)'}`},
-    h('b', {}, kind), h('span', {}, f ? f.name : SW_NAME[job] || 'Nothing'), pick);
+    h('b', {}, `${place}${kind ? '  ' + kind : ''}`), h('span', {}, f ? f.name : SW_NAME[job] || 'Nothing'), pick);
 }
 
 // The controls of a favourite a pedal can move: not a time that follows the tempo, or that a 4-tap has in its timeline
@@ -109,7 +110,7 @@ function viewBoard(b) {
   h('label', {}, 'Starts with the amps', select([opt(0, 'The last ones used'), ...amps().map(t => opt(t.id, t.name))], tone(b.amp)?.amp ? b.amp : 0,
     v => { if (+v) b.amp = +v; else delete b.amp; edited(); }, 'Starts with the amps')),
   h('h2', {}, 'Footswitches'),
-  h('p', {}, 'As they are on the floor. Click one to choose what it does.'),
+  h('p', {}, 'As they are on the floor, with their numbers. Click one to choose what it does.'),
   h('div', {className: 'floor'}, FLOOR.map(s => switchTile(b, s))),
   ...needs(),
   h('h2', {}, 'Expression pedals'), pedalCard(b, 0), pedalCard(b, 1),

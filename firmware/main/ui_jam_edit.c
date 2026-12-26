@@ -16,8 +16,6 @@ static lv_obj_t *s_value[2], *s_sub;
 static uint32_t s_hue;                   // of the page
 static char s_what[96];               // below the title, when there is no message
 
-static const char *const PLACE[JAM_SWITCHES] = { "Top 1", "Top 2", "Top 3", "Bottom 1", "Bottom 2", "Bottom 3", "Top 4", "Bottom 4", "Back left", "Back right" };
-
 static void opened(int page)
 {
     s_page = page;
@@ -200,7 +198,7 @@ void page_job(int n)
     char t[80];
     stage_jam_view(&v);
     s_sw = n;
-    snprintf(t, sizeof(t), "What does switch %s do?", PLACE[n]);
+    snprintf(t, sizeof(t), "What does switch %d do?", JAM_NUMBER[n]);
     ui_list(t);
     stage_lock();
     const bool room = lib.favs < MAX_FAVS;
@@ -268,7 +266,6 @@ static void on_amps(lv_event_t *e)
     }
 }
 
-static void page_amp(int block);
 static void on_amp(lv_event_t *e) { page_amp(DATA(e)); }
 
 static void on_preset(lv_event_t *e)
@@ -331,7 +328,7 @@ static void on_amp_bar(lv_event_t *e)
     page_amp(s_block);
 }
 
-static void page_amp(int block)          // one of the amps, cabs, gate or EQs, or the blend
+void page_amp(int block)
 {
     stage_jam_amps(&s_amps);
     const stage_fx_t *f = NULL;

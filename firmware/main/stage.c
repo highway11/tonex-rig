@@ -1155,6 +1155,85 @@ void stage_jam_view(stage_jam_t *o)
     unlock();
 }
 
+static void block_name(const tone_t *t, stage_fx_t *f);
+static const char *after_colon(const char *name)          // "Amp 1: Twin" -> "Twin"
+{
+    const char *c = strchr(name, ':');
+    return c ? c + 2 : name;
+}
+
+void stage_jam_chain(stage_jam_chain_t *o)
+{
+    static orl_state_t st;                               // these two only used locked
+    static chain_t chain[CHAIN_MAX];
+    memset(o, 0, sizeof(*o));
+    lock();
+    const tone_t *t = s_jam.on ? jam_amp(0) : NULL;
+    if (t) {
+        const board_t *board = jam_board();
+        const fav_t *fav[JAM_SWITCHES];
+        jam_in_t in[ORL_BLOCKS];
+        int eq;
+        uint16_t free, hide = 0;
+        memcpy(in, s_jam.in, sizeof(in));
+        jam_build(t, in, &st, &eq, &free);
+        if (eq >= 0) hide |= (uint16_t)(1u << eq);       // the master EQ isn't the sound's
+        for (int k = 0; k < 4; k++) {
+            const int b = k < 2 ? 3 + k : 10 + k;
+            if (orl_fx_c(&st, b)[1] == 0 && !t->asset[k].a.present) hide |= (uint16_t)(1u << b);
+        }
+        char name_of[2][24] = { "", "" };
+        const int n = jam_favs(fav), count = jam_chain(&st, in, hide, fav, n, chain);
+        o->two = st.b[ORL_ST_SPLIT] != 0;
+        for (int i = 0; i < count; i++) {
+            const chain_t *c = &chain[i];
+            o->item[i].block = c->block;
+            o->item[i].lane = c->lane;
+            o->item[i].sw = -1;
+            if (c->fav) {
+                const fav_t *f = fav_of(c->fav);
+                for (int k = JAM_SWITCHES - 1; k >= 0; k--) if (board->sw[k].job == SW_FAV && board->sw[k].fav == c->fav) o->item[i].sw = (int8_t)k;
+                o->item[i].cat = fav_category(f);
+                o->item[i].on = c->block != CHAIN_OUT && in[c->block].on;
+                snprintf(o->item[i].name, sizeof(o->item[i].name), "%s", f->name);
+                continue;
+            }
+            const uint8_t *fx = orl_fx_c(&st, c->block);
+            stage_fx_t f = { .block = c->block, .model = fx[1] };
+            block_name(t, &f);
+            o->item[i].cat = f.cat < FX_AMP ? f.cat : 0;
+            o->item[i].on = fx[0];
+            snprintf(o->item[i].name, sizeof(o->item[i].name), "%.23s", after_colon(f.name));
+            if (f.cat != FX_AMP) continue;
+            strcpy(name_of[c->block - 3], o->item[i].name);
+            const char *name = fx_param_name(FX_AMP, f.model, 0);
+            const orl_state_t *now = s_live_ok && s_jam.heard == t->id ? &s_live : &st;      // an expression pedal may move it
+            snprintf(o->gain[c->block - 3].name, sizeof(o->gain[0].name), "%s %d", name ? name : "Amp", c->block - 2);
+            o->gain[c->block - 3].value = orl_fx_c(now, c->block)[2];
+        }
+        if (o->two && o->gain[0].name[0] && o->gain[1].name[0]) {
+            strcpy(o->blend.name, "Blend");
+            o->blend.value = (s_live_ok && s_jam.heard == t->id ? &s_live : &st)->b[ORL_ST_SPLIT + 8];
+        } else if (o->gain[0].name[0] != o->gain[1].name[0]) {               // only one
+            for (int k = 0; k < 2; k++) if (o->gain[k].name[0]) o->gain[k].name[strlen(o->gain[k].name) - 2] = 0;
+        }
+        snprintf(o->amps, sizeof(o->amps), "%s%s%s", name_of[0], name_of[0][0] && name_of[1][0] ? "  +  " : "", name_of[1]);
+        o->count = (uint8_t)count;
+    }
+    unlock();
+}
+
+static bool s_look;                      // stage_jam_look
+bool stage_jam_look(void) { return s_look; }
+void stage_jam_look_set(bool chain)
+{
+    lock();
+    s_look = chain;
+    s_moved = true;
+    s_moved_at = esp_timer_get_time();
+    unlock();
+}
+
 static void changed(void)
 {
     s_rev++;
@@ -2674,6 +2753,7 @@ static void save_if_due(void)
     char *json = NULL;
     int at[2] = { 0 };
     uint16_t jam[3] = { 0 };
+    uint8_t look = 0;
     lock();
     if (s_dirty && now - s_dirty_at > SAVE_AFTER_US) {
         s_dirty = false;
@@ -2684,6 +2764,7 @@ static void save_if_due(void)
         s_moved = false;
         at[0] = s_set;
         at[1] = s_pos;
+        look = s_look;
         jam[0] = s_jam.on, jam[1] = s_jam.board, jam[2] = s_jam.amp;
     }
     const bool master = s_master_dirty && now - s_master_at > SAVE_AFTER_US;
@@ -2713,6 +2794,7 @@ static void save_if_due(void)
     }
     if (moved) save_blob("at", at, sizeof(at));        // to carry on here after a restart
     if (moved) save_blob("jam", jam, sizeof(jam));
+    if (moved) save_blob("jam_look", &look, 1);
     if (master) save_blob("master_eq", &eq, sizeof(eq));
     if (master) save_blob("master_off", &off, 1);
     if (master) save_blob("one_late", &late, 1);
@@ -2789,9 +2871,12 @@ esp_err_t stage_start(void)
         } else if ((n = sizeof(old), nvs_get_blob(h, "master", old, &n)) == ESP_OK && n == sizeof(old)) {
             master_eq_from_old(old, &s_master);              // 3.13 and before: the 3-band master EQ
         }
-        uint8_t off = 0;
+        uint8_t off = 0, look = 0;
         n = 1;
         nvs_get_blob(h, "master_off", &off, &n);
+        n = 1;
+        nvs_get_blob(h, "jam_look", &look, &n);
+        s_look = look;
         uint8_t late;
         n = 1;
         if (nvs_get_blob(h, "one_late", &late, &n) == ESP_OK && n == 1 && late <= ONE_LATE_MAX) s_one_late = late;

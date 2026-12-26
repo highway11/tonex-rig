@@ -60,12 +60,17 @@ void pages_refresh(const stage_view_t *v);       // every screen refresh
 void jam_build_view(lv_event_cb_t on_menu);
 void jam_refresh(const stage_view_t *v);         // every screen refresh
 void jam_edit(bool on);                          // tiles and the rest open what changes them
+// ui_jam_chain.c: the chain instead of the tiles. press: as a tile does with LV_EVENT_PRESSED and LV_EVENT_LONG_PRESSED
+lv_obj_t *jam_chain_build(lv_obj_t *parent, void (*press)(lv_event_code_t code, int sw));
+void jam_chain_refresh(const stage_jam_t *v, const char *note, bool all);
+bool jam_chain_find(int sw, int block, lv_point_t *p);
 uint32_t ui_fx_color(uint8_t cat);               // of an effect's category; 0 = an amp
 
 // ui_jam_edit.c: its pages, to change the board, its favourites and the amps
 void page_switch(int n);                         // the effect on a switch, or else what the switch does
 void page_job(int n);                            // what it does
 void page_amps(void);
+void page_amp(int block);                        // one of the amps, cabs, gate and EQs, or TWEAK_MIX: the blend
 void page_pedal(int n);
 void page_boards(void);
 void jam_edit_refresh(const stage_view_t *v);    // every screen refresh
