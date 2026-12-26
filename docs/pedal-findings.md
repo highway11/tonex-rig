@@ -498,3 +498,9 @@ test firmware isn't known: the controller had started it, and still showed its l
 didn't come back on USB. The controller's internal memory had been down to 123 bytes free, a possible cause, not proven.
 1.4.19 glides the mixer's levels and a NAM's Output in one stage of 2.6 ms; `rc4-rig` now has our two stages of 8 ms (`dsp_volume_step`): ticks
 22 dB lower in `test_volume_pedal`. `firmware/updates/pedal-1.4.19-rig-48b.orb`; 78 host tests pass. Not on the pedal yet.
+
+**Why it left the test firmware: Twin Echo with 48-sample blocks.** Reproduced over the network on 2026-12-26: choosing Sound Tester (Twin Echo)
+restarted the pedal within half a second, into 1.3.73. `twin_head` in `fx_twin.c` copies a block and the swing into 40 samples of stack; with 48 it
+needs at least 54 and up to 92. The official 12-sample build needs 28 and is fine. The host tests missed it because `test_twin_echo` sets its own
+length of 12. Fixed in `rc4-rig`, with `test_every_effect` (it fails on the old code): 79 host tests pass. `pedal-1.4.19-rig-48.orb` and
+`-48b.orb` have the bug: don't use them. `firmware/updates/pedal-1.4.19-rig-48c.orb` has the fix, not on the pedal yet.
