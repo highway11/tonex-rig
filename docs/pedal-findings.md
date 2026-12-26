@@ -504,3 +504,6 @@ restarted the pedal within half a second, into 1.3.73. `twin_head` in `fx_twin.c
 needs at least 54 and up to 92. The official 12-sample build needs 28 and is fine. The host tests missed it because `test_twin_echo` sets its own
 length of 12. Fixed in `rc4-rig`, with `test_every_effect` (it fails on the old code): 79 host tests pass. `pedal-1.4.19-rig-48.orb` and
 `-48b.orb` have the bug: don't use them. `firmware/updates/pedal-1.4.19-rig-48c.orb` has the fix, not on the pedal yet.
+
+**`pedal-1.4.19-rig-48c.orb` on the rig, 2026-12-26:** three rounds between Sound Tester and Solo over the network, no restart. CPU 73% on Sound
+Tester, 81 to 82% on Solo, 85% for a moment at some changes. The user: "all seems good".
