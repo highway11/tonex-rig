@@ -1954,6 +1954,35 @@ def test_wide_levels_busy_pedal(wide):
     expect(vs).to_contain_text("the target")
 
 
+def test_wide_levels_wait_for_the_spectrum(wide):
+    page = wide
+    expect.set_options(timeout=20000)
+    page.evaluate("specShow = 'off'")
+    pick(page, "LP Vox/Match")
+    col = page.locator(".levels")
+    big, vs = col.locator(".big"), col.locator(".diff").nth(1)
+    tile(page, 5).locator(".face").click()                                           # the EQ, its spectrum off: the loudness goes on
+    expect(big).to_have_text(re.compile(r"^-\d.* LUFS$"))
+    page.locator(".eqbox").get_by_role("button", name="Both", exact=True).click()
+    expect(big).to_have_text("Paused")                                               # at once, and no old number while playing goes on
+    expect(vs).to_contain_text("live spectrum is on")
+    expect(col.locator(".lvrow").first).to_contain_text("– LUFS")
+    assert page.evaluate("document.querySelectorAll('.levels .diff')[1].scrollHeight <= document.querySelectorAll('.levels .diff')[1].clientHeight")
+    page.wait_for_timeout(300)
+    dev.S["loud_asked"].clear()
+    page.wait_for_timeout(1500)
+    assert dev.S["loud_asked"] == [] and big.inner_text() == "Paused"
+    page.screenshot(path=OUT / "desk_loudness_paused.png")
+    col.get_by_role("button", name="Measure the loudness").or_(col.get_by_role("button", name="Turn the live spectrum off and measure the loudness")).first.click()
+    assert page.evaluate("localStorage.getItem('spectrum')") == "off"
+    expect(page.locator(".eqbox")).to_have_count(1)
+    expect(big).to_have_text(re.compile(r"^-\d.* LUFS$"))
+    page.locator(".eqbox").get_by_role("button", name="Input", exact=True).click()   # one side alone needs the analyser too
+    expect(big).to_have_text("Paused")
+    tile(page, 3).locator(".face").click()                                           # another block: it goes on by itself
+    expect(big).to_have_text(re.compile(r"^-\d.* LUFS$"))
+
+
 def test_wide_audition(wide):
     page = wide
     expect.set_options(timeout=10000)

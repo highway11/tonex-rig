@@ -516,7 +516,7 @@ const dbOf = g => 20 * Math.log10(Math.abs(g));
 // -60 dB, then those within 10 dB of their mean, as LUFS gates. null until there are enough: a busy pedal
 // sends only a few a second, so the last ones of three times the memory do too.
 function loudAt(p, since) {
-  if (p.b < 0) return null;
+  if (p.b < 0 || loudWaits()) return null;
   const from = t => frames.filter(f => f.b === p.b && f.t >= t).map(f => (p.side ? f.o : f.i) / 10).filter(x => x > GATE);
   let xs = from(since);
   if (xs.length < ENOUGH) xs = from(since - 2 * holdS * 1000).slice(-ENOUGH);
@@ -649,6 +649,14 @@ function levelsBox() {
 }
 
 const dbText = x => x == null ? '–' : x.toFixed(1);
+// The EQ graph's live spectrum has the pedal's analyser, so nothing new comes in. What was measured before would
+// go on fading from the memory and look alive: it is forgotten instead.
+const loudWaits = () => !!eqSpectrumBox();
+function measureLoud() {                      // gives the analyser back, by turning the spectrum off
+  specShow = 'off';
+  localStorage.setItem('spectrum', specShow);
+  render();
+}
 function fixButton(box, moves, text) {        // the same button stays while it says the same
   const k = moves ? text + moves.map(m => m.to).join() : '';
   if (box.dataset.k === k) return;
@@ -676,16 +684,22 @@ function drawLevels() {
     const mv = d && by >= EVEN && turn(louder, -by);
     fixButton(lv.fix, mv && [mv], mv && `Lower ${mv.name}: ${mv.from} → ${mv.to} (${signedDb1(mv.got)})`);
   }
-  lv.whole.textContent = soloNow() ? 'Shows with Both' : m.whole == null ? '– LUFS' : `${m.whole.toFixed(1)} LUFS`;
+  const waits = loudWaits();
+  lv.whole.textContent = waits ? 'Paused' : soloNow() ? 'Shows with Both' : m.whole == null ? '– LUFS' : `${m.whole.toFixed(1)} LUFS`;
   lv.whole.classList.toggle('dim', m.whole == null || !!soloNow());
   const off = m.whole != null && !isNaN(target) ? m.whole - target : null;
-  lv.vs.textContent = soloNow() ? 'You hear one amp alone.' : m.whole == null && deaf() ? 'The pedal sends no measurements. It may be too busy.' : isNaN(target) ? 'Set a target to match your sounds to.'
+  lv.vs.textContent = waits ? 'The EQ\'s live spectrum is on. The pedal can measure only one of them.' : soloNow() ? 'You hear one amp alone.' : m.whole == null && deaf() ? 'The pedal sends no measurements. It may be too busy.' : isNaN(target) ? 'Set a target to match your sounds to.'
     : off == null ? 'Play to measure.' : Math.abs(off) < EVEN ? 'On the target.' : `${Math.abs(off).toFixed(1)} dB ${off > 0 ? 'above' : 'below'} the target.`;
   lv.vs.title = lv.vs.textContent;
   let moves = null;
   if (off != null && Math.abs(off) >= EVEN && !soloNow()) {
     moves = (m.P.two ? [1, 2] : [0]).map(l => turn(l, -off)).filter(Boolean);
     if (!moves.length) moves = null;
+  }
+  if (waits) {
+    if (lv.fix2.dataset.k !== 'waits') lv.fix2.replaceChildren(btn('Measure the loudness', measureLoud, 'grow', 'Turn the live spectrum off and measure the loudness'));
+    lv.fix2.dataset.k = 'waits';
+    return;
   }
   const what = moves && (moves.length > 1 ? 'both amps' : moves[0].name);
   fixButton(lv.fix2, moves, moves && `${off > 0 ? 'Lower' : 'Raise'} ${what} ${Math.abs(off).toFixed(1)} dB`);
@@ -704,7 +718,7 @@ function listenTo() {
 }
 function specAsk() {
   const bs = metersOn && !eqSpectrumBox() ? listenTo() : [];
-  if (!bs.length) { rot.b = -1; return ''; }
+  if (!bs.length) { rot.b = -1; frames = []; return ''; }
   const t = performance.now();
   if (rot.b < 0) rot.heard = t;
   if (!bs.includes(rot.b) || (bs.length > 1 && t >= rot.until + (rot.got > 1 ? 0 : DWELL_MAX_MS - DWELL_MS))) {

@@ -87,7 +87,8 @@ How it works:
   0.4 s each (up to 2 s while a busy pedal has sent less than two frames), and gates the frames as LUFS does. The whole sound's loudness adds the two paths' left and right
   shares, with what they have in common taken from what the mixer measures. Everything is taken before the pedal's
   volume (`now.volume`, `volume_before_time_fx`), so sounds compare whatever the volume knob does. While an EQ shows
-  its live spectrum, the analyser is the graph's and the loudness waits.
+  its live spectrum, the analyser is the graph's: the loudness says
+  "Paused", forgets what it had, and has a button that turns the spectrum off (`loudWaits`).
 - An amp preset is a sound with `amp: 1` in `tones` (`amp` in `tone_t`, since 3.39): amps, cabs, gate, EQs and the mixer
   only (`tone_amps_only`; the controller refuses anything else). It opens in the sound editor, which hides its unused blocks
   (`hidden`), and is never offered for a song part. A sound and an amp preset may have the same name.
