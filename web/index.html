@@ -322,9 +322,10 @@ const typing = () => main.contains(document.activeElement) && document.activeEle
 async function poll() {
   if (key && lib && !document.hidden && !paused) {
     try {
-      const at = () => [now.song, now.part, now.jam?.board].join('/'), was = at(), n = masterEdits, l = lateEdits, m = limEdits, got = await api('GET', 'now');
+      const at = () => [now.song, now.part, now.jam?.board].join('/'), was = at(), n = masterEdits, l = lateEdits, m = limEdits, k = trimEdits, got = await api('GET', 'now');
       if (l !== lateEdits || lateBusy) got.oneLate = now.oneLate;          // asked before our last change
       if (m !== limEdits || limBusy) got.limiter = now.limiter;
+      if (k !== trimEdits || trimBusy) got.trim = now.trim;
       now = n === masterEdits ? got : {...got, eq: now.eq};
       showLate();
       if (now.rev !== rev && !unsaved && !saving && !typing() && !paused) { await load(); if (!editing()) redraw(); else if (desk()) fillSide(); }

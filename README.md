@@ -89,6 +89,8 @@ The songs and sounds shown are examples.
 - Master volume (the pedal's own knob) and a master EQ on every sound: OpenRig's 5-band parametric with
   its own low and high cut, edited on a curve like the sound editor's EQ (gains on the touchscreen too), with
   an on/off switch to compare that keeps the settings.
+- Input level: turn the guitar up or down before every sound, with a meter that also shows when the guitar itself
+  overloads the pedal.
 - Tuner (hold NEXT), which is also the standby: the pedal is muted and hardly works, and the screen goes dark after
   5 minutes without a string. Any footswitch or a touch brings back the screen and your sound.
 - Up to two expression pedals (optional, on an ADS1115 board): each sound says what they move, its volume or a CryBaby

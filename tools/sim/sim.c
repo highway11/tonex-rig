@@ -127,7 +127,7 @@ typedef struct { bool filled; orl_state_t st; orl_asset_t a[4]; uint8_t data[4][
 static pslot_t s_flash[16], s_ram[16];
 static orl_state_t s_live;
 static int s_active, s_old = -1, s_writes, s_selects, s_fail_next, s_live_msgs, s_param_msgs, s_split_msgs;
-static int s_lim_msgs, s_types;
+static int s_lim_msgs, s_types, s_trim_msgs;
 static int s_trails = 1, s_trails_sel = -1;   // the pedal's Trails (on by default), and what it was at the last change
 static bool s_fw68;                      // the pedal runs 1.3.68 or later ("fw68", "fw73", "fw81" or "fw141" on the command line)
 static bool s_fw73;                      // the pedal runs 1.3.73 or later
@@ -243,7 +243,7 @@ static void plug(void)                   // power on: RAM is what flash holds
     s_fw_bpm = 1200, s_fw_one = -1;
     s_status.ping.cpu = 81;
     s_status.ping.temp = s_fw81 ? 48 : 0;
-    s_status.params = (orl_params_t){ .known = true, .volume = 80, .one_volume = true, .has_limiter = true, .ceiling = 117 };
+    s_status.params = (orl_params_t){ .known = true, .volume = 80, .one_volume = true, .has_trim = true, .trim = 64, .has_limiter = true, .ceiling = 117 };
     ReleaseSemaphore(s_pm, 1, 0);
 }
 static void unplug(void) { WaitForSingleObject(s_pm, INFINITE); s_status.link = ORL_NO_PEDAL; ReleaseSemaphore(s_pm, 1, 0); }
@@ -462,6 +462,7 @@ static size_t pedal(uint8_t cmd, const uint8_t *p, size_t n, uint8_t *r)
         if (p[0] == 18) s_status.params.volume = p[1];
         else if (p[0] == 30) s_status.tuner = (orl_tuner_t){ .on = p[1] >= 64 };
         else if (p[0] == 29) s_trails = p[1] >= 64;
+        else if (p[0] == 25) s_status.params.trim = p[1], s_trim_msgs++;
         else if (p[0] == 42) s_status.params.limiter = p[1] >= 64, s_lim_msgs++;
         else if (p[0] == 43) s_status.params.ceiling = p[1], s_lim_msgs++;
         else CHECK(0, "pedal setting %d", p[0]);
@@ -551,6 +552,21 @@ esp_err_t orl_beat(uint8_t what, uint16_t bpm) { return talk(ORL_LIVE, 0x4F, (ui
 esp_err_t orl_live_div(uint8_t b, uint8_t d) { return talk(ORL_LIVE, 0x4F, (uint8_t[]){ 2, 0x7F, b, d }, 4, NULL, NULL); }
 esp_err_t orl_volume(uint8_t v) { return talk(ORL_LIVE, 0x26, (uint8_t[]){ 18, v }, 2, NULL, NULL); }
 esp_err_t orl_tuner(bool on) { return talk(ORL_LIVE, 0x26, (uint8_t[]){ 30, on ? 127 : 0 }, 2, NULL, NULL); }
+esp_err_t orl_input_trim(uint8_t v)                      // as in orl_session.c
+{
+    orl_status_t st;
+    orl_get_status(&st);
+    if (st.link != ORL_READY || !st.params.has_trim) return ESP_ERR_INVALID_STATE;
+    return st.params.trim == v ? ESP_OK : talk(ORL_LIVE, 0x26, (uint8_t[]){ 25, v }, 2, NULL, NULL);
+}
+static uint8_t s_guitar;                 // its level, as the pedal's meter has it
+uint32_t orl_levels(uint32_t since, uint8_t out[ORL_METERS])
+{
+    (void)since;
+    memset(out, 0, ORL_METERS);
+    out[0] = s_guitar;
+    return s_status.link == ORL_READY ? (uint32_t)(esp_timer_get_time() / 40000) : 0;
+}
 esp_err_t orl_limiter(bool on, uint8_t ceiling)          // as in orl_session.c
 {
     orl_status_t st;
@@ -1189,6 +1205,64 @@ static void limiter(bool second)
     plug(); run(4000);
     CHECK(p->limiter && p->ceiling == 97 && s_lim_msgs == 4, "again after a reconnect: %d %d, %d", p->limiter, p->ceiling, s_lim_msgs);
     check_sound("after the limiter");
+}
+
+// The guitar's level into every sound: the pedal's own until set here, then ours on every pedal that connects
+static void input_level(bool second)
+{
+    printf("== input level\n");
+    const orl_params_t *p = &s_status.params;
+    if (second) {
+        CHECK(p->trim == 77 && now_says("\"trim\":77"), "kept over a restart: %d", p->trim);
+        return;
+    }
+    CHECK(!s_trim_msgs && now_says("\"trim\":64"), "the pedal's own, not touched: %d", s_trim_msgs);
+    WaitForSingleObject(s_pm, INFINITE); s_status.params.trim = 60; ReleaseSemaphore(s_pm, 1, 0);
+    run(300);
+    CHECK(!s_trim_msgs && now_says("\"trim\":60"), "whatever that is: %d", s_trim_msgs);
+    unplug(); run(300);
+    CHECK(now_says("\"trim\":null"), "not known without a pedal");
+    tap_on("Menu"); tap_on("Input level"); run(100);
+    CHECK(find_text(ui_open(), "Connect the pedal"), "nor on the screen");
+    drag(169, 400, 600);
+    CHECK(now_says("\"trim\":null"), "it can't be set then");
+    plug(); run(4000);
+    CHECK(find_text(ui_open(), "Play as hard") && find_text(ui_open(), "0.0 dB"), "there it is");
+    shot("18c_input");
+    drag(169, 30 + 740 * 64 / 127, 30 + 740 * 90 / 127); run(300);
+    CHECK(abs(p->trim - 90) < 5 && s_trim_msgs, "set by hand: %d", p->trim);
+    char want[40];
+    sprintf(want, "\"trim\":%d", p->trim);
+    CHECK(now_says(want), "the page knows");
+    tap_on("0 dB"); run(300);                            // the topmost with that text: the button
+    CHECK(p->trim == 64 && find_text(ui_open(), "Play as hard"), "0 dB: %d", p->trim);
+    stage_trim_set(77); run(300);                        // 3.1 dB, from the web page
+    CHECK(p->trim == 77 && find_text(ui_open(), "+3.1 dB"), "it follows the page: %d", p->trim);
+    s_guitar = 107; run(300);
+    CHECK(find_text(ui_open(), "Peak  -10.0 dB") && find_text(ui_open(), "Below 0 dB: good") && find_text(ui_open(), "reaches -13.1 dB"), "a level");
+    shot("18d_input_good");
+    s_guitar = 127; run(200); s_guitar = 80; run(600);
+    CHECK(find_text(ui_open(), "Peak  0.0 dB or more") && find_text(ui_open(), "Too loud with this setting"), "the highest stays");
+    shot("18e_input_loud");
+    tap_on("Clear the peak"); run(600);
+    CHECK(find_text(ui_open(), "Peak  -23.5 dB"), "from here on");
+    WaitForSingleObject(s_pm, INFINITE); s_status.params.trim = 32; ReleaseSemaphore(s_pm, 1, 0);          // a knob on the pedal
+    s_guitar = 119; run(800);
+    CHECK(now_says("\"trim\":32") && p->trim == 32 && find_text(ui_open(), "-7.5 dB") && find_text(ui_open(), "overloads the pedal's input"), "the pedal's knob: %d", p->trim);
+    shot("18f_input_over");
+    s_guitar = 0;
+    tap_on("Close"); run(100);
+    stage_trim_set(77); run(4000);
+    uint8_t kept = 0;
+    CHECK(nvs_get_blob(1, "trim", &kept, &(size_t){ 1 }) == ESP_OK && kept == 77, "saved: %d", kept);
+    const int sent = s_trim_msgs;
+    run(500);
+    CHECK(s_trim_msgs == sent, "sent once");
+    unplug(); run(500);
+    CHECK(now_says("\"trim\":77"), "known without a pedal now");
+    plug(); run(4000);
+    CHECK(p->trim == 77 && s_trim_msgs == sent + 1, "again after a reconnect: %d, %d", p->trim, s_trim_msgs - sent);
+    check_sound("after the input level");
 }
 
 // The tempo a sound is usually played at: kept with it, heard only while it is edited by itself
@@ -2602,6 +2676,7 @@ int main(int argc, char **argv)
     if (foot_learning()) for (int i = 0; i < SWITCHES; i++) foot_learn_press((uint8_t)i);
     CHECK(!foot_learning() && foot_number(7) == 7, "learning");
     if (second) nvs_set_blob(1, "limiter", (uint8_t[]){ 1, 97 }, 2);       // what an earlier run saved
+    if (second) nvs_set_blob(1, "trim", (uint8_t[]){ 77 }, 1);
     if (second) nvs_set_blob(1, "jam", (uint16_t[]){ 1, 7, 0 }, 6);
     CHECK(store_start() == ESP_OK && stage_start() == ESP_OK, "start");
 
@@ -2691,6 +2766,10 @@ int main(int argc, char **argv)
 
     if (only("touch") || only("chain")) {
         jam();
+        return finish();
+    }
+    if (only("input")) {
+        input_level(false);
         return finish();
     }
     if (only("sounds")) {
@@ -2989,6 +3068,7 @@ int main(int argc, char **argv)
         beat_clock();
         cut_tails();
         limiter(second);
+        if (second) input_level(true);
         stage_goto(set, pos); run(3000);
     }
 

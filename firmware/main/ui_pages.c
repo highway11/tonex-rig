@@ -8,7 +8,7 @@
 #include "orl_session.h"
 #include "ui_parts.h"
 
-static enum { NO_PAGE, PART, BLOCK, MASTER, WIFI, PEDALS } s_page;
+static enum { NO_PAGE, PART, BLOCK, MASTER, WIFI, PEDALS, INPUT } s_page;
 static lv_obj_t *s_on;                   // the panel s_page belongs to
 static int s_block;
 static bool s_unsaved;                   // what the open page shows
@@ -291,6 +291,163 @@ void page_master(void)
                             : "Volume is the pedal's knob. Frequencies, widths and cuts: on the web page.");
 }
 
+// ---- the input level: the pedal's trim, and how loud the guitar is
+
+#define IN_X     30
+#define IN_W     740
+#define IN_LOW   19                       // the meter starts at -54 dB; 127 is 0 dB
+#define IN_FALL  3                        // steps of 0.5 dB each time the pedal tells: 40 dB/s
+#define IN_WAIT  200                      // ms after a change that what comes in is still from before it
+static struct {
+    lv_obj_t *slider, *value, *bar, *top, *peak, *says;
+    uint32_t  since, heard, changed;      // changed, heard: lv_tick
+    int       trim, now, high, shown;     // high: the highest since the trim was changed. shown: what `says` says
+} s_in;
+
+static void in_text(char *t, size_t n, float db)          // "+3.5 dB", and never "-0.0"
+{
+    const int tenths = (int)(db * 10 + (db < 0 ? -0.5f : 0.5f));
+    snprintf(t, n, "%s%d.%d dB", tenths < 0 ? "-" : tenths > 0 ? "+" : "", LV_ABS(tenths) / 10, LV_ABS(tenths) % 10);
+}
+
+static void in_draw(void)                 // the meter, the peak and what it means
+{
+    char t[24], g[24];
+    orl_status_t st;
+    orl_get_status(&st);
+    float guitar;
+    const orl_input_t in = orl_input((uint8_t)s_in.high, (uint8_t)s_in.trim, &guitar);
+    const bool some = s_in.high > 0;
+    lv_bar_set_value(s_in.bar, LV_MAX(s_in.now, IN_LOW), LV_ANIM_OFF);
+    const int says = st.link != ORL_READY ? -1 : some ? s_in.high : 0;
+    if (says == s_in.shown) return;      // 25 times a second: only what is different is drawn again
+    s_in.shown = says;
+    const uint32_t color = !some || in == ORL_IN_FINE ? C_PLAY : in == ORL_IN_LOUD ? C_WAIT : 0xD0342C;
+    lv_obj_set_style_bg_color(s_in.bar, lv_color_hex(color), LV_PART_INDICATOR);
+    if (some) lv_obj_clear_flag(s_in.top, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(s_in.top, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_x(s_in.top, IN_X + (IN_W - 4) * (LV_MAX(s_in.high, IN_LOW) - IN_LOW) / (127 - IN_LOW));
+    in_text(t, sizeof(t), (s_in.high - 127) * 0.5f);
+    in_text(g, sizeof(g), guitar);
+    lv_label_set_text_fmt(s_in.peak, some ? "Peak  %s%s" : "Peak  -", t, s_in.high == 127 ? " or more" : "");
+    lv_obj_set_style_text_color(s_in.says, lv_color_hex(says <= 0 || in == ORL_IN_FINE ? C_SOFT : color == C_WAIT ? 0xF5A524 : 0xFF6B5E), 0);
+    if (says < 0) lv_label_set_text(s_in.says, lv_obj_has_state(s_in.slider, LV_STATE_DISABLED) ? "Connect the pedal to set this." : "No pedal connected. It gets this setting once it is.");
+    else if (!some) lv_label_set_text(s_in.says, "Play as hard as you ever do. The peak should stay below 0 dB.");
+    else if (in == ORL_IN_OVER) lv_label_set_text(s_in.says, "Your guitar overloads the pedal's input. Turning this down can't undo that: turn down the guitar, or a boost before the pedal.");
+    else if (in == ORL_IN_LOUD) lv_label_set_text(s_in.says, "Too loud with this setting. Turn it down until the peak stays below 0 dB.");
+    else lv_label_set_text_fmt(s_in.says, "Below 0 dB: good. Before this setting the guitar reaches %s.", g);
+}
+
+static void in_changed(int trim)          // a new setting: what was heard before says nothing about it
+{
+    char t[24];
+    s_in.trim = trim;
+    s_in.now = s_in.high = 0;
+    s_in.shown = -2;
+    s_in.changed = lv_tick_get();
+    in_text(t, sizeof(t), orl_trim_db((uint8_t)trim));
+    lv_label_set_text(s_in.value, t);
+    in_draw();
+}
+
+static void on_input(lv_event_t *e)
+{
+    const int v = lv_slider_get_value(lv_event_get_target(e));
+    if (v == s_in.trim) return;
+    stage_trim_set((uint8_t)v);
+    in_changed(v);
+}
+
+static void on_input_button(lv_event_t *e)      // 0 = 0 dB, 1 = forget the peak
+{
+    if (!DATA(e)) {
+        if (lv_obj_has_state(s_in.slider, LV_STATE_DISABLED)) return;
+        stage_trim_set(ORL_TRIM_0);
+        lv_slider_set_value(s_in.slider, ORL_TRIM_0, LV_ANIM_OFF);
+    }
+    in_changed(DATA(e) ? s_in.trim : ORL_TRIM_0);
+}
+
+void page_input(void)
+{
+    uint8_t trim;
+    const bool known = stage_trim(&trim);
+    lv_obj_t *p = ui_panel("Input level, for every sound");
+    opened(INPUT);
+    memset(&s_in, 0, sizeof(s_in));
+    s_in.since = UINT32_MAX;
+    lv_label_set_text(ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_TOP_LEFT, IN_X, 98, 480), "How hard your guitar hits the amps and effects");
+    s_in.value = ui_label(p, &lv_font_montserrat_48, C_TEXT, LV_ALIGN_TOP_RIGHT, -IN_X, 78, 0);
+    lv_obj_t *l = s_in.slider = lv_slider_create(p);
+    lv_obj_set_size(l, IN_W, 26);
+    lv_obj_set_pos(l, IN_X, 156);
+    lv_obj_set_ext_click_area(l, 22);
+    lv_obj_set_style_bg_color(l, lv_color_hex(C_OFF), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(l, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(l, lv_color_hex(C_FX), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(l, lv_color_hex(C_TEXT), LV_PART_KNOB);
+    lv_obj_set_style_pad_all(l, 12, LV_PART_KNOB);
+    lv_slider_set_range(l, 0, 127);
+    lv_slider_set_value(l, trim, LV_ANIM_OFF);
+    lv_obj_add_event_cb(l, on_input, LV_EVENT_VALUE_CHANGED, NULL);
+    if (!known) {
+        lv_obj_add_state(l, LV_STATE_DISABLED);
+        lv_obj_clear_flag(l, LV_OBJ_FLAG_CLICKABLE);
+    }
+    lv_label_set_text(ui_label(p, &lv_font_montserrat_20, C_FAINT, LV_ALIGN_TOP_LEFT, IN_X, 204, 0), "-15");
+    lv_label_set_text(ui_label(p, &lv_font_montserrat_20, C_FAINT, LV_ALIGN_TOP_MID, 3, 204, 0), "0");
+    lv_label_set_text(ui_label(p, &lv_font_montserrat_20, C_FAINT, LV_ALIGN_TOP_RIGHT, -IN_X, 204, 0), "+15");
+
+    lv_label_set_text(ui_label(p, &lv_font_montserrat_28, C_TEXT, LV_ALIGN_TOP_LEFT, IN_X, 244, 0), "Guitar");
+    s_in.peak = ui_label(p, &lv_font_montserrat_28, C_TEXT, LV_ALIGN_TOP_RIGHT, -IN_X, 244, 0);
+    s_in.bar = lv_bar_create(p);
+    lv_obj_set_size(s_in.bar, IN_W, 28);
+    lv_obj_set_pos(s_in.bar, IN_X, 284);
+    lv_obj_set_style_radius(s_in.bar, 4, 0);
+    lv_obj_set_style_radius(s_in.bar, 4, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(s_in.bar, lv_color_hex(C_OFF), 0);
+    lv_obj_set_style_bg_opa(s_in.bar, LV_OPA_COVER, 0);
+    lv_bar_set_range(s_in.bar, IN_LOW, 127);
+    s_in.top = lv_obj_create(p);
+    lv_obj_set_size(s_in.top, 4, 40);
+    lv_obj_set_pos(s_in.top, IN_X, 278);
+    lv_obj_set_style_bg_color(s_in.top, lv_color_hex(C_TEXT), 0);
+    lv_obj_set_style_border_width(s_in.top, 0, 0);
+    lv_obj_set_style_radius(s_in.top, 0, 0);
+    s_in.says = ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_TOP_LEFT, IN_X, 334, IN_W);
+    lv_label_set_long_mode(s_in.says, LV_LABEL_LONG_WRAP);
+    ui_button(p, "0 dB", LV_ALIGN_BOTTOM_LEFT, 12, -10, on_input_button, 0, NULL);
+    lv_obj_set_width(ui_button(p, "Clear the peak", LV_ALIGN_BOTTOM_LEFT, 148, -10, on_input_button, 1, NULL), 176);
+    in_changed(trim);
+    if (!known) lv_label_set_text(s_in.value, "-");
+}
+
+static void input_refresh(bool touched)
+{
+    uint8_t trim, v[ORL_METERS];
+    const bool known = stage_trim(&trim);
+    if (known == lv_obj_has_state(s_in.slider, LV_STATE_DISABLED)) {
+        page_input();                    // the first pedal is there, or gone again
+        return;
+    }
+    if (!touched && known && trim != s_in.trim) {        // set on the web page, or by a knob on the pedal
+        lv_slider_set_value(s_in.slider, trim, LV_ANIM_OFF);
+        in_changed(trim);
+    }
+    const uint32_t n = orl_levels(s_in.since, v);
+    if (n != s_in.since) {
+        s_in.since = n;
+        s_in.heard = lv_tick_get();
+        if (lv_tick_elaps(s_in.changed) >= IN_WAIT) {
+            s_in.now = LV_MAX(v[0], s_in.now - IN_FALL);
+            s_in.high = LV_MAX(s_in.high, v[0]);
+        }
+    } else if (s_in.now && lv_tick_elaps(s_in.heard) > 500) {
+        s_in.now = 0;                    // the pedal has stopped telling
+    }
+    in_draw();
+}
+
 // ---- WiFi
 
 static net_info_t s_net;
@@ -560,6 +717,10 @@ void pages_refresh(const stage_view_t *v)
         return;
     }
     const bool touched = lv_indev_get_next(NULL) && lv_indev_get_next(NULL)->proc.state == LV_INDEV_STATE_PRESSED;
+    if (s_page == INPUT) {
+        input_refresh(touched);
+        return;
+    }
     if (touched) return;                 // not under a finger
     if (s_page == WIFI) {
         net_info_t n;

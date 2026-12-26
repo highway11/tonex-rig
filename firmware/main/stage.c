@@ -83,6 +83,7 @@ static uint16_t s_tw_song;               // 0 = none
 static uint8_t s_tw_part, s_tweaks;
 static tweak_t s_tweak[TWEAKS_MAX];
 static master_eq_t s_master;
+static struct { bool ours; uint8_t v; uint32_t epoch; } s_trim;          // likewise. epoch: the connection that has it
 static struct { bool ours, on; uint8_t ceiling; } s_limiter;     // ours: set here; until then the pedal's own stays
 static bool s_master_on = true;         // off: plays as if flat, the settings kept to compare
 static eq_own_t s_eq_own = EQ_OWN_CUTS; // what the pedal keeps for each EQ block
@@ -1478,6 +1479,43 @@ void stage_limiter_set(bool on, uint8_t ceiling)
     unlock();
 }
 
+static void trim_sync(void)              // locked. To each pedal that connects; after that the pedal may change it too
+{
+    orl_status_t st;
+    orl_get_status(&st);
+    if (!s_trim.ours || st.link != ORL_READY || !st.params.has_trim) return;
+    if (s_trim.epoch != st.epoch) {
+        if (orl_input_trim(s_trim.v) == ESP_OK) s_trim.epoch = st.epoch;
+    } else if (st.params.trim != s_trim.v) {
+        s_trim.v = st.params.trim;
+        s_master_dirty = true;
+        s_master_at = esp_timer_get_time();
+    }
+}
+
+bool stage_trim(uint8_t *trim)
+{
+    orl_status_t st;
+    lock();
+    orl_get_status(&st);
+    const bool ours = s_trim.ours, theirs = st.link == ORL_READY && st.params.has_trim;
+    *trim = theirs && (!ours || s_trim.epoch == st.epoch) ? st.params.trim : ours ? s_trim.v : ORL_TRIM_0;
+    unlock();
+    return ours || theirs;
+}
+
+void stage_trim_set(uint8_t trim)
+{
+    lock();
+    s_trim.ours = true;
+    s_trim.v = trim;
+    s_trim.epoch = 0;                    // connections count from 1
+    s_master_dirty = true;               // saved with the master EQ's settings
+    s_master_at = esp_timer_get_time();
+    trim_sync();
+    unlock();
+}
+
 // ---- Jam mode's boards, favourites and amps, changed on the touchscreen
 
 board_t *stage_board(void)
@@ -2010,6 +2048,9 @@ char *stage_now(void)
     if (!ours) lim[0] = link.params.limiter, lim[1] = link.params.ceiling;
     if (ours || (link.link == ORL_READY && link.params.has_limiter)) cJSON_AddItemToObject(o, "limiter", cJSON_CreateIntArray(lim, 2));
     else cJSON_AddNullToObject(o, "limiter");            // not set here, and no pedal to ask
+    uint8_t trim;
+    if (stage_trim(&trim)) cJSON_AddNumberToObject(o, "trim", trim);
+    else cJSON_AddNullToObject(o, "trim");
     char *out = cJSON_PrintUnformatted(o);
     cJSON_Delete(o);
     return out;
@@ -2833,7 +2874,8 @@ static void save_if_due(void)
     const master_eq_t eq = s_master;
     const uint8_t off = !s_master_on, late = (uint8_t)s_one_late;
     const uint8_t limiter[2] = { s_limiter.on, s_limiter.ceiling };
-    const bool ours = s_limiter.ours;
+    const bool ours = s_limiter.ours, trimmed = s_trim.ours;
+    const uint8_t trim = s_trim.v;
     if (master) s_master_dirty = false;
     s_saving = json || moved || master;
     unlock();
@@ -2861,6 +2903,7 @@ static void save_if_due(void)
     if (master) save_blob("master_off", &off, 1);
     if (master) save_blob("one_late", &late, 1);
     if (master && ours) save_blob("limiter", limiter, sizeof(limiter));
+    if (master && trimmed) save_blob("trim", &trim, 1);
     s_saving = false;
 }
 
@@ -2893,6 +2936,7 @@ static void loader_task(void *arg)
         bool copy = s_copy, writable = s_writable;
         s_copy = false;
         limiter_sync();
+        trim_sync();
         unlock();
         jam_watch(&st);
         if (copy) copy_presets();
@@ -2950,6 +2994,9 @@ esp_err_t stage_start(void)
             s_limiter.on = limiter[0];
             s_limiter.ceiling = limiter[1];
         }
+        uint8_t trim;
+        n = 1;
+        if (nvs_get_blob(h, "trim", &trim, &n) == ESP_OK && n == 1 && trim <= 127) s_trim.ours = true, s_trim.v = trim;
         nvs_close(h);
     }
     stage_goto(at[0], at[1]);

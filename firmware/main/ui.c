@@ -527,6 +527,7 @@ static void on_menu_item(lv_event_t *e)
     case 2: open_sounds(); break;
     case 4: open_update(); break;
     case 5: page_master(); break;
+    case 12: page_input(); break;
     case 6:
         orl_tuner(true);                 // the pedal starts it and the page follows
         ui_close();
@@ -561,6 +562,7 @@ static void on_menu(lv_event_t *e)
     ui_item(LV_SYMBOL_LIST "  Setlists", false, on_menu_item, 0);
     ui_item(LV_SYMBOL_RIGHT "  Songs in this setlist", false, on_menu_item, 1);
     ui_item(LV_SYMBOL_VOLUME_MAX "  Volume and EQ", false, on_menu_item, 5);
+    ui_item(LV_SYMBOL_VOLUME_MID "  Input level", false, on_menu_item, 12);
     if (!jam) ui_item(LV_SYMBOL_EDIT "  Adjust the part you're playing", false, on_menu_item, 7);
     ui_item(LV_SYMBOL_BELL "  Tuner", false, on_menu_item, 6);
     ui_item(LV_SYMBOL_AUDIO "  Sounds", false, on_menu_item, 2);

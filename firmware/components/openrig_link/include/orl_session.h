@@ -70,6 +70,7 @@ esp_err_t orl_split(const uint8_t split[9]);       // of the sound playing, as i
 esp_err_t orl_volume(uint8_t value);
 esp_err_t orl_trails(bool on);        // delays and reverbs ring on through a preset change (OpenRig's Trails); RAM only
 esp_err_t orl_tuner(bool on);         // the pedal mutes itself meanwhile, unless set otherwise in OpenRig
+esp_err_t orl_input_trim(uint8_t value);       // orl_trim_db. Sends it only if the pedal has another; the pedal doesn't save it
 // The output limiter: ceiling 0-127 in steps of 0.1 dB, 127 = 0 dB. Sends only what the pedal doesn't have yet: with
 // OpenRig installed it saves a change to its flash a second later. Started in RAM it writes nothing.
 esp_err_t orl_limiter(bool on, uint8_t ceiling);

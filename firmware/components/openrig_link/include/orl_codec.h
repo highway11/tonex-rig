@@ -26,7 +26,7 @@ enum {                           // replies
     ORL_RX_SPECTRUM = 0x7A,      // 25 times a second for 3 s after each 0x53 <block> (1.3.54)
 };
 
-enum { ORL_P_VOLUME = 18, ORL_P_ONE_VOLUME = 23, ORL_P_TRAILS = 29, ORL_P_TUNER = 30,
+enum { ORL_P_VOLUME = 18, ORL_P_ONE_VOLUME = 23, ORL_P_TRIM = 25, ORL_P_TRAILS = 29, ORL_P_TUNER = 30,
        ORL_P_LIMITER = 42, ORL_P_CEILING = 43 };    // pedal settings we use
 
 // ORL_RESTART: only the pedal's two restarts, "into its boot ROM loader" (to start a firmware in RAM,
@@ -72,6 +72,8 @@ typedef struct {
     bool    known;
     uint8_t volume;
     bool    one_volume;          // one volume for all presets, the pedal's knob (OpenRig's default)
+    bool    has_trim;
+    uint8_t trim;                // the guitar's level into every sound (orl_trim_db)
     bool    has_limiter;         // it told us these two
     bool    limiter;             // the output limiter, at the very end of every sound (off by default)
     uint8_t ceiling;             // steps of 0.1 dB, 127 = 0 dB
@@ -105,6 +107,17 @@ bool orl_parse_meters(const uint8_t *m, size_t len, orl_meters_t *io);      // a
 // misses a peak or takes it from another reader.
 // A `since` we can't know (first time, or from before a restart) gives the last few.
 void orl_meters_since(const orl_meters_t *in, uint32_t since, uint8_t out[ORL_METERS]);
+
+// The pedal's Input Trim, after its converters: -15 to +15 dB, 64 = 0 dB (dsp_set_input_trim_cc in OpenRig's dsp.c).
+#define ORL_TRIM_0 64
+float orl_trim_db(uint8_t trim);
+// What the guitar's level (the first meter, measured after the trim) says about how it is set.
+typedef enum {
+    ORL_IN_FINE,
+    ORL_IN_LOUD,                 // at the top only because of the trim, as far as we can tell
+    ORL_IN_OVER,                 // the guitar is at the top of the converters: no trim can undo that
+} orl_input_t;
+orl_input_t orl_input(uint8_t level, uint8_t trim, float *guitar_db);     // guitar_db: before the trim; at 127 at least that
 
 // Live spectrum of one block's input and output, for the EQ graph (OpenRig's spectrum.h): 64 log bands
 // from 20 Hz to 20 kHz, band k from 20 * 1000^(k/64) Hz, energy per band. 0 = -96 dBFS, 127 = 0 dBFS.

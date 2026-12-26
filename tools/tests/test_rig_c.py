@@ -697,6 +697,19 @@ def test_base_is_what_cannot_change_live(lib, presets):
 NO_COMP = [64] * 10 + [0] * 20                             # compressor gains, ins and outs: none running
 
 
+def test_input_level(lib):
+    """orl_input: the pedal measures the guitar after its trim. The web page says the same (test_page.py)."""
+    lib.orl_trim_db.restype = ct.c_float
+    guitar = ct.c_float()
+    db = lambda v: round(lib.orl_trim_db(U8(v)), 2)
+    says = lambda level, trim: (lib.orl_input(U8(level), U8(trim), ct.byref(guitar)), round(guitar.value, 1))
+    assert (db(0), db(32), db(64), db(127)) == (-15, -7.5, 0, 15)
+    fine, loud, over = 0, 1, 2
+    assert says(107, 64) == (fine, -10.0) and says(125, 64)[0] == fine and says(126, 64)[0] == over and says(127, 64)[0] == over
+    assert says(127, 90)[0] == loud and says(126, 90)[0] == loud and says(125, 90)[0] == fine
+    assert says(119, 32) == (over, 3.5) and says(105, 32) == (fine, -3.5)
+
+
 def test_meters(lib):
     class Meters(ct.Structure):
         _fields_ = [("n", ct.c_uint32), ("v", U8 * 47 * 64)]

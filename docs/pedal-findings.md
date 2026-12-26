@@ -418,6 +418,19 @@ PARAMS 42 (on from 64) and 43 (ceiling, 0-127 = -12.7 to 0 dB). A change is save
 sector, not the presets. Started in RAM it writes nothing and forgets the setting. 3.37 lets these two through
 `orl_allowed`, sends them only when they differ from what the pedal said (`0x2D`), and only once the user has set them.
 
+## The input level (from the source of 1.4.14), 2026-12-25
+
+PARAM 25, Input Trim: 0-127 = -15 to +15 dB, 64 = 0 dB, one for the whole pedal. A gain after the two converters are joined
+(`hdr_adc_step_aligned`), so it can't cure a guitar that overloads them (about +12 dBu, by OpenRig's figure). The input meter, the
+first byte of `0x42`, is measured after it: guitar = meter - trim, and at 127 (0 dB or more) at least that.
+
+It isn't saved by itself: it goes along the next time the pedal saves its settings, and a pedal started in RAM forgets it.
+So 3.45 sends it to each pedal that connects, once the user has set it, and follows the pedal after that (a knob on the
+pedal can be mapped to it, reported with `0x5D`).
+
+PARAM 46, Input Pad (1.4.6): 6 dB less before the converters. Not used: until 1.4.17 the joining of the two converters judged its
+levels as if the pad were off, so medium notes came from the overloaded one. Changing it is saved to flash.
+
 ## Another effect in a block while it plays (from the source of 1.4.14), 2026-12-25
 
 For Jam mode: 10 footswitches with a favourite effect each, but 7 free blocks (6 beside the master EQ). All RAM only:

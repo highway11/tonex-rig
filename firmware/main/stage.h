@@ -142,6 +142,10 @@ void stage_master_set(const master_eq_t *eq);
 void stage_master_on(bool on);
 // The pedal's output limiter (orl_limiter), on everything. Kept over a restart; left as the pedal has it until set here.
 void stage_limiter_set(bool on, uint8_t ceiling);
+// The guitar's level into every sound, the pedal's Input Trim (orl_trim_db). Likewise; when a knob on the pedal changes it,
+// that is the new one.
+bool stage_trim(uint8_t *trim);                  // false: not set here, and no pedal to ask
+void stage_trim_set(uint8_t trim);
 
 // ---- for the web page
 // The whole library apart from the tones' contents. `rev` goes up with every change made anywhere.

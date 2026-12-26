@@ -178,7 +178,7 @@ let masterSending = false, masterAgain = false;
 const masterEq = () => master || (now.eq && now.eq.length === M_LEN * 2 ? unhex(now.eq) : null);
 const masterFlat = e => [0, 1, 2, 3, 4].every(i => e[i * 3 + 1] === 64) && e[30] === 64 && e[M_CUT] === 0 && e[M_CUT + 1] === 127;
 const masterOn = () => now.eqOn !== false;
-const eqSeen = () => JSON.stringify([now.eq, now.eqFits, now.eqOn, now.limiter]);
+const eqSeen = () => JSON.stringify([now.eq, now.eqFits, now.eqOn, now.limiter, now.trim]);
 function masterState() {
   const eq = masterEq();
   return !eq ? '...' : !masterOn() ? 'Off' : masterFlat(eq) ? 'Flat' : now.eqFits ? 'On' : 'No room here';
@@ -296,6 +296,67 @@ function outPanel() {
       : h('p', {className: 'warn'}, 'Connect the pedal to set the limiter.'));
 }
 
+// ---- the input level: the pedal's Input Trim, the guitar's level into every sound. `now.trim`: 0-127, 64 = 0 dB, or null
+// while the controller doesn't know (never set here, and no pedal connected). The input meter is measured after it.
+
+let trimEdits = 0, trimBusy = false, inTop = 0, inFrom = 0;              // inTop: the highest level since it was changed
+const trimDb = v => (v - 64) * 15 / (v <= 64 ? 64 : 63);
+const trimText = v => { const t = trimDb(v).toFixed(1).replace(/^-0\.0$/, '0.0'); return (t > 0 ? '+' : '') + t + ' dB'; };
+const trimName = () => now.trim == null || now.trim === 64 ? 'Guitar' : trimText(now.trim);
+function inputSays() {                       // [text, is it bad], as orl_input and the controller's own page have it
+  if (!inTop) return ['Play as hard as you ever do. The peak should stay below 0 dB.', false];
+  const db = (inTop - TOP) / 2, guitar = db - trimDb(now.trim ?? 64);
+  if (guitar >= -0.5) return ['Your guitar overloads the pedal\'s input. Turning this down can\'t undo that: turn down the guitar, or a boost before the pedal.', true];
+  if (inTop >= TOP - 1) return ['Too loud with this setting. Turn it down until the peak stays below 0 dB.', true];
+  return [`Peak ${db.toFixed(1)} dB: good, below 0 dB. Before this setting the guitar reaches ${guitar > 0 ? '+' : ''}${guitar.toFixed(1)} dB.`, false];
+}
+function drawInput() {
+  const e = $('#insays');
+  if (!e) return;
+  const [text, bad] = inputSays();
+  if (e.textContent !== text) e.textContent = text;
+  e.classList.toggle('warn', bad);
+}
+function clearInput() {                      // what comes in for a moment is still from before the change
+  inTop = 0;
+  inFrom = performance.now() + 300;
+  held[IN] = [0, 0];
+  levels[IN] = 0;
+  drawMeters();
+}
+async function setTrim(v, dragging) {
+  now.trim = v;
+  seenEq = eqSeen();
+  trimEdits++;
+  clearInput();
+  if (dragging) { if ($('#inname')) $('#inname').textContent = trimName(); } else render();
+  if (trimBusy) return;
+  trimBusy = true;
+  try {
+    for (let sent; sent !== now.trim;) {                     // always the newest; one at a time
+      sent = now.trim;
+      await api('POST', 'trim?v=' + sent);
+    }
+  } catch (e) {
+    if (e.status !== 401) toast('The input level was not changed: ' + e.message);
+    seenEq = '';                                             // the next look at the controller puts it back
+  }
+  trimBusy = false;
+  trimEdits++;
+}
+function inPanel() {
+  const known = now.trim != null;
+  return h('div', {className: 'panel', style: '--hue:#8fa3b5'},
+    h('div', {className: 'row'}, h('h2', {className: 'grow'}, h('b', {}, 'Every sound'), 'Input level'),
+      btn('0 dB', () => setTrim(64), '', 'Back to 0 dB', !known)),
+    h('p', {}, 'How hard your guitar hits the amps and effects, for guitars that are louder or softer than the one you made your sounds with. ' +
+      'It isn\'t part of this sound and is saved by itself. It is on the controller\'s screen too.'),
+    known ? h('div', {className: 'knobs'}, range('Input level', now.trim, trimText, v => setTrim(v, true), () => {}))
+      : h('p', {className: 'warn'}, 'Connect the pedal to set the input level.'),
+    metersOn && known && [h('div', {className: 'level'}, 'Guitar', meter(IN), meterNumber(IN), btn('Clear the peak', clearInput)),
+      h('p', {id: 'insays', className: inputSays()[1] ? 'warn' : ''}, inputSays()[0])]);
+}
+
 // ---- level meters. What the pedal sends is in steps of 0.5 dB: 127 = 0 dB or more, 0 = -63.5 dB or less.
 // Places: guitar in, pedal out, after each of the 14 blocks, and what the pedal's output limiter takes off.
 // Then for each effect slot (the blocks but the amps and cabs) what a compressor there does to the level,
@@ -335,6 +396,7 @@ function drawMeters() {
     e.textContent = Math.abs(g) < 0.25 ? '0 dB' : (g > 0 ? '+' : '-') + Math.abs(g).toFixed(1) + ' dB';
     e.className = 'num' + (Math.abs(g) < 0.25 ? '' : g < 0 ? ' down' : ' up');
   }
+  drawInput();
   drawLevels();
 }
 let meterTime = 0;
@@ -354,6 +416,7 @@ function takeLevels(v) {
     const n = ((v[COMP_GAIN + s] ?? 64) - 64) / 2;
     return Math.abs(n) >= Math.abs(g) || n * g < 0 || Math.abs(n - g) <= back ? n : g + back * Math.sign(n - g);
   });
+  if (t > inFrom) inTop = Math.max(inTop, v[IN] || 0);
   drawMeters();
 }
 async function watchLevels() {               // only while they can be seen, and this is the sound that plays
@@ -657,7 +720,7 @@ function takeLoud(s) {
 const chosenTile = () => (shown === 'mix' && !split()[0]) || hidden(shown) ? 3 : shown;
 function pick(x) { shown = x; render(); }
 function fixed(id, kind, name, hue, end) {   // a tile that stays where it is; `id`: what it opens, if anything
-  const at = id === 'out' ? OUT : id ? -1 : IN;                                       // the level it shows
+  const at = id === 'out' ? OUT : id === 'in' ? IN : -1;                                       // the level it shows
   return h(id ? 'button' : 'div', {className: 'node fixed' + (end ? ' end' : '') + (id && chosenTile() === id ? ' here' : ''), style: '--hue:' + hue,
     ...id && {type: 'button', onclick: () => pick(id)}}, h('b', {}, kind), name, at < 0 ? '' : [meterNumber(at), meter(at)]);
 }
@@ -675,7 +738,7 @@ const onOff = (b, cls, text) => {
 function flow() {
   const two = !!split()[0], lane = (n, name, kids) => h('div', {className: 'lane l' + n, 'data-lane': n}, two && h('b', {}, name), h('div', {className: 'nodes'}, kids));
   const tiles = n => order().filter(b => n < 0 || ed.st[AT.lane + b] === n).filter(b => !hidden(b)).map(tile);
-  const input = fixed('', 'Input', 'Guitar', '#8fa3b5'), eq = fixed('master', 'Master EQ', h('span', {id: 'master'}, masterState()), '#5fcf80', true);
+  const input = fixed('in', 'Input', h('span', {id: 'inname'}, trimName()), '#8fa3b5'), eq = fixed('master', 'Master EQ', h('span', {id: 'master'}, masterState()), '#5fcf80', true);
   eq.classList.toggle('off', !masterOn());
   const out = fixed('out', 'Output', h('span', {id: 'outname'}, limiterName()), '#8fa3b5', true);
   out.classList.add('out');
@@ -738,6 +801,7 @@ function detail() {
   const x = chosenTile();
   if (x === 'master') return masterPanel();
   if (x === 'out') return outPanel();
+  if (x === 'in') return inPanel();
   if (x === 'mix') {
     return h('div', {className: 'panel', style: '--hue:#e0b040'}, h('h2', {}, h('b', {}, 'Two paths'), 'Mixer'), h('div', {className: 'knobs'}, pathSettings()));
   }

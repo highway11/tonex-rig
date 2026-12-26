@@ -54,6 +54,10 @@ How it works:
 - The Output tile opens the pedal's output limiter (`outPanel` in `desk.js`): `limiter` in `/api/now`, `[on, ceiling]` with
   the ceiling in steps of 0.1 dB (127 = 0 dB) or `null` when not known, changed at once by `POST /api/limiter?on=&ceil=`.
   Until it is set here the controller leaves the pedal's own setting alone; then every pedal that connects gets it.
+- The Input tile opens the pedal's Input Trim (`inPanel` in `desk.js`, since 3.45): `trim` in `/api/now`, 0-127 with 64 = 0 dB
+  (-15 to +15 dB) or `null` when not known, changed at once by `POST /api/trim?v=`. Kept like the limiter. The input meter is
+  measured after it, so `inputSays` takes it off again to tell a high setting from a guitar that is too loud by itself, as
+  `orl_input` does on the controller.
 - How long after Beat 1 tremolos start (`viewLate`, on the page of a song with that switch) is one setting for all
   songs: `oneLate` in `/api/now`, changed at once by `POST /api/late?ms=` (0 to 150).
 - The 4-tap timeline snaps a dragged tap to note values (Alt places it between them). A tap is a note of the

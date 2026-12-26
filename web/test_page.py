@@ -1202,6 +1202,52 @@ def test_wide_master_eq(wide):
     assert eq[6] > 68 and eq[34] == 3                                # the bands stay where they are
 
 
+def test_wide_input_level(wide):
+    page = wide
+    pick(page, "Lead Boost")
+    before, errors = heard(page), []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    dev.S["levels"] = [0] * 17
+    tile = page.locator("button.node", has_text="Input")
+    expect(tile).to_contain_text("Guitar")
+    tile.click()
+    level, says = page.get_by_role("slider", name="Input level"), page.locator("#insays")
+    expect(level).to_have_value("64")
+    expect(page.locator(".panel .slide")).to_contain_text("0.0 dB")
+    slide(page, "Input level", 80)
+    expect(page.locator(".panel .slide")).to_contain_text("+3.8 dB")
+    expect(tile).to_contain_text("+3.8 dB")
+    expect(says).to_contain_text("Play as hard")
+    page.wait_for_timeout(400)
+    assert dev.S["trim"] == 80 and heard(page) == before and dots(page) == []             # not part of the sound
+    dev.S["levels"] = [107] + [0] * 16                               # -10 dB after 3.8 more
+    expect(says).to_contain_text("Peak -10.0 dB: good, below 0 dB. Before this setting the guitar reaches -13.8 dB")
+    page.screenshot(path=OUT / "desk_input.png")
+    dev.S["levels"] = [127] + [0] * 16
+    expect(says).to_contain_text("Too loud with this setting")
+    dev.S["levels"] = [90] + [0] * 16
+    page.wait_for_timeout(500)
+    expect(says).to_contain_text("Too loud with this setting")       # until it is cleared
+    page.get_by_role("button", name="Clear the peak").click()
+    expect(says).to_contain_text("Peak -18.5 dB")
+    slide(page, "Input level", 32)                                   # 7.5 dB less, and still at -4: the guitar is over the top
+    dev.S["levels"] = [119] + [0] * 16
+    expect(says).to_contain_text("overloads the pedal's input")
+    expect(says).to_have_class("warn")
+    page.wait_for_timeout(1700)                                      # still ours after a look at the controller
+    expect(level).to_have_value("32")
+    dev.S["trim"] = 90                                               # changed on the controller's screen
+    expect(level).to_have_value("90")
+    page.get_by_role("button", name="Back to 0 dB").click()
+    expect(tile).to_contain_text("Guitar")
+    page.wait_for_timeout(300)
+    assert dev.S["trim"] == 64
+    dev.S["trim"] = None                                             # never set, and no pedal
+    expect(page.get_by_text("Connect the pedal to set the input level")).to_be_visible()
+    expect(page.get_by_role("button", name="Back to 0 dB")).to_be_disabled()
+    assert not errors
+
+
 def test_wide_limiter(wide):
     page = wide
     pick(page, "Lead Boost")

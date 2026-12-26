@@ -52,6 +52,7 @@ const orl_state_t *ui_controls_state(void);
 void page_part(void);                            // the sounds in the part playing, to adjust
 void page_block(int block);                      // one of them
 void page_master(void);
+void page_input(void);                           // the guitar's level into every sound
 void page_wifi(void);
 void page_pedals(void);                          // a test: what the expression pedals send
 void pages_refresh(const stage_view_t *v);       // every screen refresh

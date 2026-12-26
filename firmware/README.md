@@ -68,7 +68,12 @@ brings its own back.
 - **Hold a button on the screen** to adjust that part or effect: from 3.42 with every control it has. You hear it at once; it
   is kept only when you choose this part, the whole song, or everywhere the sound is used. From 3.41 its page can also save an effect
   as a favorite, and the list of the part's settings its amps as an amp preset, for Jam mode.
-- **Menu**: setlists, songs, volume and EQ, tuner, sounds (copy the pedal's presets here), footswitch
+- **Input level** (from 3.45; **Menu > Input level**): the pedal's Input Trim, -15 to +15 dB on every sound, for guitars that are
+  louder or softer than the one the sounds were made with. The meter shows the guitar after it, with the highest peak since the
+  last change. Orange: the setting is too high. Red: the guitar overloads the pedal's input by itself, which only turning down
+  before the pedal helps. Until it is set here, the pedal keeps its own; then every pedal that connects gets it. A knob on the
+  pedal that is mapped to it changes it here too. It is on the web page as well (the **Input** tile of the sound editor).
+- **Menu**: setlists, songs, volume and EQ, input level, tuner, sounds (copy the pedal's presets here), footswitch
   order, update from a PC.
 - **Edit**: tap a button to change what it does or which sound a part uses.
 

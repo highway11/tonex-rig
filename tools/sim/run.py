@@ -2,7 +2,7 @@
 
 tools/probe/.venv/Scripts/python.exe tools/sim/run.py     ->  pictures in tools/sim/out/shots
 ... run.py fw81                                           only that pedal firmware
-... run.py fw81-chain                                     only one part of it: songs, sounds, chain or touch
+... run.py fw81-chain                                     only one part of it: songs, sounds, chain, touch or input
 """
 import json
 import shutil
@@ -35,7 +35,7 @@ def presets():
 
 # Folder: the runs in it, one after the other. "again" is a restart with the library the first one left.
 FIRMWARE = ["fw60", "fw68", "fw73", "fw81", "fw141", "beat", "fw149"]            # pedal firmware 1.3.60, ... 1.4.5, 1.4.9
-PARTS = ["songs", "sounds", "chain", "touch"]     # each from a fresh start, beside the rest: it is all in real time
+PARTS = ["songs", "sounds", "chain", "touch", "input"]     # each from a fresh start, beside the rest: it is all in real time
 RUNS = {fw: [[fw]] for fw in FIRMWARE} | {f"{fw}-{p}": [[fw, p]] for fw in FIRMWARE for p in PARTS}
 RUNS["fw60"].append(["again"])           # the controller restarts with what that left
 
