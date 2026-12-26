@@ -158,7 +158,8 @@ void ui_ask(const char *title, const char *name, const char *(*then)(const char 
     lv_obj_set_style_border_width(t, 0, 0);
     lv_obj_set_style_border_color(t, lv_color_hex(C_TEXT), LV_PART_CURSOR | LV_STATE_FOCUSED);
     lv_textarea_set_text(t, name);
-    s_ask.error = ui_label(p, &lv_font_montserrat_20, C_WAIT, LV_ALIGN_TOP_LEFT, 532, 88, 256);
+    s_ask.error = ui_label(p, &lv_font_montserrat_20, C_WAIT, LV_ALIGN_TOP_LEFT, 532, 76, 256);
+    lv_label_set_long_mode(s_ask.error, LV_LABEL_LONG_WRAP);
     lv_obj_t *k = lv_keyboard_create(p);
     lv_obj_set_size(k, LCD_W, 320);
     lv_obj_set_style_bg_color(k, lv_color_black(), 0);

@@ -54,6 +54,11 @@ brings its own back.
     for a whole sound, so a favorite doesn't have them.
     From 3.43 the values are what the pedal makes of them, on the web page too: semitones, dB, ms, Hz, ratios. A percentage
     is left where the pedal has no unit.
+  - **Save** (from 3.44) keeps all that plays as one sound, with the name you type, to use in songs or change on the web page:
+    the amps, the effects of the board that are loaded, on or off, with the changes that aren't saved, and the tempo. A pedal that
+    has the volume or a wah has it in the sound too. Whatever else a pedal moves, like one effect's mix, stays where the pedal is
+    at that moment, as a sound can't have that. The master EQ isn't part of it: that is on every sound. It is a copy: Jam mode goes
+    on as it was, and later changes to a favorite or an amp preset don't reach it.
   - An effect that isn't loaded is put into a free block at the press. The pedal has memory for two delays, two reverbs, two
     pitch effects and so on: a third one replaces the one switched on longest ago.
   - A press that would take the pedal over 95% CPU is refused, with a message. The guess is OpenRig's table of what each block

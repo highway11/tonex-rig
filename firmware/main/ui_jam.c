@@ -13,7 +13,7 @@ extern const lv_img_dsc_t FX_ICON[17];           // fx_icons.c
 #define TILE_W 190
 #define TILE_H 132
 
-static lv_obj_t *s_all, *s_chain, *s_look, *s_look_label, *s_board, *s_amp, *s_line, *s_bpm, *s_beat, *s_cpu, *s_exp[EXP_PEDALS], *s_bar[EXP_PEDALS];
+static lv_obj_t *s_all, *s_chain, *s_look, *s_look_label, *s_keep, *s_board, *s_amp, *s_line, *s_bpm, *s_beat, *s_cpu, *s_exp[EXP_PEDALS], *s_bar[EXP_PEDALS];
 static struct { lv_obj_t *box, *icon, *name, *state, *number; } s_tile[JAM_SWITCHES];
 static lv_obj_t *s_edit_btn, *s_edit_label, *s_open[1 + EXP_PEDALS];     // while editing: the amps and the pedals
 static bool s_edit, s_force;
@@ -58,6 +58,21 @@ static void on_look(lv_event_t *e)
     (void)e;
     stage_jam_look_set(!stage_jam_look());
     s_force = true;
+}
+
+static const char *sound_named(const char *name)
+{
+    const char *wrong = ui_name_error(stage_jam_sound_keep(name));
+    if (!wrong) ui_close();              // the note says it is saved
+    return wrong;
+}
+
+static void on_keep(lv_event_t *e)
+{
+    (void)e;
+    char name[TONE_NAME_MAX];
+    stage_jam_sound_name(name);
+    if (name[0]) ui_ask("Save as a sound: its name", name, sound_named);
 }
 
 static void touched(lv_event_code_t c, int n)            // a tile, here or in the chain: pressed, or held
@@ -130,7 +145,7 @@ void jam_refresh(const stage_view_t *stage)
     s_force = false;
     const char *note = !board_switches_ok() ? "Footswitch board not found" : stage->note[0] || !s_edit ? stage->note : "Tap a switch to change it";
     if (all) {
-        lv_label_set_text(s_edit_label, s_edit ? LV_SYMBOL_OK "  Done" : LV_SYMBOL_EDIT "  Edit");
+        lv_label_set_text(s_edit_label, s_edit ? "Done" : "Edit");
         lv_obj_set_style_bg_color(s_edit_btn, lv_color_hex(s_edit ? C_WAIT : C_OFF), 0);
         for (int i = 0; i <= EXP_PEDALS; i++) show(s_open[i], s_edit);
         lv_label_set_text(s_look_label, stage_jam_look() ? "Tiles" : "Chain");
@@ -192,22 +207,24 @@ void jam_build_view(lv_event_cb_t on_menu)
 {
     lv_obj_t *p = s_all = plain(lv_scr_act(), 0, 0, LCD_W, LCD_H, 0);
     lv_obj_add_flag(p, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_set_size(ui_button(p, LV_SYMBOL_LIST "  Menu", LV_ALIGN_TOP_LEFT, 8, 6, on_menu, 0, NULL), 112, 48);
-    lv_obj_t *b = ui_button(p, "", LV_ALIGN_TOP_LEFT, 128, 6, open_boards, 0, NULL);
-    lv_obj_set_size(b, 186, 48);
+    lv_obj_set_size(ui_button(p, LV_SYMBOL_LIST "  Menu", LV_ALIGN_TOP_LEFT, 8, 6, on_menu, 0, NULL), 102, 48);
+    lv_obj_t *b = ui_button(p, "", LV_ALIGN_TOP_LEFT, 116, 6, open_boards, 0, NULL);
+    lv_obj_set_size(b, 184, 48);
     lv_obj_del(lv_obj_get_child(b, 0));
     s_board = ui_label(b, &lv_font_montserrat_28, C_TEXT, LV_ALIGN_LEFT_MID, 0, 0, 130);
     lv_obj_set_height(s_board, 32);
     lv_label_set_text(ui_label(b, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_RIGHT_MID, 0, 0, 0), LV_SYMBOL_DOWN);
-    s_beat = plain(p, 324, 13, 14, 14, C_OFF);
+    s_beat = plain(p, 305, 13, 14, 14, C_OFF);
     lv_obj_set_style_radius(s_beat, LV_RADIUS_CIRCLE, 0);
-    s_bpm = ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_TOP_LEFT, 344, 8, 0);
-    s_cpu = ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_TOP_LEFT, 344, 32, 0);
-    lv_obj_set_size(ui_button(p, "Song mode", LV_ALIGN_TOP_RIGHT, -8, 6, on_song, 0, NULL), 136, 48);
-    s_edit_btn = ui_button(p, "", LV_ALIGN_TOP_RIGHT, -152, 6, on_edit, 0, &s_edit_label);
-    lv_obj_set_size(s_edit_btn, 108, 48);
-    s_look = ui_button(p, "", LV_ALIGN_TOP_RIGHT, -268, 6, on_look, 0, &s_look_label);
-    lv_obj_set_size(s_look, 84, 48);
+    s_bpm = ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_TOP_LEFT, 323, 8, 0);
+    s_cpu = ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_TOP_LEFT, 323, 32, 0);
+    lv_obj_set_size(ui_button(p, "Song mode", LV_ALIGN_TOP_RIGHT, -8, 6, on_song, 0, NULL), 128, 48);
+    s_keep = ui_button(p, LV_SYMBOL_SAVE " Save", LV_ALIGN_TOP_RIGHT, -142, 6, on_keep, 0, NULL);
+    lv_obj_set_size(s_keep, 88, 48);
+    s_edit_btn = ui_button(p, "", LV_ALIGN_TOP_RIGHT, -236, 6, on_edit, 0, &s_edit_label);
+    lv_obj_set_size(s_edit_btn, 66, 48);
+    s_look = ui_button(p, "", LV_ALIGN_TOP_RIGHT, -308, 6, on_look, 0, &s_look_label);
+    lv_obj_set_size(s_look, 70, 48);
 
     s_amp = ui_label(p, &lv_font_montserrat_48, C_TEXT, LV_ALIGN_TOP_LEFT, 12, 62, 380);
     lv_obj_set_height(s_amp, 54);

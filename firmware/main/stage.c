@@ -1702,15 +1702,15 @@ void stage_jam_amps_undo(void)
     unlock();
 }
 
-static esp_err_t amps_new(const tone_t *from, const orl_state_t *st, const char *name, tone_t **out)
+static esp_err_t tone_new(const tone_t *from, const orl_state_t *st, const char *name, bool amp, tone_t **out)      // with its captures
 {
-    if (!name[0] || tone_named(name, true)) return ESP_ERR_INVALID_ARG;
+    if (!name[0] || tone_named(name, amp)) return ESP_ERR_INVALID_ARG;
     const uint16_t id = next_id();
     if (!id) return ESP_ERR_NO_MEM;
     tone_t *to = &lib.tone[lib.tones++];
     *to = *from;
     to->id = id;
-    to->amp = 1;
+    to->amp = amp;
     to->bpm_x10 = 0;
     memset(to->exp, 0, sizeof(to->exp));
     snprintf(to->name, sizeof(to->name), "%s", name);
@@ -1735,7 +1735,7 @@ esp_err_t stage_jam_amps_keep(const char *name)
         amps_try(t, &st);
         err = ESP_OK;
         if (name) {
-            err = amps_new(t, &st, name, &to);
+            err = tone_new(t, &st, name, true, &to);
         } else {
             t->st = st;
             orl_eq_tidy(&t->st);
@@ -1758,6 +1758,68 @@ esp_err_t stage_jam_amps_keep(const char *name)
     return err;
 }
 
+static void jam_sound(const tone_t *t, orl_state_t *st)  // what plays, before the tempo is worked in and without the master EQ
+{
+    static orl_state_t heard;                            // only used locked: this comes from deep in the keyboard's events
+    const fav_t *fav[JAM_SWITCHES];
+    const int n = jam_favs(fav);
+    const tone_tempo_t tempo = { s_bpm, 0, s_tapped, s_clocked };
+    jam_in_t in[ORL_BLOCKS];
+    int eq;
+    uint16_t free;
+    memcpy(in, s_jam.in, sizeof(in));
+    jam_build(t, in, &heard, &eq, &free);                // each effect in the block it has, and the master EQ's left out
+    *st = t->st;
+    jam_amps(st);
+    amps_try(t, st);
+    jam_fill(st, free, in, fav, n);
+    heard = *st;
+    tone_tempo(&heard, &tempo);
+    for (int b = 0; b < ORL_BLOCKS; b++) {
+        uint8_t *fx = orl_fx(st, b), *div = &st->b[ORL_ST_TEMPO_DIV + b];
+        if (!*div) fx[2] = orl_fx(&heard, b)[2];         // a delay without a note value plays the tapped tempo
+        for (int i = 0; i < JEXP_CONTROLS; i++) {
+            uint8_t v;
+            if ((i >= 4 && !s_new_fx) || !jam_exp(s_jam.exp, s_exp_at, in, b, i, &v)) continue;
+            const uint8_t low = i < 4 ? 0 : ctl_low(st, b, TWEAK_P0 + i);
+            ctl_set(st, b, TWEAK_P0 + i, v < low ? low : v);
+            if (i == 0) *div = 0;                        // the pedal has its time or rate, not the tempo
+        }
+    }
+    if (st->b[ORL_ST_SPLIT]) jam_exp_blend(s_jam.exp, s_exp_at, &st->b[ORL_ST_SPLIT + 8]);
+}
+
+esp_err_t stage_jam_sound_keep(const char *name)
+{
+    static orl_state_t st;                               // likewise
+    esp_err_t err = ESP_ERR_INVALID_STATE;
+    tone_t *to;
+    lock();
+    const tone_t *t = s_jam.on ? jam_amp(0) : NULL;
+    if (t) {
+        jam_sound(t, &st);
+        err = tone_new(t, &st, name, false, &to);
+    }
+    if (err == ESP_OK) {
+        const board_t *b = jam_board();
+        if (TONE_BPM_OK(s_bpm)) to->bpm_x10 = (uint16_t)s_bpm;
+        for (int i = 0; i < EXP_PEDALS; i++) to->exp[i] = b->exp[i].job < EXP_JOBS ? b->exp[i].job : EXP_NOTHING;
+        edited();
+        NOTE("Saved as a sound: %s", to->name);
+    }
+    unlock();
+    return err;
+}
+
+void stage_jam_sound_name(char out[TONE_NAME_MAX])
+{
+    lock();
+    const tone_t *t = s_jam.on ? jam_amp(0) : NULL;
+    snprintf(out, TONE_NAME_MAX, "%s", t ? t->name : "");
+    for (int n = 2; t && tone_named(out, false) && n <= MAX_TONES + 1; n++) snprintf(out, TONE_NAME_MAX, "%.*s %d", TONE_NAME_MAX - 5, t->name, n);
+    unlock();
+}
+
 void stage_jam_amp(uint16_t id)
 {
     lock();
@@ -1775,7 +1837,7 @@ esp_err_t stage_amps_from(const char *name)
     const tone_t *t = s && s_part < s->parts ? tweaked(s, s_part, &st) : NULL;
     if (t) {
         jam_amps(&st);
-        err = amps_new(t, &st, name, &to);
+        err = tone_new(t, &st, name, true, &to);
         if (err == ESP_OK) {
             changed();
             wake();

@@ -1490,6 +1490,158 @@ static void jam_look(void)               // the signal chain in place of the til
     run(1500);
 }
 
+static void same_playing(const char *where, const orl_state_t *was, const uint8_t *was_v16)       // what sounds, wherever it is loaded
+{
+    for (int b = 0; b < 14; b++) {
+        const uint8_t *a = orl_fx_c(was, b), *now = orl_fx(&s_live, b);
+        CHECK(a[0] == now[0], "%s: block %d is %s", where, b, now[0] ? "on" : "off");
+        if (!a[0]) continue;
+        CHECK(!memcmp(a, now, 6), "%s: block %d: %d: %d %d %d %d, not %d: %d %d %d %d", where, b, now[1], now[2], now[3], now[4], now[5], a[1], a[2], a[3], a[4], a[5]);
+        CHECK(was->b[ORL_ST_LANES + b] == s_live.b[ORL_ST_LANES + b], "%s: the path of block %d", where, b);
+        if (stage_more()) CHECK(!memcmp(was_v16 + 17 + b * 4, s_live_v16 + 17 + b * 4, 4) && was_v16[3 + b] == s_live_v16[3 + b], "%s: further settings of block %d", where, b);
+        for (int k = 0; k < 14; k++) {
+            if (orl_fx_c(was, k)[0]) CHECK((at_order(k) < at_order(b)) == (memchr(was->b + ORL_ST_ORDER, k, 14) < memchr(was->b + ORL_ST_ORDER, b, 14)), "%s: the order of %d and %d", where, k, b);
+        }
+    }
+    CHECK(!memcmp(was->b + ORL_ST_SPLIT, s_live.b + ORL_ST_SPLIT, 9), "%s: the mixer", where);
+}
+
+static uint16_t save_jam(const char *name)               // the Save button; the id of the new sound
+{
+    const int tones = lib.tones, favs = lib.favs, sel = s_selects;
+    static board_t board;
+    stage_jam_t v, w;
+    char full[24];
+    stage_jam_view(&v);
+    board = lib.board[0];
+    tap_on(LV_SYMBOL_SAVE " Save"); run(60);
+    CHECK(ui_open() && find_text(ui_open(), "Save as a sound"), "it asks for a name");
+    if (!strcmp(name, "Jam one")) shot("16m_save_sound");
+    name_it(name);
+    sprintf(full, "%sq", name);
+    CHECK(!ui_open(), "back to the jam");
+    stage_view_t sv;
+    stage_view(&sv);
+    CHECK(strstr(sv.note, "Saved as a sound: ") && strstr(sv.note, full), "%s", sv.note);
+    stage_jam_view(&w);
+    CHECK(lib.tones == tones + 1 && lib.favs == favs && s_selects == sel && !memcmp(&board, &lib.board[0], sizeof(board)), "one more sound, and nothing else");
+    CHECK(w.on && v.amp_id == w.amp_id && v.amp_changed == w.amp_changed && !memcmp(v.tile, w.tile, sizeof(v.tile)), "the jam goes on as it was");
+    const tone_t *t = &lib.tone[lib.tones - 1];
+    CHECK(!strcmp(t->name, full) && !t->amp && tone_ok(&t->st), "a sound: %s", t->name);
+    return t->id;
+}
+
+static void in_a_song(uint16_t id, const orl_state_t *was, const uint8_t *v16, const char *where)    // plays it in a song's part
+{
+    static song_t old;
+    stage_jam(-1); run(1500);
+    stage_lock();
+    song_t *s = (song_t *)stage_song();
+    old = *s;
+    const tone_t *t = lib_tone(id);
+    for (int i = 0; i < s->parts; i++) s->part[i].tone = id, s->part[i].tweaks = 0;
+    s->bpm_x10 = t->bpm_x10;
+    s->delay_div = 0;
+    stage_unlock();
+    stage_tempo(0);
+    stage_edited(); run(3000);
+    check_sound(where);
+    same_playing(where, was, v16);
+    stage_lock();
+    *(song_t *)stage_song() = old;
+    stage_unlock();
+    stage_tempo(0);
+    stage_edited(); run(1500);
+    stage_jam(4); run(2500);
+}
+
+static void jam_saved(void)              // all that plays, saved as a sound for songs
+{
+    printf("== a jam saved as a sound\n");
+    static orl_state_t was;
+    static uint8_t v16[sizeof(s_live_v16)];
+    stage_jam_t v;
+    fav_t f;
+    const int tones = lib.tones;
+    char name[TONE_NAME_MAX];
+    stage_jam(4); run(2500);
+    for (int i = 0; i < 8; i++) if (jam_on(i)) jam_tap(i);
+    jam_tap(0); jam_tap(3); jam_tap(5); run(1500);
+    CHECK(jam_on(0) && jam_on(3) && jam_on(5) && !jam_on(1), "RAT, Ping-Pong, Cloud");
+    CHECK(stage_fav(jam_fav("Cloud")->id, &f), "Cloud");
+    const uint8_t size = f.p[1];
+    f.p[1] ^= 9;
+    stage_fav_try(&f);
+    const uint8_t gain = orl_fx(&s_live, 3)[2];
+    stage_jam_tweak(3, TWEAK_P0, gain ^ 6);
+    stage_pedals((const uint16_t[]){ 1600, 1600 }); run(300);        // the Cloud's mix, and the blend
+    was = s_live;
+    memcpy(v16, s_live_v16, sizeof(v16));
+    uint8_t mix = 0;
+    for (int b = 0; b < 12; b++) if (orl_fx(&was, b)[0] && orl_fx(&was, b)[1] == (10 << 3 | 6)) mix = orl_fx(&was, b)[4];
+    CHECK(mix > 40 && mix < 80 && orl_fx(&was, 3)[2] == (gain ^ 6), "half way: %d", mix);
+    stage_jam_view(&v);
+    stage_jam_sound_name(name);
+    CHECK(!strcmp(name, v.amp), "proposed: %s", name);
+    const uint16_t one = save_jam("Jam one");
+    const tone_t *t = lib_tone(one);
+    int cloud = -1, off = 0, chorus = 0;
+    for (int b = 0; b < 12; b++) {
+        if (b == 3 || b == 4) continue;
+        const uint8_t *fx = orl_fx_c(&t->st, b);
+        if (fx[1] == (10 << 3 | 6)) cloud = b;
+        if (fx[1] == 48) chorus = 1 + fx[0];
+        if (fx[1] == 73) CHECK(t->st.b[ORL_ST_TEMPO_DIV + b] == 1, "the delay keeps its note value");
+        off += !fx[0] && orl_category(b, fx[1]) > 1 && orl_category(b, fx[1]) != FX_EQ;
+    }
+    CHECK(cloud >= 0 && orl_fx_c(&t->st, cloud)[3] == (size ^ 9) && orl_fx_c(&t->st, cloud)[4] == mix, "with the change, and the mix where the pedal is");
+    CHECK(chorus == 1 && off >= 2, "those that are off are in it, off: %d", off);
+    CHECK(!t->exp[0] && !t->exp[1] && t->bpm_x10 == v.bpm_x10, "no pedal, and the tempo: %d", t->bpm_x10);
+    CHECK(stage_fav_changed(f.id) && jam_fav("Cloud")->p[1] == size, "the favorite's change still waits");
+    tap_on(LV_SYMBOL_SAVE " Save"); run(60);
+    lv_obj_t *p = ui_open();
+    lv_obj_t *box = NULL;
+    for (int i = 0; p && i < (int)lv_obj_get_child_cnt(p); i++) if (lv_obj_check_type(lv_obj_get_child(p, i), &lv_textarea_class)) box = lv_obj_get_child(p, i);
+    if (box) lv_textarea_set_text(box, "Jam oneq");
+    touch(748, 440); run(60);
+    shot("16o_name_twice");
+    CHECK(p && ui_open() == p && find_text(p, "Another one has that name") && lib.tones == tones + 1, "a name twice");
+    ui_close();
+    for (int i = 0; i < 8; i++) stage_pedals(NULL);
+    stage_fav_undo(f.id);
+    stage_jam_amps_undo(); run(300);
+    in_a_song(one, &was, v16, "the jam in a song");
+    CHECK(stage_tone_rename(one, v.amp) == ESP_OK, "named as the amps");
+    stage_jam_view(&v);
+    stage_jam_sound_name(name);
+    CHECK(strcmp(name, v.amp) && !strncmp(name, v.amp, 8) && strlen(name) > 2 && !strcmp(name + strlen(name) - 2, " 2"), "the next one proposed: %s", name);
+
+    // The other board: a volume pedal, one that has the amp's input, a tapped tempo. From the chain
+    stage_jam(7); run(2500);
+    for (int i = 0; i < 2; i++) if (!jam_on(i)) jam_tap(i);
+    for (int i = 0; i < 5; i++) { jam_tap(4); run(400); }
+    stage_pedals((const uint16_t[]){ 2990, 2990 }); run(300);
+    tap_on("Chain"); run(300); shot("16n_chain_save");
+    was = s_live;
+    memcpy(v16, s_live_v16, sizeof(v16));
+    CHECK(orl_fx(&was, 3)[2] == 100, "the amp's input at the toe");
+    stage_jam_view(&v);
+    const uint16_t two = save_jam("Jam two");
+    t = lib_tone(two);
+    CHECK(t->exp[0] == EXP_VOLUME && !t->exp[1] && orl_fx_c(&t->st, 3)[2] == 100 && t->bpm_x10 == v.bpm_x10, "a volume pedal, the input where it was, the tempo: %d %d %d", t->exp[0], orl_fx_c(&t->st, 3)[2], t->bpm_x10);
+    stage_pedals((const uint16_t[]){ 270, 270 }); run(300);
+    // saved with the volume down: the sound has it all
+    const uint16_t three = save_jam("Jam three");
+    CHECK(!memcmp(lib_tone(three)->st.b + ORL_ST_SPLIT, lib_tone(two)->st.b + ORL_ST_SPLIT, 5) && orl_fx_c(&lib_tone(three)->st, 3)[3] == orl_fx_c(&lib_tone(two)->st, 3)[3], "not silent for ever");
+    for (int i = 0; i < 8; i++) stage_pedals(NULL);
+    run(300);
+    in_a_song(two, &was, v16, "the other jam in a song");
+    tap_on("Tiles"); run(100);
+    CHECK(stage_tone_delete(one) == ESP_OK && stage_tone_delete(two) == ESP_OK && stage_tone_delete(three) == ESP_OK && lib.tones == tones, "deleted");
+    for (int i = 0; i < 8; i++) if (jam_on(i)) jam_tap(i);
+    run(1500);
+}
+
 static void jam_touch(void)              // boards, favourites and amps changed on the touchscreen
 {
     printf("== editing in jam mode\n");
@@ -1955,7 +2107,7 @@ static void jam(void)
     size_t k = sizeof(kept);
     CHECK(nvs_get_blob(1, "jam", kept, &k) == ESP_OK && kept[0] == 1 && kept[1] == 7 && kept[2] == id[1], "kept for a restart: %d %d %d", kept[0], kept[1], kept[2]);
 
-    if (only("chain")) jam_look();
+    if (only("chain")) jam_look(), jam_saved();
     if (only("touch")) jam_touch();
     stage_jam(7); run(2500);
 

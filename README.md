@@ -83,7 +83,8 @@ The songs and sounds shown are examples.
   this part, the whole song, or everywhere the sound is used.
 - **Jam mode**, for playing without songs: each of ten footswitches (two extra ones are optional) turns a favorite effect
   on or off, or steps through your amp presets, pairs of amps with their EQs. The screen shows what every switch and
-  pedal does, as tiles or as the signal chain with the switch numbers on the effects. A press that would overload the pedal is refused instead of making it stutter. Up to 20 boards, made on the
+  pedal does, as tiles or as the signal chain with the switch numbers on the effects. A press that would overload the pedal is refused instead of making it stutter.
+  **Save** keeps what you came up with as a sound for your songs. Up to 20 boards, made on the
   touchscreen or the web page.
 - Master volume (the pedal's own knob) and a master EQ on every sound: OpenRig's 5-band parametric with
   its own low and high cut, edited on a curve like the sound editor's EQ (gains on the touchscreen too), with

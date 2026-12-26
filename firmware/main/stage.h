@@ -128,6 +128,11 @@ void stage_jam_tweak(int block, int field, uint8_t value);
 void stage_jam_amps_undo(void);
 esp_err_t stage_jam_amps_keep(const char *name);             // likewise. ESP_ERR_INVALID_STATE: no preset yet, it needs a name
 void stage_jam_amp(uint16_t id);                // plays this amp preset
+// All that plays in Jam mode as one sound, for songs: the amps, the effects loaded (also those that are off), their unsaved
+// changes, the tempo, and the pedals' jobs that a sound can have; what else a pedal moves stays where it is now. The board,
+// its favourites and the amp preset stay as they are. Errors as above.
+esp_err_t stage_jam_sound_keep(const char *name);
+void stage_jam_sound_name(char out[TONE_NAME_MAX]);          // one to propose: the amps', numbered if a sound has it. "" = nothing plays
 esp_err_t stage_amps_from(const char *name);    // an amp preset of the song part playing
 
 // The master EQ on everything. Kept over a restart.
