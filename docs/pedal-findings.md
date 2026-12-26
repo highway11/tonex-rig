@@ -491,3 +491,10 @@ moved to the ITCM part that is loaded at the start, or the image would be 212 by
 DTCM stack left, 12.3 KB needed). `firmware/updates/pedal-1.4.19-rig-48.orb` is `rc4-rig` built that way: blocks of 1 ms and an output
 buffer of 3 ms, as 1.4.12 had, so roughly 3 ms more latency than with 12, and the converters at 48 kHz instead of 192. The spectrum's rule covers
 these blocks too. All 77 host tests pass. Not on the pedal yet.
+
+**On the rig, 2026-12-26.** 81% on Solo with it. Later that day clicks with the volume pedal, 93% on Sound Tester and 89% on Solo were reported;
+read over the network, the pedal was then on its installed 1.3.73 (89% on Solo), which sets the mixer's levels without any glide. Why it had left the
+test firmware isn't known: the controller had started it, and still showed its label. The next start failed: the pedal took the restart command but
+didn't come back on USB. The controller's internal memory had been down to 123 bytes free, a possible cause, not proven.
+1.4.19 glides the mixer's levels and a NAM's Output in one stage of 2.6 ms; `rc4-rig` now has our two stages of 8 ms (`dsp_volume_step`): ticks
+22 dB lower in `test_volume_pedal`. `firmware/updates/pedal-1.4.19-rig-48b.orb`; 78 host tests pass. Not on the pedal yet.
