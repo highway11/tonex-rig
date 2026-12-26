@@ -472,7 +472,9 @@ From the source (v1.6.3-rc.1 to v1.6.3-rc.4 f6c69be). Not on the pedal yet. What
 
 - **CPU (#157):** the two changes from our patch are in (`-ffast-math` kept on the three hot functions, blocks that are off
   skipped on both paths), and PR #164's 48-sample output buffer. With that patch 1.4.16 showed 93% on Solo, our daily 1.4.14
-  build 88 to 89%. What 1.4.19 shows isn't measured. It still has 12-sample blocks.
+  build 88 to 89%. **On the rig 1.4.19 shows about 97% on Solo and whines badly, the
+  official file and ours alike;** `pedal-1.4.14-sweep4-spectrum.orb` is clean. It still has 12-sample blocks. Solo has no cabs, so the
+  cab's new timing isn't it; the cause isn't found.
 - **Another kind of effect in a block (`0x37`) now also puts the block's output level back to 0 dB.** 3.46 and older don't know: an
   effect in Jam mode at the level the one before it had would play at 0 dB. 3.47 always sends the level again.
 - **Uploads are checked:** pieces in order, from the first byte, with none too many, or the capture is refused. Ours are.
@@ -484,3 +486,8 @@ From the source (v1.6.3-rc.1 to v1.6.3-rc.4 f6c69be). Not on the pedal yet. What
 Our branch `rc4-rig` (local, on v1.6.3-rc.4) adds those two: `firmware/updates/pedal-1.4.19-rig.orb`. Two functions of the harmonizer
 moved to the ITCM part that is loaded at the start, or the image would be 212 bytes too big. All 77 host tests pass.
 `firmware/updates/pedal-1.4.19-official.orb` is OpenRig's own file, for comparing.
+
+**With 48-sample blocks.** 1.4.19 has moved enough to SDRAM that it can be built with them again (`DSP_BLOCK_SIZE=48 CODEC_OSR=1`: 15.8 KB of
+DTCM stack left, 12.3 KB needed). `firmware/updates/pedal-1.4.19-rig-48.orb` is `rc4-rig` built that way: blocks of 1 ms and an output
+buffer of 3 ms, as 1.4.12 had, so roughly 3 ms more latency than with 12, and the converters at 48 kHz instead of 192. The spectrum's rule covers
+these blocks too. All 77 host tests pass. Not on the pedal yet.
