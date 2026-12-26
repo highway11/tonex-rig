@@ -515,7 +515,7 @@ Tester, 81 to 82% on Solo, 85% for a moment at some changes. The user: "all seem
 
 ## Both block sizes in one firmware (OpenRig's pull request 176, 1.4.20), checked 2026-12-26
 
-From the source (9b0fe0c, then 2371f03, on v1.6.3-rc.5) and its host tests. Not on the pedal yet. Upstream plans it for v1.6.3-rc.6.
+From the source (9b0fe0c, then 2371f03, on v1.6.3-rc.5) and its host tests. Upstream plans it for v1.6.3-rc.6.
 v1.6.3-rc.5 as released is 1.4.20 too and doesn't have it, so the version says nothing: the controller asks.
 
 - **Audio mode:** `0x6B 0A 00` asks, `0x6B 0A 01 <mode> <save>` sets it. Answer `0x53 0A <mode> <samples> <oversampling> <buffer lo, hi> <modes it has>
@@ -528,7 +528,9 @@ v1.6.3-rc.5 as released is 1.4.20 too and doesn't have it, so the version says n
   without delay; above 100% it turns what both sides share down (0.7 dB at 200%). The Doubler and the amps take left and right together.
 
 Our branch `rc5-modes` (local) is that pull request with the second harmony voice, the spectrum on busy sounds and the two-stage volume glide.
-80 of 80 host tests pass. `firmware/updates/pedal-1.4.20-modes2.orb`, not on the pedal yet. It needs controller 3.50.
+80 of 80 host tests pass. `firmware/updates/pedal-1.4.20-modes2.orb`. It needs controller 3.50.
 2371f03 answers upstream's review: a mode change now puts the converter to sleep before its clocks stop, and waits for the running transfer to end.
-The messages are the same. `pedal-1.4.20-modes.orb` is from before it: don't use it. CPU in either mode on the
-ToneX One isn't known: with 48 samples the fixed build of 1.4.19 (`-48c.orb`) shows 81 to 82% on Solo.
+The messages are the same. `pedal-1.4.20-modes.orb` is from before it: don't use it. 
+
+**On the rig, 2026-12-26** (`-modes2.orb`, controller 3.50): works, and switches between the modes. High Headroom: 83% on Solo and it sounds good (the
+48-sample build of 1.4.19, `-48c.orb`: 81 to 82%). Low Latency whines on Solo, as the 12-sample builds of 1.4.19 did.
