@@ -64,6 +64,11 @@ How it works:
   (-15 to +15 dB) or `null` when not known, changed at once by `POST /api/trim?v=`. Kept like the limiter. The input meter is
   measured after it, so `inputSays` takes it off again to tell a high setting from a guitar that is too loud by itself, as
   `orl_input` does on the controller.
+- The pedal's audio mode (`modeBox` in `index.html`, on **More**, since 3.50): `mode` in `/api/now`, `[ours, the pedal's]`, each 0 = Low
+  Latency, 1 = High Headroom. -1: not chosen here, or no pedal that can choose. Changed by `POST /api/mode?v=`; the
+  pedal follows within a second.
+- The wideners, the Stereo Expander and the Attack Doubler (`widens` in `extras.js`, since 3.50) need pedal firmware 1.4.18. They
+  don't follow the tempo and have no limit (`limitOf`), so a kind whose first type is full starts with the first that fits (`firstOf`).
 - How long after Beat 1 tremolos start (`viewLate`, on the page of a song with that switch) is one setting for all
   songs: `oneLate` in `/api/now`, changed at once by `POST /api/late?ms=` (0 to 150).
 - The 4-tap timeline snaps a dragged tap to note values (Alt places it between them). A tap is a note of the

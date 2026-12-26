@@ -91,6 +91,8 @@ The songs and sounds shown are examples.
   an on/off switch to compare that keeps the settings.
 - Input level: turn the guitar up or down before every sound, with a meter that also shows when the guitar itself
   overloads the pedal.
+- Latency: with pedal firmware that has both (a test build for now), choose Low Latency for simple sounds or High Headroom
+  for more effects at once. The controller sets it again each time the pedal connects.
 - Tuner (hold NEXT), which is also the standby: the pedal is muted and hardly works, and the screen goes dark after
   5 minutes without a string. Any footswitch or a touch brings back the screen and your sound.
 - Up to two expression pedals (optional, on an ADS1115 board): each sound says what they move, its volume or a CryBaby
@@ -102,6 +104,7 @@ The songs and sounds shown are examples.
   paths with pan and blend. You hear every change live. On a wide screen it uses a desktop layout like
   the OpenRig app's, with level meters on each block and a gain reduction meter on compressors.
 - Dynamic EQ: four bands that act only while their range is loud, on a curve that shows live what they do.
+- Stereo effects of pedal firmware 1.4.18: two wideners, the Stereo Expander and the Attack Doubler.
 - Level matching on a wide screen: audition either amp alone, compare left and right (peaks and loudness)
   with a one-click fix for the louder amp, and match every sound to a loudness target in LUFS.
 - Save an effect with its settings as a favorite, or a pair of amps as a preset, and load them into any sound.
@@ -132,7 +135,7 @@ The songs and sounds shown are examples.
 |---|---|
 | [Waveshare ESP32-S3-Touch-LCD-4.3B](https://www.waveshare.com/esp32-s3-touch-lcd-4.3b.htm) | 800x480 touchscreen, 16 MB flash, 8 MB PSRAM |
 | SX1509 footswitch board, 8 switches | PREV / NEXT plus 6 song switches. The order is learned on the controller |
-| IK Multimedia ToneX One | Running OpenRig: pedal firmware 1.3.60 (OpenRig v1.4.96), 1.3.68 (v1.5.11), 1.3.73 (v1.5.15), 1.3.75 (v1.5.16), 1.3.81 (v1.5.20-rc.1), 1.3.83 (v1.5.20), 1.4.1 (v1.6.0-rc.2), 1.4.2 (v1.6.0-rc.4), 1.4.4 (v1.6.0-rc.6), 1.4.5 (v1.6.0-rc.8), 1.4.7 (v1.6.0-rc.10), 1.4.8 (v1.6.0-rc.11), 1.4.9 (v1.6.0-rc.12), 1.4.11 (v1.6.0-rc.14), 1.4.12 (v1.6.0-rc.15), 1.4.14 (v1.6.0 and its rc.17), 1.4.16 (v1.6.2), 1.4.17 (v1.6.3-rc.1), 1.4.18 (-rc.3) or 1.4.19 (-rc.4). 1.4.9 is installed on a real pedal, 1.3.81, 1.4.1, 1.4.2, 1.4.4, 1.4.5, 1.4.12 and 1.4.14 have run on one from RAM only, and 1.3.75, 1.3.83, 1.4.7, 1.4.8, 1.4.11 and 1.4.16 to 1.4.18 haven't been tried on one. 1.4.19 has, from RAM: it whines on high-CPU sounds. 1.4.14 stutters on high-CPU sounds on the ToneX One: use 1.4.12 until 1.4.16, which should fix that, has been tried |
+| IK Multimedia ToneX One | Running OpenRig: pedal firmware 1.3.60 (OpenRig v1.4.96), 1.3.68 (v1.5.11), 1.3.73 (v1.5.15), 1.3.75 (v1.5.16), 1.3.81 (v1.5.20-rc.1), 1.3.83 (v1.5.20), 1.4.1 (v1.6.0-rc.2), 1.4.2 (v1.6.0-rc.4), 1.4.4 (v1.6.0-rc.6), 1.4.5 (v1.6.0-rc.8), 1.4.7 (v1.6.0-rc.10), 1.4.8 (v1.6.0-rc.11), 1.4.9 (v1.6.0-rc.12), 1.4.11 (v1.6.0-rc.14), 1.4.12 (v1.6.0-rc.15), 1.4.14 (v1.6.0 and its rc.17), 1.4.16 (v1.6.2), 1.4.17 (v1.6.3-rc.1), 1.4.18 (-rc.3), 1.4.19 (-rc.4) or 1.4.20 (-rc.5). 1.4.9 is installed on a real pedal, 1.3.81, 1.4.1, 1.4.2, 1.4.4, 1.4.5, 1.4.12 and 1.4.14 have run on one from RAM only, and 1.3.75, 1.3.83, 1.4.7, 1.4.8, 1.4.11 1.4.16 to 1.4.18 and 1.4.20 haven't been tried on one. 1.4.19 has, from RAM: it whines on high-CPU sounds. 1.4.14 stutters on high-CPU sounds on the ToneX One: use 1.4.12 until 1.4.16, which should fix that, has been tried |
 
 The board has a single USB-C port. It connects to the pedal on stage and to a PC for the first
 install. Power it from 9 V at the screw terminals.

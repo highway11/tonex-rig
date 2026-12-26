@@ -37,6 +37,16 @@ esp_err_t orl_slot_fxx(uint8_t slot, orl_state_t *io, bool *trigger)
     return orl_parse_fxx(s_reply, len, slot, io, trigger) ? ESP_OK : ESP_ERR_INVALID_RESPONSE;
 }
 
+static esp_err_t mode(orl_level_t level, const uint8_t *p, size_t n, orl_mode_t *out)
+{
+    size_t len;
+    esp_err_t err = orl_request(level, 0x6B, p, n, ORL_RX_MODE, 5, 10, s_reply, &len);
+    return err != ESP_OK ? err : orl_parse_mode(s_reply, len, out) ? ESP_OK : ESP_ERR_INVALID_RESPONSE;
+}
+
+esp_err_t orl_mode_get(orl_mode_t *out) { return mode(ORL_READ, (const uint8_t[]){ 10, 0 }, 2, out); }
+esp_err_t orl_mode_set(bool high, orl_mode_t *out) { return mode(ORL_LIVE, (const uint8_t[]){ 10, 1, high, 0 }, 4, out); }   // 0: not to flash
+
 esp_err_t orl_slot_data(uint8_t slot, int kind, size_t total, uint8_t *out)
 {
     for (size_t off = 0; off < total;) {

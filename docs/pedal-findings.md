@@ -484,8 +484,7 @@ From the source (v1.6.3-rc.1 to v1.6.3-rc.4 f6c69be). Not on the pedal yet. What
 - **Another kind of effect in a block (`0x37`) now also puts the block's output level back to 0 dB.** 3.46 and older don't know: an
   effect in Jam mode at the level the one before it had would play at 0 dB. 3.47 always sends the level again.
 - **Uploads are checked:** pieces in order, from the first byte, with none too many, or the capture is refused. Ours are.
-- New effects: Mod 1 types 5 to 7 (Modern Widener, Haas Widener, Stereo Expander) and EXT type 7 (Doubler). The sound editor doesn't
-  have them, so don't make sounds with them in OpenRig for the rig yet.
+- New effects: Mod 1 types 5 to 7 (Modern Widener, Haas Widener, Stereo Expander) and EXT type 7 (Doubler). In the controller since 3.50.
 - Twin Echo, the glides, the fade on and off and our Drop Tune are in. The second harmony voice (#168) isn't, nor the spectrum on busy
   sounds.
 
@@ -513,3 +512,21 @@ length of 12. Fixed in `rc4-rig`, with `test_every_effect` (it fails on the old 
 
 **`pedal-1.4.19-rig-48c.orb` on the rig, 2026-12-26:** three rounds between Sound Tester and Solo over the network, no restart. CPU 73% on Sound
 Tester, 81 to 82% on Solo, 85% for a moment at some changes. The user: "all seems good".
+
+## Both block sizes in one firmware (OpenRig's pull request 176, 1.4.20), checked 2026-12-26
+
+From the source (9b0fe0c, on v1.6.3-rc.5) and its host tests. Not on the pedal yet. Upstream plans it for v1.6.3-rc.6, with changes.
+v1.6.3-rc.5 as released is 1.4.20 too and doesn't have it, so the version says nothing: the controller asks.
+
+- **Audio mode:** `0x6B 0A 00` asks, `0x6B 0A 01 <mode> <save>` sets it. Answer `0x53 0A <mode> <samples> <oversampling> <buffer lo, hi> <modes it has>
+  <saved>`. Mode 0, Low Latency: 12 samples, converters at 192 kHz, a buffer of 1 ms. 1, High Headroom: 48 samples, 48 kHz, 3 ms.
+- **Flash:** without the last byte, or with 1, the pedal's settings are written to flash. The controller always sends 0, and `orl_allowed` refuses
+  the rest. A pedal started again is back in its saved mode (Low Latency unless OpenRig's app saved another), so ours is sent at each connection.
+- It answers BUSY while a preset change runs, and the controller tries again. Any other firmware answers with an error: "can't choose".
+- **The wideners and the Doubler (1.4.18)** have state for every block, so no limit; choruses, flangers and the vibrato stay at two. They have no
+  speed to follow the tempo. The Haas Widener takes the left input for one side and the right for the other. The Expander is a mid/side matrix
+  without delay; above 100% it turns what both sides share down (0.7 dB at 200%). The Doubler and the amps take left and right together.
+
+Our branch `rc5-modes` (local) is that pull request with the second harmony voice, the spectrum on busy sounds and the two-stage volume glide.
+80 of 80 host tests pass. `firmware/updates/pedal-1.4.20-modes.orb`, not on the pedal yet. It needs controller 3.50. CPU in either mode on the
+ToneX One isn't known: with 48 samples the fixed build of 1.4.19 (`-48c.orb`) shows 81 to 82% on Solo.

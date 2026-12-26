@@ -128,6 +128,10 @@ void tone_taps_fit(orl_state_t *st, bool loud);
 // with the same time, feedback and mix. After tone_tempo.
 void tone_twin_fit(orl_state_t *st, bool twin);
 bool tone_new_fx(int block, uint8_t model);               // an effect that came with 1.4.0
+// The two wideners, the Stereo Expander and the Attack Doubler came with 1.4.18. An older pedal plays a chorus or
+// nothing in their place: there they are off, like tone_fx_fit's.
+bool tone_widens(int block, uint8_t model);
+void tone_wide_fit(orl_state_t *st, bool has);
 // Places it, after tone_eq_fit. `keep`: categories (bits) the song's buttons can switch on. Returns that
 // block, or -1 when there is no room and nothing was changed.
 int tone_master_eq(orl_state_t *st, const master_eq_t *eq, uint16_t keep, eq_own_t own);

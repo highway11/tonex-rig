@@ -50,6 +50,9 @@ static const model_t CAT6[] = {
     { "Flanger", { "Rate", "Depth", "Mix", "Fdbk" }, { 18, 68, 60, 72 } },
     { "Jet Flanger", { "Rate", "Depth", "Mix", "Fdbk" }, { 14, 82, 76, 86 } },
     { "Pitch Vibrato", { "Rate", "Depth", "Mix", 0 }, { 46, 52, 118, 0 } },
+    { "Modern Widener", { "Width", "Depth", "LoCut", "HiCut" }, { 127, 64, 64, 64 } },
+    { "Haas Widener", { "Width", "Phase", "Delay", "Direct" }, { 64, 42, 64, 64 } },
+    { "Stereo Expand", { "Width", 0, 0, 0 }, { 85, 0, 0, 0 } },
 };
 static const model_t CAT7[] = {
     { "4-Stage Phaser", { "Rate", "Depth", "Mix", "Fdbk" }, { 34, 72, 64, 56 } },
@@ -131,6 +134,7 @@ static const model_t CAT15[] = {
     { "Lo-Fi Reverb", { "Decay", "Warp", "Crush", "Mix" }, { 72, 52, 48, 56 } },
     { "Resonator", { "Decay", "Root", "Damp", "Mix" }, { 80, 48, 64, 56 } },
     { "FB Looper", { "Fdbk", "Time", "Drive", "Mix" }, { 76, 48, 64, 52 } },
+    { "Doubler", { "Spread", "Dbl Lvl", "Det", 0 }, { 22, 94, 0, 0 } },
 };
 static const model_t CAT32[] = {
     { "NAM Capture", { "Input", "Output", "Mix", "Align" }, { 64, 64, 127, 0 } },
@@ -177,7 +181,7 @@ static const struct { const char *name; const model_t *model; uint8_t models; } 
     [3] = { "Drive", CAT3, 7 },
     [4] = { "EQ", CAT4, 8 },
     [5] = { "Filter", CAT5, 5 },
-    [6] = { "Mod 1", CAT6, 5 },
+    [6] = { "Mod 1", CAT6, 8 },
     [7] = { "Mod 2", CAT7, 7 },
     [8] = { "Pitch", CAT8, 8 },
     [9] = { "Delay", CAT9, 9 },
@@ -186,7 +190,7 @@ static const struct { const char *name; const model_t *model; uint8_t models; } 
     [12] = { "Audio Freeze", CAT12, 4 },
     [13] = { "Boost / Fuzz", CAT13, 6 },
     [14] = { "Feedbacker", CAT14, 8 },
-    [15] = { "Extended FX", CAT15, 7 },
+    [15] = { "Extended FX", CAT15, 8 },
     [32] = { "Amp", CAT32, 17 },
     [33] = { "Cab", CAT33, 17 },
 };

@@ -35,10 +35,11 @@ uint16_t jam_free(const orl_state_t *st, int eq)
 static int most_of(uint8_t cat, uint8_t type)            // that the pedal has memory for, as in tone_ok
 {
     switch (cat) {
-    case FX_DELAY: case FX_REVERB: case FX_PITCH: case FX_MOD1: return 2;
+    case FX_DELAY: case FX_REVERB: case FX_PITCH: return 2;
+    case FX_MOD1: return type < 5 ? 2 : ORL_BLOCKS;      // the wideners: as many as there are blocks
     case FX_ACOUSTIC: case FX_FREEZE: case FX_FEEDBACK: return 1;
     case FX_MOD2: return type == 5 ? 2 : ORL_BLOCKS;     // Rotary
-    case FX_EXT: return type ? 2 : ORL_BLOCKS;
+    case FX_EXT: return type && type != 7 ? 2 : ORL_BLOCKS;
     default: return ORL_BLOCKS;
     }
 }
@@ -51,7 +52,7 @@ int jam_pick(const orl_state_t *st, const fav_t *f, uint16_t pool, const uint32_
     int n = 0;
     for (int b = 0; b < ORL_BLOCKS; b++) {
         const uint8_t model = orl_fx_c(st, b)[1];
-        if (orl_category(b, model) != cat || (by_type && orl_sub(model) != type)) continue;
+        if (orl_category(b, model) != cat || (by_type && orl_sub(model) != type) || (cat == FX_MOD1 && type < 5 && orl_sub(model) >= 5)) continue;
         same |= (uint16_t)(1u << b);
         n++;
     }
@@ -65,8 +66,9 @@ int jam_pick(const orl_state_t *st, const fav_t *f, uint16_t pool, const uint32_
     return best;
 }
 
-static int rank(uint8_t cat)             // the usual order of effects
+static int rank(uint8_t cat, uint8_t type)   // the usual order of effects
 {
+    if (cat == FX_MOD1 && type >= 5) return type == 7 ? 14 : 10;       // the Stereo Expander widens all of them
     switch (cat) {
     case 1:           return 0;          // Gate
     case FX_FILTER:   return 1;
@@ -86,13 +88,15 @@ static int rank(uint8_t cat)             // the usual order of effects
     }
 }
 
+static int rank_at(const orl_state_t *st, int b) { return rank(orl_category(b, orl_fx_c(st, b)[1]), orl_sub(orl_fx_c(st, b)[1])); }
+
 static void place(orl_state_t *st, int block, bool before)
 {
     uint8_t *order = st->b + ORL_ST_ORDER, *lane = st->b + ORL_ST_LANES;
     uint8_t *at = memchr(order, block, ORL_BLOCKS);
     if (!at) return;
     memmove(at, at + 1, order + ORL_BLOCKS - 1 - at);    // the other 13
-    const int n = ORL_BLOCKS - 1, mine = rank(orl_category(block, orl_fx_c(st, block)[1]));
+    const int n = ORL_BLOCKS - 1, mine = rank_at(st, block);
     const bool two = st->b[ORL_ST_SPLIT];
     int first = n, last = -1, to;
     for (int i = 0; i < n; i++) {
@@ -104,7 +108,7 @@ static void place(orl_state_t *st, int block, bool before)
     to = before || two ? 0 : last + 1;
     for (int i = to; i < n; i++) {
         const bool here = two ? lane[order[i]] == lane[block] : before ? i < first : i > last;
-        if (here && holds_effect(order[i]) && rank(orl_category(order[i], orl_fx_c(st, order[i])[1])) <= mine) to = i + 1;
+        if (here && holds_effect(order[i]) && rank_at(st, order[i]) <= mine) to = i + 1;
     }
     memmove(order + to + 1, order + to, n - to);
     order[to] = (uint8_t)block;
@@ -166,7 +170,7 @@ void jam_put(orl_state_t *st, int block, const fav_t *f, bool on)
     place(st, block, f->before);
 }
 
-static bool in_front(uint8_t cat) { return rank(cat) <= rank(FX_FEEDBACK); }
+static bool in_front(uint8_t cat) { return rank(cat, 0) <= rank(FX_FEEDBACK, 0); }
 
 bool fav_start(fav_t *f, uint8_t cat, uint8_t type)
 {
@@ -342,7 +346,7 @@ int jam_chain(const orl_state_t *st, const jam_in_t in[ORL_BLOCKS], uint16_t hid
 {
     const uint8_t *order = st->b + ORL_ST_ORDER, *lane = st->b + ORL_ST_LANES;
     const bool two = st->b[ORL_ST_SPLIT];
-    uint8_t cat[CHAIN_MAX];
+    int in_order[CHAIN_MAX];                             // rank() of each, -1: an amp or cab
     int count = 0, first = ORL_BLOCKS, last = -1;
     for (int i = 0; i < ORL_BLOCKS; i++) {
         if (holds_effect(order[i])) continue;
@@ -353,20 +357,21 @@ int jam_chain(const orl_state_t *st, const jam_in_t in[ORL_BLOCKS], uint16_t hid
         const int b = order[i];
         const uint8_t *fx = orl_fx_c(st, b);
         if (hide >> b & 1 || (holds_effect(b) && !in[b].fav && !fx[0])) continue;
-        cat[count] = holds_effect(b) ? orl_category(b, fx[1]) : 0;
+        in_order[count] = holds_effect(b) ? rank_at(st, b) : -1;
         out[count++] = (chain_t){ (uint8_t)b, two ? lane[b] : i < first ? 0 : i > last ? 3 : 1, in[b].fav };
     }
     for (int k = 0; k < n; k++) {
         if (jam_where(in, fav[k]->id) >= 0) continue;
-        const uint8_t c = fav_category(fav[k]), to = fav[k]->before ? 0 : 3;
+        const int mine = rank(fav_category(fav[k]), orl_sub(fav[k]->model));
+        const uint8_t to = fav[k]->before ? 0 : 3;
         int at = -1;
-        for (int i = 0; i < count; i++) if (out[i].lane == to && cat[i] && rank(cat[i]) <= rank(c)) at = i + 1;      // as place()
+        for (int i = 0; i < count; i++) if (out[i].lane == to && in_order[i] >= 0 && in_order[i] <= mine) at = i + 1;      // as place()
         for (int i = 0; i < count && at < 0; i++) if (out[i].lane == to) at = i;
         if (at < 0) at = to ? count : 0;
         memmove(out + at + 1, out + at, (size_t)(count - at) * sizeof(*out));
-        memmove(cat + at + 1, cat + at, (size_t)(count - at));
+        memmove(in_order + at + 1, in_order + at, (size_t)(count - at) * sizeof(*in_order));
         out[at] = (chain_t){ CHAIN_OUT, to, fav[k]->id };
-        cat[at] = c;
+        in_order[at] = mine;
         count++;
     }
     return count;
@@ -471,16 +476,16 @@ int jam_cost(const orl_state_t *st, const tone_t *t)
         [FX_DRIVE] = { 10, 10, 10, 10, 10, 10, 10, 10 },
         [FX_EQ] = { 11, 12, 11, 11, 10, 30, 30, 20 },
         [FX_FILTER] = { 20, 20, 20, 20, 20, 20, 20, 20 },
-        [FX_MOD1] = { 10, 10, 10, 10, 10, 10, 10, 10 },
+        [FX_MOD1] = { 10, 10, 10, 10, 10, 10, 5, 5 },
         [FX_MOD2] = { 20, 20, 20, 10, 10, 10, 10, 10 },
-        [FX_PITCH] = { 20, 20, 38, 40, 20, 20, 55, 20 },
+        [FX_PITCH] = { 20, 20, 38, 40, 20, 29, 55, 20 },
         [FX_DELAY] = { 50, 30, 30, 40, 30, 28, 51, 31, 50 },
         [FX_REVERB] = { 70, 70, 70, 70, 101, 30, 34, 49 },
         [FX_ACOUSTIC] = { 49, 48, 49, 49, 80, 80, 49, 49 },
         [FX_FREEZE] = { 50, 50, 10, 30, 50, 50, 50, 50 },
         [FX_BOOST] = { 10, 10, 10, 10, 41, 30, 10, 10 },
         [FX_FEEDBACK] = { 50, 60, 70, 65, 55, 40, 60, 55 },
-        [FX_EXT] = { 10, 200, 141, 60, 100, 120, 51, 0 },
+        [FX_EXT] = { 10, 200, 141, 60, 100, 120, 51, 5 },
     };
     const bool wide = t->asset[2].a.present && t->asset[2].a.len == ORL_IR_LONG && orl_fx_c(st, 12)[1] == 0;
     int sum = 30;                                        // the pedal with nothing on

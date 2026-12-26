@@ -1551,7 +1551,7 @@ def test_openrig_16_effects(wide):                                   # pedal fir
     tile(page, 8).locator(".face").click()
     kind.select_option("15")                                         # Extended FX
     expect(model).to_have_value(str(15 << 3))
-    expect(model.locator("option")).to_have_count(7)
+    expect(model.locator("option")).to_have_count(8)
     model.select_option(str(15 << 3 | 1))
     expect(page.get_by_role("slider", name="Bigness")).to_have_value("64")
     expect(page.get_by_text("OpenRig 1.6")).to_have_count(0)
@@ -1602,7 +1602,7 @@ def test_openrig_16_effects(wide):                                   # pedal fir
     kept = st_of("Lead Boost")
     assert kept == heard(page) and kept != before and dots(page) == []
     names = page.evaluate("[6,7].flatMap(k => EFFECTS[7][1].slice(k).map(m => m[1])).concat(EFFECTS[15][1].map(m => m[1]))")
-    assert names == ["Pattern Slicer", "Dynamic EQ", "Galactic", "kCyberCity", "Lo-Fi Delay", "Lo-Fi Reverb", "Resonator", "FB Looper"]
+    assert names == ["Pattern Slicer", "Dynamic EQ", "Galactic", "kCyberCity", "Lo-Fi Delay", "Lo-Fi Reverb", "Resonator", "FB Looper", "Doubler"]
 
 
 def test_settings_of_pedal_firmware_144(wide):
@@ -1703,6 +1703,81 @@ def test_harmonizer_second_voice(wide):
     assert list(st_of("Lead Boost")[711 + 32:715 + 32]) == [3, 1, 127, 0]
     page.get_by_label("Type", exact=True).select_option(str(8 << 3 | 5))      # another effect: gone
     assert list(heard(page)[711 + 32:715 + 32]) == [0, 0, 0, 0]
+
+
+def test_wideners(wide):                                             # pedal firmware 1.4.18
+    page = wide
+    dev.S["pedal"] = "1.4.14"
+    pick(page, "Lead Boost")
+    kind, model = page.get_by_label("Kind of effect"), page.get_by_label("Type", exact=True)
+    tile(page, 11).locator(".face").click()
+    kind.select_option("6")
+    expect(model.locator("option").nth(7)).to_have_text("Stereo Expander (needs OpenRig 1.6.3)")
+    model.select_option(str(6 << 3 | 7))
+    expect(page.get_by_text("it leaves this effect out until it gets 1.4.18 or later")).to_be_visible()
+    dev.S["pedal"] = "1.4.20"
+    for _ in range(80):
+        if page.evaluate("now.pedal") == "1.4.20":
+            break
+        page.wait_for_timeout(100)
+    kind.select_option("15")
+    expect(model.locator("option").nth(7)).to_have_text("Attack Doubler")
+    model.select_option(str(15 << 3 | 7))
+    expect(page.get_by_text("until it gets")).to_have_count(0)
+    for text in "5.9 ms", "+1.3 dB", "Guitar":
+        expect(page.locator(".panel").get_by_text(text, exact=True)).to_be_visible()
+    page.screenshot(path=OUT / "wide_doubler.png")
+    kind.select_option("6")
+    page.get_by_label("Speed").select_option("3")                    # a chorus on the tempo: the Expander has no speed
+    model.select_option(str(6 << 3 | 7))
+    expect(page.get_by_label("Speed")).to_have_count(0)
+    expect(page.get_by_role("slider", name="Width")).to_have_value("85")
+    expect(page.locator(".panel").get_by_text("200%", exact=True)).to_be_visible()
+    expect(page.get_by_text("put it after a stereo delay, reverb or chorus")).to_be_visible()
+    slide(page, "Width", 127)
+    expect(page.locator(".panel").get_by_text("300%", exact=True)).to_be_visible()
+    page.screenshot(path=OUT / "wide_expander.png")
+    st = heard(page)
+    assert list(st[18 + 66:18 + 72]) == [1, 6 << 3 | 7, 127, 0, 0, 0] and st[252 + 11] == 0
+    for b, m in (0, 5), (1, 6), (2, 7):                              # as many as there are blocks, and two choruses beside them
+        tile(page, b).locator(".face").click()
+        kind.select_option("6")
+        model.select_option(str(6 << 3 | m))
+    for text in "10.0 ms", "Left":
+        expect(page.locator(".panel").get_by_text(text, exact=True)).to_have_count(0)
+    tile(page, 1).locator(".face").click()
+    for text in "10.0 ms", "Left":
+        expect(page.locator(".panel").get_by_text(text, exact=True)).to_be_visible()
+    page.screenshot(path=OUT / "wide_haas.png")
+    st = heard(page)
+    assert [st[19 + b * 6] for b in (0, 1, 2, 11)] == [53, 54, 55, 55]
+    expect(page.get_by_text("can't run more than")).to_have_count(0)
+
+
+@pytest.mark.parametrize("kind", ["page", "wide"])
+def test_latency(request, kind):
+    page, errors = request.getfixturevalue(kind), []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    dev.S["pedal"] = "1.4.19"
+    page.get_by_role("button", name="More", exact=True).click()
+    box = page.locator("#mode")
+    expect(box).to_contain_text("The pedal's firmware, 1.4.19, works one way only")
+    expect(box.get_by_role("button")).to_have_count(0)
+    dev.S["pedal"], dev.S["mode"] = "1.4.20", [-1, 0]                # one that can, and nothing chosen here yet
+    low, high = box.get_by_role("button", name="Low Latency"), box.get_by_role("button", name="High Headroom")
+    expect(low).to_have_attribute("aria-pressed", "true")
+    expect(box).to_contain_text("81% CPU")
+    high.click()
+    expect(high).to_have_attribute("aria-pressed", "true")
+    page.wait_for_timeout(300)
+    assert dev.S["mode"] == [1, 1]
+    box.scroll_into_view_if_needed()
+    page.screenshot(path=OUT / f"latency_{kind}.png")
+    dev.S["mode"] = [0, 0]                                           # changed on the controller's screen
+    expect(low).to_have_attribute("aria-pressed", "true")
+    dev.S["mode"], dev.S["pedal"] = [0, -1], ""
+    expect(box).to_contain_text("Connect the pedal to choose")
+    assert not errors
 
 
 def test_openrig_16_effects_on_an_older_pedal(wide):

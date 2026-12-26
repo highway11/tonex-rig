@@ -519,6 +519,33 @@ static void open_update(void)
     ui_item(LV_SYMBOL_USB "  Ready: the PC is connected", false, on_update, 0);
 }
 
+static void open_mode(void);
+static void on_mode(lv_event_t *e)
+{
+    stage_mode_set(DATA(e));
+    open_mode();
+}
+
+static void open_mode(void)              // the pedal's audio mode
+{
+    int want, is;
+    orl_status_t st;
+    orl_get_status(&st);
+    stage_mode(&want, &is);
+    ui_list("Latency");
+    if (is < 0) {
+        ui_heading(st.link == ORL_READY ? "This pedal firmware works one way only." : "Connect the pedal to choose.");
+        if (st.link == ORL_READY) ui_heading("The web page can start a test firmware that has both, under More.");
+        return;
+    }
+    if (want < 0) want = is;
+    ui_item("Low Latency", want == 0, on_mode, 0);
+    ui_heading("The quickest answer to your playing. For sounds with few effects.");
+    ui_item("High Headroom", want == 1, on_mode, 1);
+    ui_heading("Less CPU: room for more effects. The sound comes about 3 ms later.");
+    ui_heading("For every sound. The pedal is silent for a moment while it changes.");
+}
+
 static void on_menu_item(lv_event_t *e)
 {
     switch (DATA(e)) {
@@ -528,6 +555,7 @@ static void on_menu_item(lv_event_t *e)
     case 4: open_update(); break;
     case 5: page_master(); break;
     case 12: page_input(); break;
+    case 13: open_mode(); break;
     case 6:
         orl_tuner(true);                 // the pedal starts it and the page follows
         ui_close();
@@ -563,6 +591,7 @@ static void on_menu(lv_event_t *e)
     ui_item(LV_SYMBOL_RIGHT "  Songs in this setlist", false, on_menu_item, 1);
     ui_item(LV_SYMBOL_VOLUME_MAX "  Volume and EQ", false, on_menu_item, 5);
     ui_item(LV_SYMBOL_VOLUME_MID "  Input level", false, on_menu_item, 12);
+    ui_item(LV_SYMBOL_REFRESH "  Latency", false, on_menu_item, 13);
     if (!jam) ui_item(LV_SYMBOL_EDIT "  Adjust the part you're playing", false, on_menu_item, 7);
     ui_item(LV_SYMBOL_BELL "  Tuner", false, on_menu_item, 6);
     ui_item(LV_SYMBOL_AUDIO "  Sounds", false, on_menu_item, 2);

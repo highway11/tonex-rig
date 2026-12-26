@@ -86,12 +86,16 @@ static tweak_t s_tweak[TWEAKS_MAX];
 static master_eq_t s_master;
 static struct { bool ours; uint8_t v; uint32_t epoch; } s_trim;          // likewise. epoch: the connection that has it
 static struct { bool ours, on; uint8_t ceiling; } s_limiter;     // ours: set here; until then the pedal's own stays
+// The pedal's audio mode (orl_mode_t): ours once it is chosen, set again on each connection because the pedal isn't told to
+// keep it. has: this pedal can choose. is: what it does now.
+static struct { bool ours, want, has, is; uint8_t tries; int64_t again; } s_mode;
 static bool s_master_on = true;         // off: plays as if flat, the settings kept to compare
 static eq_own_t s_eq_own = EQ_OWN_CUTS; // what the pedal keeps for each EQ block
 static bool s_dyn_own = true;            // its firmware keeps bands for each Dynamic EQ (1.3.73), not one set for all
 static bool s_new_fx = true;            // it has 1.4.0's effects and settings
 static bool s_loud_taps = true;         // and plays 4-tap delays on the louder scale (1.4.2)
 static bool s_twin = true;              // and has the Twin Echo
+static bool s_wide = true;              // and the wideners (1.4.18)
 
 // The sound open in the web page's editor. While heard it plays instead of the part we are on.
 // solo: 1 or 2 = only path A or B is heard, in the centre (the page's audition). Only what plays has it:
@@ -246,6 +250,7 @@ static const tone_t *resolve(const song_t *s, int part, bool current, orl_state_
         const tone_tempo_t tempo = tempo_of(s, part, current);
         tone_tempo(out, &tempo);
         tone_fx_fit(out, s_new_fx);
+        tone_wide_fit(out, s_wide);
         tone_twin_fit(out, s_twin);
         tone_taps_fit(out, s_loud_taps);
         tone_eq_fit(out, s_eq_own);
@@ -859,6 +864,7 @@ static uint16_t jam_build(const tone_t *t, jam_in_t in[ORL_BLOCKS], orl_state_t 
     const tone_tempo_t tempo = { s_bpm, 0, s_tapped, s_clocked };
     tone_tempo(st, &tempo);
     tone_fx_fit(st, s_new_fx);
+    tone_wide_fit(st, s_wide);
     tone_twin_fit(st, s_twin);
     tone_taps_fit(st, s_loud_taps);
     tone_eq_fit(st, s_eq_own);
@@ -1536,6 +1542,51 @@ void stage_trim_set(uint8_t trim)
     unlock();
 }
 
+void stage_mode(int *want, int *is)
+{
+    orl_status_t st;
+    lock();
+    orl_get_status(&st);
+    *want = s_mode.ours ? s_mode.want : -1;
+    *is = st.link == ORL_READY && s_mode.has ? s_mode.is : -1;
+    unlock();
+}
+
+void stage_mode_set(bool high)
+{
+    lock();
+    s_mode.ours = true;
+    s_mode.want = high;
+    s_mode.tries = 0;
+    s_mode.again = 0;
+    s_master_dirty = true;               // saved with the master EQ's settings
+    s_master_at = esp_timer_get_time();
+    wake();
+    unlock();
+}
+
+#define MODE_TRIES 10                    // half a second apart: it refuses while it changes to another preset
+static void mode_sync(void)              // from the loader, which waits for the pedal
+{
+    lock();
+    const bool high = s_mode.want;
+    const bool due = s_mode.ours && s_mode.has && s_mode.is != high && s_mode.tries < MODE_TRIES && esp_timer_get_time() >= s_mode.again;
+    unlock();
+    if (!due) return;
+    orl_mode_t now;
+    const esp_err_t err = orl_mode_set(high, &now);
+    lock();
+    if (err == ESP_OK) {
+        s_mode.is = now.high;
+        ESP_LOGI(TAG, "Audio mode: %d samples at a time", now.block);
+        jam_measure();                   // the same sound takes more or less CPU from here on
+        s_jam.known = false;
+    }
+    s_mode.again = esp_timer_get_time() + SEC / 2;
+    if (++s_mode.tries == MODE_TRIES && s_mode.is != high) NOTE("The pedal didn't change its latency setting");
+    unlock();
+}
+
 // ---- Jam mode's boards, favourites and amps, changed on the touchscreen
 
 board_t *stage_board(void)
@@ -2057,6 +2108,9 @@ char *stage_now(void)
     if (link.link == ORL_READY) snprintf(fw, sizeof(fw), "%d.%d.%d", link.ping.fw[0], link.ping.fw[1], link.ping.fw[2]);
     cJSON_AddStringToObject(o, "pedal", fw);
     cJSON_AddBoolToObject(o, "twin", link.link != ORL_READY || orl_has_twin(link.ping.fw, link.twin));
+    int mode[2];
+    stage_mode(&mode[0], &mode[1]);
+    cJSON_AddItemToObject(o, "mode", cJSON_CreateIntArray(mode, 2));
     cJSON_AddStringToObject(o, "note", v.note);
     cJSON_AddStringToObject(o, "eq", hex);                   // master_eq_t
     cJSON_AddBoolToObject(o, "eqFits", fits);
@@ -2734,6 +2788,7 @@ static esp_err_t look_at_pedal(void)
     s_new_fx = orl_fw(fw) >= ORL_FW_141;
     s_loud_taps = orl_fw(fw) >= ORL_FW_142;
     s_twin = orl_has_twin(fw, st.twin);
+    s_wide = orl_fw(fw) >= ORL_FW_1418;
     s_clocked = st.beat;
     s_trails = -1;
     s_pedal_bpm = -1;
@@ -2741,6 +2796,14 @@ static esp_err_t look_at_pedal(void)
     s_ones.n = 0;
     s_dyn_own = orl_fw(fw) >= ORL_FW_73;
     s_eq_own = orl_fw(fw) >= ORL_FW_81 ? EQ_OWN_BANDS : orl_fw(fw) >= ORL_FW_68 ? EQ_OWN_CUTS : EQ_SHARED;
+    unlock();
+    orl_mode_t mode = { 0 };
+    const bool modes = s_wide && orl_mode_get(&mode) == ESP_OK;                // one without them answers with an error
+    lock();
+    s_mode.has = modes;
+    s_mode.is = mode.high;
+    s_mode.tries = 0;
+    s_mode.again = 0;
     unlock();
     ESP_RETURN_ON_ERROR(orl_request(ORL_READ, 0x2A, NULL, 0, ORL_RX_PRESETS, -1, 0, reply, NULL), TAG, "names");
     orl_get_status(&st);
@@ -2895,8 +2958,8 @@ static void save_if_due(void)
     const master_eq_t eq = s_master;
     const uint8_t off = !s_master_on, late = (uint8_t)s_one_late;
     const uint8_t limiter[2] = { s_limiter.on, s_limiter.ceiling };
-    const bool ours = s_limiter.ours, trimmed = s_trim.ours;
-    const uint8_t trim = s_trim.v;
+    const bool ours = s_limiter.ours, trimmed = s_trim.ours, chosen = s_mode.ours;
+    const uint8_t trim = s_trim.v, high = s_mode.want;
     if (master) s_master_dirty = false;
     s_saving = json || moved || master;
     unlock();
@@ -2925,6 +2988,7 @@ static void save_if_due(void)
     if (master) save_blob("one_late", &late, 1);
     if (master && ours) save_blob("limiter", limiter, sizeof(limiter));
     if (master && trimmed) save_blob("trim", &trim, 1);
+    if (master && chosen) save_blob("mode", &high, 1);
     s_saving = false;
 }
 
@@ -2941,6 +3005,7 @@ static void loader_task(void *arg)
         if (st.link != ORL_READY || st.epoch != epoch) {
             lock();
             s_writable = s_live_ok = false;
+            s_mode.has = false;
             unlock();
             ready = false;
         }
@@ -2959,9 +3024,11 @@ static void loader_task(void *arg)
         limiter_sync();
         trim_sync();
         unlock();
+        mode_sync();
         jam_watch(&st);
         if (copy) copy_presets();
         while (writable && load_one()) {
+            mode_sync();
             orl_get_status(&st);
             if (st.link != ORL_READY || st.epoch != epoch) break;
         }
@@ -3018,6 +3085,9 @@ esp_err_t stage_start(void)
         uint8_t trim;
         n = 1;
         if (nvs_get_blob(h, "trim", &trim, &n) == ESP_OK && n == 1 && trim <= 127) s_trim.ours = true, s_trim.v = trim;
+        uint8_t high;
+        n = 1;
+        if (nvs_get_blob(h, "mode", &high, &n) == ESP_OK && n == 1) s_mode.ours = true, s_mode.want = high == 1;
         nvs_close(h);
     }
     stage_goto(at[0], at[1]);

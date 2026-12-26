@@ -146,6 +146,10 @@ void stage_limiter_set(bool on, uint8_t ceiling);
 // that is the new one.
 bool stage_trim(uint8_t *trim);                  // false: not set here, and no pedal to ask
 void stage_trim_set(uint8_t trim);
+// The pedal's audio mode (orl_mode_t): 0 Low Latency, 1 High Headroom, for every sound. Kept over a restart and set on each
+// pedal that connects and can. want: -1 = not chosen here. is: -1 = no pedal, or one that can't choose.
+void stage_mode(int *want, int *is);
+void stage_mode_set(bool high);
 
 // ---- for the web page
 // The whole library apart from the tones' contents. `rev` goes up with every change made anywhere.

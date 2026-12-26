@@ -174,7 +174,7 @@ static bool has(const orl_state_t *st, int b, int field)
     const bool eq = cat == FX_EQ, bands = orl_band_eq(st, b), wet = cat == FX_DELAY || cat == FX_REVERB;
     switch (field) {
     case TWEAK_VOL: return true;
-    case TWEAK_DIV: return cat == FX_DELAY || cat == FX_MOD1 || cat == FX_MOD2 || (cat == FX_EXT && type_of(st, b) == 3);
+    case TWEAK_DIV: return cat == FX_DELAY || (cat == FX_MOD1 && type_of(st, b) < 5) || cat == FX_MOD2 || (cat == FX_EXT && type_of(st, b) == 3);
     case TWEAK_LOW: case TWEAK_HIGH: return wet;
     case TWEAK_DUCK: case TWEAK_KILL_DRY: return cat == FX_DELAY;
     case TWEAK_SHIMMER: return cat == FX_REVERB && type_of(st, b) == 7;
@@ -547,11 +547,14 @@ static void amp_text(int block, int model, int i, int v, char *o, size_t n)     
     }
 }
 
+static float unit(int v) { return v <= 64 ? v / 128.0f : 0.5f + (v - 64) / 126.0f; }      // fx_v16.c: 64 is the exact middle
+
 static bool param_text(uint8_t cat, int type, int i, int v, char *o, size_t n)   // false: a percentage
 {
     static const char *const NOTE[] = { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
     static const char *const SCALE[] = { "Major", "Minor", "Harm min", "Dorian", "Mixolyd", "Penta" };
     static const char *const HARMONY[] = { "-6th", "-5th", "-4th", "-3rd", "+3rd", "+4th", "+5th", "+6th" };
+    static const char *const FLIP[] = { "None", "Left", "Right", "Both" };
     static const char *const DROP[] = { "Std", "-1 (Eb)", "-2 (D)", "-3 (C#)", "-4 (C)", "-5 (B)", "-6 (Bb)", "-7 (A)", "-8 st", "-9 st", "-10 st", "-11 st", "-1 oct" };
     const float t = v / 127.0f;
     const int at = cat << 8 | type << 4 | i;
@@ -619,11 +622,20 @@ static bool param_text(uint8_t cat, int type, int i, int v, char *o, size_t n)  
     case AT(FX_EXT, 4, 0): snprintf(o, n, "%.1f s", (double)(0.4f + 9.6f * t)); return true;
     case AT(FX_EXT, 5, 1): snprintf(o, n, "%s%d", NOTE[step(v, 23) % 12], 2 + step(v, 23) / 12); return true;
     case AT(FX_EXT, 6, 1): ms(2 * exp2f(7.965784f * t), o, n); return true;
+    case AT(FX_EXT, 7, 0): snprintf(o, n, "%.1f ms", (double)(3 + 17 * t)); return true;
+    case AT(FX_EXT, 7, 1): db(-12 + 18 * t, o, n); return true;
+    case AT(FX_EXT, 7, 2): snprintf(o, n, v < 64 ? "Guitar" : "Block"); return true;
+    case AT(FX_MOD1, 5, 0): snprintf(o, n, "%.1f ms", (double)(2 + 18 * unit(v))); return true;
+    case AT(FX_MOD1, 5, 2): hz(20 + 380 * unit(v), o, n); return true;
+    case AT(FX_MOD1, 5, 3): hz(20000 - 18000 * sqrtf(unit(v)), o, n); return true;
+    case AT(FX_MOD1, 6, 0): snprintf(o, n, "%.1f ms", (double)(20 * unit(v))); return true;
+    case AT(FX_MOD1, 6, 1): snprintf(o, n, "%s", FLIP[step(v, 3)]); return true;
+    case AT(FX_MOD1, 7, 0): snprintf(o, n, "%.0f%%", (double)(v <= 42 ? v * 100 / 42.0f : v <= 85 ? 100 + (v - 42) * 100 / 43.0f : 200 + (v - 85) * 100 / 42.0f)); return true;
     }
     #undef AT
     if (i) return false;
     if (cat == FX_DELAY) ms(delay_ms(type, v), o, n);
-    else if (cat == FX_MOD1) snprintf(o, n, "%.1f Hz", (double)(0.12f + (type == 4 ? 8.5f : 5.5f) * t));
+    else if (cat == FX_MOD1 && type < 5) snprintf(o, n, "%.1f Hz", (double)(0.12f + (type == 4 ? 8.5f : 5.5f) * t));
     else if (cat == FX_MOD2) snprintf(o, n, "%.1f Hz", (double)(type == 5 ? 0.8f + 7.2f * t : 0.15f + (type == 3 || type == 4 ? 10.5f : 6.5f) * t));
     else return false;
     return true;

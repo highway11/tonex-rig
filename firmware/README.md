@@ -1,10 +1,10 @@
 # Controller firmware
 
 Waveshare ESP32-S3-Touch-LCD-4.3B, SX1509 footswitch board, ToneX One running OpenRig firmware 1.3.60, 1.3.68, 1.3.73, 1.3.75,
-1.3.81, 1.3.83, 1.4.1, 1.4.2, 1.4.4, 1.4.5, 1.4.7, 1.4.8, 1.4.9, 1.4.11, 1.4.12, 1.4.14, 1.4.16, 1.4.17, 1.4.18 or 1.4.19 (OpenRig v1.4.96, v1.5.11,
+1.3.81, 1.3.83, 1.4.1, 1.4.2, 1.4.4, 1.4.5, 1.4.7, 1.4.8, 1.4.9, 1.4.11, 1.4.12, 1.4.14, 1.4.16, 1.4.17, 1.4.18, 1.4.19 or 1.4.20 (OpenRig v1.4.96, v1.5.11,
 v1.5.15, v1.5.16, v1.5.20-rc.1, v1.5.20, v1.6.0-rc.2, -rc.4, -rc.6, -rc.8, -rc.10, -rc.11, -rc.12, -rc.14, -rc.15 or
--rc.17 (also v1.6.0), v1.6.2 or v1.6.3-rc.1, -rc.3 or -rc.4; 1.3.75 and 1.3.81 from 3.16 on, 1.3.83 and 1.4.1 from 3.20 on, 1.4.2 to 1.4.5 from 3.26 on, 1.4.7 to 1.4.9 from
-3.27 on, 1.4.11 to 1.4.14 from 3.30 on, 1.4.16 and 1.4.17 from 3.33 on, 1.4.18 and 1.4.19 from 3.47 on). With any other version songs are off. 1.4.14 runs the ToneX One's audio in
+-rc.17 (also v1.6.0), v1.6.2 or v1.6.3-rc.1, -rc.3, -rc.4 or -rc.5; 1.3.75 and 1.3.81 from 3.16 on, 1.3.83 and 1.4.1 from 3.20 on, 1.4.2 to 1.4.5 from 3.26 on, 1.4.7 to 1.4.9 from
+3.27 on, 1.4.11 to 1.4.14 from 3.30 on, 1.4.16 and 1.4.17 from 3.33 on, 1.4.18 and 1.4.19 from 3.47 on, 1.4.20 from 3.50 on). With any other version songs are off. 1.4.14 runs the ToneX One's audio in
 smaller blocks and stutters on high-CPU sounds; 1.4.12 is the one to use until 1.4.16 has been tried on the rig (see [pedal findings](../docs/pedal-findings.md)).
 
 Plays songs. Each song has up to 6 parts, a tempo and 6 buttons (part, effect on/off,
@@ -73,7 +73,12 @@ brings its own back.
   last change. Orange: the setting is too high. Red: the guitar overloads the pedal's input by itself, which only turning down
   before the pedal helps. Until it is set here, the pedal keeps its own; then every pedal that connects gets it. A knob on the
   pedal that is mapped to it changes it here too. It is on the web page as well (the **Input** tile of the sound editor).
-- **Menu**: setlists, songs, volume and EQ, input level, tuner, sounds (copy the pedal's presets here), footswitch
+- **Latency** (from 3.50; **Menu > Latency**, or **More** on the web page): how much sound the pedal works on at a time. **Low
+  Latency** (12 samples) answers quickest; **High Headroom** (48) takes less CPU, so more effects fit, and is about 3 ms later. It
+  needs pedal firmware with both, a test build for now (OpenRig's pull request 176); the page says so when the pedal can't. The
+  sound stops for about 0.1 s while it changes. The choice is kept here, not in the pedal's flash, and set on every pedal that
+  connects. Until you choose, the pedal keeps its own.
+- **Menu**: setlists, songs, volume and EQ, input level, latency, tuner, sounds (copy the pedal's presets here), footswitch
   order, update from a PC.
 - **Edit**: tap a button to change what it does or which sound a part uses.
 
@@ -116,6 +121,12 @@ OpenRig's three ready-made settings. On the curve, drag a band's dot for its fre
 it moves; the thick line shows what it does while you play. The touchscreen has its three main controls: Amount, Level and
 Threshold. From pedal firmware 1.3.73 on each Dynamic EQ in a sound has its own bands. A controller older than 3.49 can't open
 a sound whose bands were changed.
+
+**Wider stereo** (from 3.50, pedal firmware 1.4.18 or later; an older one leaves them out). Under Mod 1: the **Modern** and the
+**Classic Haas Widener** make a mono sound wide with a very short delay on one side, so put them after the amps. The **Stereo
+Expander** changes how wide a sound is that is stereo already, 0 to 300%: put it after stereo delays, reverbs or two amps. A sound
+that is the same left and right only gets a little quieter from it. Under Extended FX: the **Attack Doubler**, a second guitar
+3 to 20 ms behind the first. As many of them as there are free blocks. A controller older than 3.50 can't open a sound with them.
 
 On a wide screen a **Levels** column stays beside the chain. **Audition** plays one amp alone, in the centre, while
 you dial it in; **Both** brings the mixer back, and the sound is saved with the mixer as it was. **Left and right**
@@ -215,7 +226,8 @@ those checks fail with the example one.
 
 - `components/openrig_link`: messages (`orl_codec.c`, plain C), USB link, pedal session. Every send
   goes through `orl_allowed`, which refuses anything that writes the pedal's flash, except
-  the output limiter's two settings (`orl_limiter`), which an installed OpenRig saves.
+  the output limiter's two settings (`orl_limiter`), which an installed OpenRig saves. The latency choice (`orl_mode_set`) only
+  goes out in the form that doesn't save it.
 - `components/board`: screen, touch, footswitches.
 - `components/rig`: songs, tones, tempo and the slot planner (plain C).
 - `main`: the app. `stage.c` plays songs and loads slots, `store.c` keeps the library, `ui.c` draws,

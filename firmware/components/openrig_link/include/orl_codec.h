@@ -23,6 +23,7 @@ enum {                           // replies
     ORL_RX_HELLO   = 0x65,
     ORL_RX_PRESETS = 0x66,
     ORL_RX_PARAMS  = 0x77,       // all of them
+    ORL_RX_MODE = 0x53,          // the answer to 0x6B; to <10> it starts with 10 (orl_parse_mode)
     ORL_RX_SPECTRUM = 0x7A,      // 25 times a second for 3 s after each 0x53 <block> (1.3.54)
 };
 
@@ -50,8 +51,9 @@ size_t orl_unpack7(const uint8_t *in, size_t n, uint8_t *out);
 // reverb extras (Shimmer Plate interval) and each Dynamic EQ block's own bands to it; 1.3.75 is the same
 // to us. 1.3.77 and later give each graphic or parametric EQ block bands of its own (checked: 1.3.81 and
 // 1.3.83). 1.4.0 and later have more effects, and an output level, up to four more settings per block and
-// three switches for each preset, which no other message carries or resets (checked: 1.4.1).
-typedef enum { ORL_FW_UNKNOWN = 0, ORL_FW_60, ORL_FW_68, ORL_FW_73, ORL_FW_81, ORL_FW_141, ORL_FW_142, ORL_FW_145 } orl_fw_t;   // in order: compare with >=
+// three switches for each preset, which no other message carries or resets (checked: 1.4.1). 1.4.18 has the wideners
+// and the Attack Doubler (tone_widens).
+typedef enum { ORL_FW_UNKNOWN = 0, ORL_FW_60, ORL_FW_68, ORL_FW_73, ORL_FW_81, ORL_FW_141, ORL_FW_142, ORL_FW_145, ORL_FW_1418 } orl_fw_t;   // in order: compare with >=
 orl_fw_t orl_fw(const uint8_t fw[3]);
 
 typedef struct {
@@ -150,6 +152,12 @@ bool orl_parse_beat(const uint8_t *m, size_t len);   // the answer to hello: it 
 bool orl_parse_twin(const uint8_t *m, size_t len);   // likewise: a test build of ours that has the Twin Echo
 // The Twin Echo came with 1.4.16. Our test build has it too, and reports 1.4.14 like the official one without it: `says`.
 bool orl_has_twin(const uint8_t fw[3], bool says);
+
+// How many samples the pedal works on at a time (OpenRig's pull request 176; its number, 1.4.20, says nothing: the one
+// released under it doesn't have this). Low Latency: 12, the converters at 192 kHz. High Headroom: 48 at 48 kHz, which
+// takes less CPU and adds about 3 ms. False: this pedal can't choose.
+typedef struct { bool high; uint8_t block; } orl_mode_t;
+bool orl_parse_mode(const uint8_t *m, size_t len, orl_mode_t *out);
 bool orl_parse_ping(const uint8_t *m, size_t len, orl_ping_t *out);
 bool orl_parse_presets(const uint8_t *m, size_t len, orl_presets_t *out);
 

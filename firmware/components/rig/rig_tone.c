@@ -9,7 +9,7 @@ const char *const TONE_DIV_NAME[TONE_DIVS] = { "As set in the sound", "1/4", "Do
 
 static uint8_t tempo_kind(uint8_t cat, uint8_t model)
 {
-    return cat == FX_EXT && (model & 7) == 3 ? TEMPO_KIND_LOFI_DELAY : cat == FX_DELAY ? TEMPO_KIND_DELAY : cat == FX_MOD1 ? TEMPO_KIND_MOD
+    return cat == FX_EXT && (model & 7) == 3 ? TEMPO_KIND_LOFI_DELAY : cat == FX_DELAY ? TEMPO_KIND_DELAY : cat == FX_MOD1 && (model & 7) < 5 ? TEMPO_KIND_MOD
          : cat == FX_MOD2 ? TEMPO_KIND_MOD2 : TEMPO_KIND_NONE;
 }
 
@@ -173,6 +173,22 @@ void tone_fx_fit(orl_state_t *st, bool new_fx)
     memset(st->b + ORL_ST_FXX, 0, ORL_ST_DYNEQ - ORL_ST_FXX);
 }
 
+bool tone_widens(int b, uint8_t model)
+{
+    const uint8_t cat = tone_category(b, model);
+    return (cat == FX_MOD1 && (model & 7) >= 5) || (cat == FX_EXT && (model & 7) == 7);
+}
+
+void tone_wide_fit(orl_state_t *st, bool has)
+{
+    for (int b = 0; b < ORL_BLOCKS && !has; b++) {
+        uint8_t *fx = orl_fx(st, b);
+        if (!tone_widens(b, fx[1])) continue;
+        memcpy(fx, (const uint8_t[]){ 0, FX_EQ << 3, 64, 64, 64, 42 }, 6);
+        st->b[ORL_ST_OUT_VOL + b] = 0;
+    }
+}
+
 void tone_twin_fit(orl_state_t *st, bool twin)
 {
     for (int b = 0; b < ORL_BLOCKS && !twin; b++) {
@@ -296,11 +312,11 @@ bool tone_ok(const orl_state_t *st)
         if (at >= ORL_BLOCKS || fx[0] > 1 || st->b[ORL_ST_LANES + b] > 3) return false;
         seen |= (uint16_t)(1u << at);
         if (cat == 0 ? fx[1] > 16 : fx_model_name(cat, orl_sub(fx[1]))[0] == '?') return false;
-        n[cat]++;
+        n[cat] += !(cat == FX_MOD1 && (fx[1] & 7) >= 5);     // the wideners have memory for every block, as has the Doubler
         rotary += cat == FX_MOD2 && (fx[1] & 7) == 5;
         freeze += cat == FX_FREEZE && (fx[1] & 7) < 2;
         grabber += cat == FX_FREEZE && (fx[1] & 7) == 3;
-        if (cat == FX_EXT && (fx[1] & 7) && ++ext[fx[1] & 7] > 2) return false;             // fx_v16.h: two of each
+        if (cat == FX_EXT && (fx[1] & 7) && (fx[1] & 7) != 7 && ++ext[fx[1] & 7] > 2) return false;             // fx_v16.h: two of each
     }
     return seen == (1u << ORL_BLOCKS) - 1 && n[FX_DELAY] <= 2 && n[FX_REVERB] <= 2 && n[FX_PITCH] <= 2 && n[FX_MOD1] <= 2
         && freeze <= 1 && grabber <= 2 && n[FX_FEEDBACK] <= 1 && n[FX_ACOUSTIC] <= 1 && rotary <= 2;

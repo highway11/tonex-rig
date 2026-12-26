@@ -8,10 +8,10 @@ const AT = {order: 4, fx: 18, lane: 102, split: 116, div: 252};
 const AMP = [3, 4], CAB = [12, 13], LONG_IR = 4096, MAX_IR = 4096;
 const CATS = [1, 2, 3, 13, 4, 5, 8, 6, 7, 9, 10, 15, 11, 12, 14];   // in the order they are offered
 const OWN_CAT = [1, 2, 3, 0, 0, 4, 6, 9, 10, 8, 5, 7, 0, 0];        // what a block is when its model doesn't say
-const LIMIT = {6: 2, 8: 2, 9: 2, 10: 2, 11: 1, 14: 1};
+const LIMIT = {8: 2, 9: 2, 10: 2, 11: 1, 14: 1};
 // How many of an effect the pedal runs in one sound: [how many, which models of the kind count together]
 const limitOf = (cat, m) => cat === 7 && m === 5 ? [2, x => x === 5] : cat === 12 && m < 2 ? [1, x => x < 2] : cat === 12 && m === 3 ? [2, x => x === 3]
-  : cat === 15 ? [m ? 2 : 99, x => x === m] : LIMIT[cat] ? [LIMIT[cat], () => true] : [99, () => true];
+  : cat === 6 && m < 5 ? [2, x => x < 5] : cat === 15 ? [m && m !== 7 ? 2 : 99, x => x === m] : LIMIT[cat] ? [LIMIT[cat], () => true] : [99, () => true];
 const DYNEQ = 15 << 3;                       // the Dynamic EQ: dyneq.js
 const LANES = ['Before the split', 'Path A', 'Path B', 'After the split'];
 const SYNC = ['Set by hand', '1/4', 'Dotted 1/8', '1/8', '1/8 triplet', '1/2', '1/16'];
@@ -80,7 +80,13 @@ const NEW_MEANING = {                        // pedal firmware 1.4.1's effects, 
   '15/4/0': v => (0.4 + v * 9.6 / 127).toFixed(1) + ' s',
   '15/5/1': v => { const n = step(v, 23); return KEYS[n % 12] + (2 + Math.floor(n / 12)); },
   '15/6/1': v => time(2 * 2 ** (v * 7.965784 / 127)),
+  // 1.4.18's: the wideners, the Stereo Expander and the Attack Doubler (tonex_stereo.rs)
+  '15/7/0': v => (3 + v * 17 / 127).toFixed(1) + ' ms', '15/7/1': v => dbs(-12 + v * 18 / 127), '15/7/2': v => v < 64 ? 'Guitar' : 'Block',
+  '6/5/0': v => (2 + 18 * half(v)).toFixed(1) + ' ms', '6/5/2': v => hz(20 + 380 * half(v)), '6/5/3': v => hz(20000 - 18000 * Math.sqrt(half(v))),
+  '6/6/0': v => (20 * half(v)).toFixed(1) + ' ms', '6/6/1': v => ['None', 'Left', 'Right', 'Both'][step(v, 3)],
+  '6/7/0': v => Math.round(v <= 42 ? v * 100 / 42 : v <= 85 ? 100 + (v - 42) * 100 / 43 : 200 + (v - 85) * 100 / 42) + '%',
 };
+const half = v => v <= 64 ? v / 128 : 0.5 + (v - 64) / 126;                  // 64 is the exact middle
 // The rest as OpenRig's own app says it (views/tonex.rs, tonex_comp.rs). rig_ctl.c has the same for the touchscreen
 const dbs = x => Math.abs(x) < 0.05 ? '0.0 dB' : signed(x, 1) + ' dB', gainDb = gain => dbs(20 * Math.log10(gain));
 const twelve = v => dbs((v - 64) * 12 / (v < 64 ? 64 : 63));
@@ -133,7 +139,7 @@ function meaningOf(cat, sub, i, v) {
   if (own) return own(v);
   if (cat === 8) return pitch(sub, i, v);
   if (cat === 9 && i === 0) return Math.round(delayMs(sub, v)) + ' ms';
-  if (cat === 6 && i === 0) return (0.12 + v * (sub === 4 ? 8.5 : 5.5) / 127).toFixed(1) + ' Hz';
+  if (cat === 6 && sub < 5 && i === 0) return (0.12 + v * (sub === 4 ? 8.5 : 5.5) / 127).toFixed(1) + ' Hz';
   if (cat === 7 && i === 0) return (sub === 5 ? 0.8 + v * 7.2 / 127 : 0.15 + v * (sub === 3 || sub === 4 ? 10.5 : 6.5) / 127).toFixed(1) + ' Hz';
   return percent(v);
 }
@@ -184,9 +190,17 @@ function undo() {
   redraw();
 }
 
-function noRoom(b, model) {                  // for one more of these, in block b
+function hasRoom(b, model) {                 // for one more of these, in block b
   const cat = kindIn(model), [most, counts] = limitOf(cat, subOf(model));
-  if (effectBlocks(cat).filter(o => o !== b && counts(subOf(fx(o)[1]))).length < most) return false;
+  return effectBlocks(cat).filter(o => o !== b && counts(subOf(fx(o)[1]))).length < most;
+}
+function firstOf(b, cat) {                   // the first type of a kind; with two choruses in the sound that is a widener
+  const type = EFFECTS[cat][1].findIndex((_, i) => hasRoom(b, typeOf(cat, i)));
+  return typeOf(cat, Math.max(0, type));
+}
+function noRoom(b, model) {
+  if (hasRoom(b, model)) return false;
+  const [most] = limitOf(kindIn(model), subOf(model));
   toast(`The pedal can't run more than ${most} of those in one sound`);
   redraw();
   return true;
@@ -196,7 +210,7 @@ function setType(b, model) {                 // an effect block; `model` with it
   if (noRoom(b, model)) return;
   change(() => {
     fx(b).set([1, model, ...EFFECTS[cat][1][subOf(model)][2].map(p => p[1])]);
-    if (cat !== was || cat === 15) ed.st[AT.div + b] = 0;
+    if (cat !== was || cat === 15 || widens(model)) ed.st[AT.div + b] = 0;
     if (cat !== was) ed.st[AT.vol + b] = 0;
     if (fourTap(b) && !ed.st[AT.div + b]) ed.st[AT.div + b] = 1;       // its taps are notes
     retyped(b, model);
@@ -260,16 +274,16 @@ function typePicker(b) {
   }
   const cat = catOf(b, model), now = typeOf(cat, subOf(model));
   const kinds = select([...ed.amp ? [opt(0, 'Nothing')] : [], ...CATS.filter(c => !ed.amp || TONE_CATS.includes(c)).map(c => opt(c, EFFECTS[c][0]))], cat,
-    v => +v ? setType(b, v << 3) : change(() => blank(ed.st, b)), 'Kind of effect');
+    v => +v ? setType(b, firstOf(b, +v)) : change(() => blank(ed.st, b)), 'Kind of effect');
   const models = select(EFFECTS[cat][1].map((m, i) => [typeOf(cat, i), m[0]])
-    .map(([v, name]) => opt(v, name + (isNew(v) && !has14() ? ' (needs OpenRig 1.6)' : v === TWIN && !hasTwin() ? ' (needs OpenRig 1.6.2)' : ''))),
+    .map(([v, name]) => opt(v, name + (widens(v) ? hasWide() ? '' : ' (needs OpenRig 1.6.3)' : isNew(v) && !has14() ? ' (needs OpenRig 1.6)' : v === TWIN && !hasTwin() ? ' (needs OpenRig 1.6.2)' : ''))),
     now, v => setType(b, +v), 'Type');
   return [h('div', {className: 'row'}, h('div', {className: 'grow'}, kinds), h('div', {className: 'grow'}, models)), ...favRow(b)];
 }
 
 function settings(b) {
   const cat = catOf(b, fx(b)[1]), sync = ed.st[AT.div + b], out = [typePicker(b)].flat();
-  const echo = !isAmp(b) && !isCab(b) && (cat === 9 || isLofi(fx(b)[1])), timed = echo || cat === 6 || cat === 7, s = song(now.song);
+  const echo = !isAmp(b) && !isCab(b) && (cat === 9 || isLofi(fx(b)[1])), timed = echo || (cat === 6 && !widens(fx(b)[1])) || cat === 7, s = song(now.song);
   const bySong = echo && s && s.delay, tapped = fourTap(b);             // a 4-tap's times are in its timeline
   if (isAmp(b) || isCab(b)) out.push(h('div', {className: 'row'}, btn(isAmp(b) ? 'Load a capture (.nam)' : 'Load a cab recording (.wav)', () => loadInto(b))));
   if (isAmp(b) && !ed.amp) out.push(ampRow());

@@ -57,7 +57,7 @@ def reset():                                              # captures: hash, name
             at += 31 + n
     S.update(rev=1, temp=0, tones=tones, lib=json.loads((LIB / "starter.json").read_text(encoding="utf-8")), set=0, pos=0, jam=None,
              part=0, build="aaaaaaaa", restored={}, trial=0, away=0, home="", bad_update=False, captures=captures, edit=None, sent=0, data={},
-             eq=MASTER_FLAT, eq_on=True, late=50, limiter=[0, 117], trim=64, eq_block=10, fits=True, levels=None, asked=0, spectrum=None, spec_block=-1, tempo=None, pedal="1.3.73", twin=False,
+             eq=MASTER_FLAT, eq_on=True, late=50, limiter=[0, 117], trim=64, mode=[-1, -1], eq_block=10, fits=True, levels=None, asked=0, spectrum=None, spec_block=-1, tempo=None, pedal="1.3.73", twin=False,
              volume=64, dyn=None, loud=None, loud_asked=[], loud_n=0, loud_every=None, loud_t=0,
              pfw={"file": None, "auto": False, "state": "idle", "progress": 0, "why": "", "running": "", "installed": True,
                   "loader": False}, pfw_fail=False, restart_cleared=False)
@@ -235,7 +235,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply({**jam, "rev": S["rev"], "set": S["set"], "pos": S["pos"], "song": s["id"] if s else 0,
                     "part": S["part"], "note": "Pedal CPU 81%", "cpu": 81, "temp": S["temp"], "bpm": e["bpm"] if e else own[1] if own else s["bpm"] if s else 0,
                     "tempo": "sound" if e else "set" if own else "song",
-                    "edit": S["edit"]["id"] if S["edit"] and S["edit"]["hear"] else 0, "eq": S["eq"], "eqFits": S["fits"], "eqOn": S["eq_on"], "oneLate": S["late"], "limiter": S["limiter"], "trim": S["trim"], "eqBlock": S["eq_block"] if S["fits"] else -1,
+                    "edit": S["edit"]["id"] if S["edit"] and S["edit"]["hear"] else 0, "eq": S["eq"], "eqFits": S["fits"], "eqOn": S["eq_on"], "oneLate": S["late"], "limiter": S["limiter"], "trim": S["trim"], "mode": S["mode"], "eqBlock": S["eq_block"] if S["fits"] else -1,
                     "pedal": S["pedal"], "twin": S["twin"] or tuple(map(int, (S["pedal"] or "9.9").split("."))) >= (1, 4, 16), "volume": S["volume"]})
 
     def get_meters(self, q, body):                          # strums, unless a test says what
@@ -304,6 +304,13 @@ class Handler(BaseHTTPRequestHandler):
         S["limiter"] = [on, ceiling]
         self.reply({})
 
+    def post_mode(self, q, body):                           # stage_mode_set
+        v = int(q.get("v", -1))
+        if v not in (0, 1):
+            return self.fail(400, "The page sent nonsense")
+        S["mode"] = [v, v if S["mode"][1] >= 0 else -1]
+        self.reply({})
+
     def post_trim(self, q, body):                           # stage_trim_set
         v = int(q.get("v", -1))
         if not 0 <= v <= 127:
@@ -345,9 +352,9 @@ class Handler(BaseHTTPRequestHandler):
     def playable(e):                                        # sound_from in stage.c
         st, a = bytes.fromhex(e["st"]), e["a"]
         fx = [((m >> 3 & 15) or OWN_CAT[b], m & 7) for b, m in enumerate(st[19:19 + 84:6]) if OWN_CAT[b]]
-        cats = [c for c, _ in fx]
+        cats = [c for c, m in fx if not (c == 6 and m > 4)]                       # the wideners have no limit
         return len(st) in (275, 695, 767, 1151) and len(a) == 4 and a[0] and max(st) < 128 and sorted(st[4:18]) == list(range(14)) \
-            and all(cats.count(c) <= 2 for c in (6, 8, 9, 10)) and all(fx.count(x) <= 2 for x in fx if x[0] == 15 and x[1]) \
+            and all(cats.count(c) <= 2 for c in (6, 8, 9, 10)) and all(fx.count(x) <= 2 for x in fx if x[0] == 15 and x[1] not in (0, 7)) \
             and all(not h or h in S["captures"] for h in a) \
             and all(not h or (S["captures"][h][2] == 7484) == (k < 2) for k, h in enumerate(a)) \
             and not (a[2] and S["captures"][a[2]][2] == 4096 and a[3])

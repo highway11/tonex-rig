@@ -134,6 +134,26 @@ int main(void)
         }
     }
 
+    // The audio mode: asked for, or set with the 0 at the end that keeps it out of the flash; nothing else
+    for (int a = 0; a < 128; a++) {
+        CHECK(OK(ORL_READ, 1, 0x6B, 10, (uint8_t)a) == (a == 0));
+        CHECK(OK(ORL_LIVE, 1, 0x6B, 10, 1, (uint8_t)a, 0) == (a < 2) && !OK(ORL_READ, 1, 0x6B, 10, 1, (uint8_t)a, 0));
+        CHECK(OK(ORL_SLOT, 1, 0x6B, 10, 1, 1, (uint8_t)a) == (a == 0) && !OK(ORL_SLOT, 1, 0x6B, 10, 1, (uint8_t)a));
+        CHECK(OK(ORL_SLOT, 1, 0x6B, 10, (uint8_t)a, 1, 0) == (a == 1) && !OK(ORL_SLOT, 1, 0x6B, 10, 1, 1, 0, (uint8_t)a));
+    }
+    {
+        uint8_t m[] = { 0xF0, 0x7D, 0x4E, 0x32, 0x53, 10, 1, 48, 1, 16, 1, 3, 0x7F, 0xF7 };
+        orl_mode_t o = { 0 };
+        CHECK(orl_parse_mode(m, sizeof(m), &o) && o.high && o.block == 48);
+        CHECK(!orl_parse_mode(m, sizeof(m) - 1, &o));
+        m[11] = 1;
+        CHECK(!orl_parse_mode(m, sizeof(m), &o));                 // built for one of the two only
+        m[11] = 3, m[6] = 0, m[7] = 12;
+        CHECK(orl_parse_mode(m, sizeof(m), &o) && !o.high && o.block == 12);
+        m[5] = 7;
+        CHECK(!orl_parse_mode(m, sizeof(m), &o));                 // a preset's settings
+    }
+
     uint8_t bad[] = { 0xF0, 0x7D, 0x4E, 0x32, 0x27, 0x83, 0xF7 };
     CHECK(!orl_allowed(bad, sizeof(bad), ORL_SLOT, 1));
 
@@ -189,7 +209,8 @@ int main(void)
     CHECK(orl_fw((uint8_t[]){ 1, 4, 9 }) == ORL_FW_145 && orl_fw((uint8_t[]){ 1, 4, 7 }) == ORL_FW_145);
     CHECK(orl_fw((uint8_t[]){ 1, 4, 6 }) == ORL_FW_UNKNOWN && orl_fw((uint8_t[]){ 1, 4, 10 }) == ORL_FW_UNKNOWN);
     CHECK(orl_fw((uint8_t[]){ 1, 4, 11 }) == ORL_FW_145 && orl_fw((uint8_t[]){ 1, 4, 14 }) == ORL_FW_145 && orl_fw((uint8_t[]){ 1, 4, 13 }) == ORL_FW_UNKNOWN);
-    CHECK(orl_fw((uint8_t[]){ 1, 4, 16 }) == ORL_FW_145 && orl_fw((uint8_t[]){ 1, 4, 17 }) == ORL_FW_145 && orl_fw((uint8_t[]){ 1, 4, 15 }) == ORL_FW_UNKNOWN && orl_fw((uint8_t[]){ 1, 4, 18 }) == ORL_FW_145 && orl_fw((uint8_t[]){ 1, 4, 19 }) == ORL_FW_145 && orl_fw((uint8_t[]){ 1, 4, 20 }) == ORL_FW_UNKNOWN);
+    CHECK(orl_fw((uint8_t[]){ 1, 4, 16 }) == ORL_FW_145 && orl_fw((uint8_t[]){ 1, 4, 17 }) == ORL_FW_145 && orl_fw((uint8_t[]){ 1, 4, 15 }) == ORL_FW_UNKNOWN);
+    for (uint8_t v = 18; v <= 21; v++) CHECK(orl_fw((uint8_t[]){ 1, 4, v }) == (v <= 20 ? ORL_FW_1418 : ORL_FW_UNKNOWN));
 
     // 1.3.77: one EQ block's bands, live or to a silent slot; only an effect block's
     for (int a = 0; a < 128; a++) {

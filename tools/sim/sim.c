@@ -135,9 +135,11 @@ static bool s_fw73;                      // the pedal runs 1.3.73 or later
 static bool s_fw81;                      // the pedal runs 1.3.81 or later
 static bool s_fw141;                     // the pedal runs 1.4.1
 static bool s_fw145;                     // 1.4.5 ("beat"): the Level Trigger after those settings, and the louder taps
-static bool s_beat_fw;                   // with the beat clock ("beat", or "fw1419")
+static bool s_beat_fw;                   // with the beat clock ("beat", "fw1419", "fw1420")
 static bool s_fw1419;                     // 1.4.19 (OpenRig v1.6.3-rc.4): another kind of effect in a block takes the block's output level too
 static int64_t s_fw_one_at;
+static bool s_fw1420, s_high;            // our 1.4.20: it can choose its audio mode (OpenRig's pull request 176), and which it has
+static int s_mode_msgs, s_mode_busy;     // set how often; how many times more it refuses
 static int s_fw_bpm = 1200, s_fw_one;    // its tempo; how often beat one was set, -1 = forgotten
 static uint8_t s_live_v16[73 + ORL_TRIGGER];
 static uint8_t s_live_eq[14][32];        // 1.3.81: the bands of each block, as they play
@@ -242,9 +244,10 @@ static void plug(void)                   // power on: RAM is what flash holds
     static uint32_t epoch;
     s_status.epoch = ++epoch;
     s_status.link = ORL_READY;
-    s_status.ping.fw[0] = 1, s_status.ping.fw[1] = s_fw141 ? 4 : 3, s_status.ping.fw[2] = s_fw1419 ? 19 : s_fw145 ? 5 : s_fw141 ? 1 : s_fw81 ? 81 : s_fw73 ? 73 : s_fw68 ? 68 : 60;
+    s_status.ping.fw[0] = 1, s_status.ping.fw[1] = s_fw141 ? 4 : 3, s_status.ping.fw[2] = s_fw1420 ? 20 : s_fw1419 ? 19 : s_fw145 ? 5 : s_fw141 ? 1 : s_fw81 ? 81 : s_fw73 ? 73 : s_fw68 ? 68 : 60;
     s_status.beat = s_beat_fw;
     s_fw_bpm = 1200, s_fw_one = -1;
+    s_high = false;                      // started again, it has forgotten
     s_status.ping.cpu = 81;
     s_status.ping.temp = s_fw81 ? 48 : 0;
     s_status.params = (orl_params_t){ .known = true, .volume = 80, .one_volume = true, .has_trim = true, .trim = 64, .has_limiter = true, .ceiling = 117 };
@@ -282,6 +285,17 @@ static size_t pedal(uint8_t cmd, const uint8_t *p, size_t n, uint8_t *r)
     switch (cmd) {
     case 0x6B: {                         // handle_v16_sysex
         if (!s_fw141) { CHECK(0, "1.4.0's settings sent to older firmware"); return 0; }
+        if (p[0] == 10) {                // its audio mode
+            const bool set = p[1] == 1;
+            CHECK(s_fw1419, "asked for its audio mode");
+            CHECK(!set || (s_fw1420 && n == 4 && !p[3]), "never kept in the pedal's flash");
+            s_mode_msgs += set;
+            if (!s_fw1420 || (set && s_mode_busy > 0)) { s_mode_busy -= set; r[4] = 0x5F; r[k++] = cmd; r[k++] = s_fw1420 ? 4 : 2; break; }
+            if (set) s_high = p[2];
+            memcpy(r + 4, (uint8_t[]){ 0x53, 10, s_high, s_high ? 48 : 12, s_high ? 1 : 4, s_high ? 16 : 48, s_high, 3, 0x7F }, 9);
+            k = 13;
+            break;
+        }
         const uint8_t to = p[n == 2 ? 1 : 2];
         uint8_t *v = to == 0x7F ? s_live_v16 : s_ram[to].v16;
         r[4] = 0x53; r[k++] = p[0]; r[k++] = to;
@@ -528,6 +542,7 @@ esp_err_t orl_request(orl_level_t lv, uint8_t cmd, const uint8_t *p, size_t n, u
 {
     size_t k = 0;
     esp_err_t e = talk(lv, cmd, p, n, r, &k);
+    if (e == ESP_OK && k && r[4] == 0x5F && r[5] == cmd) e = ESP_ERR_INVALID_RESPONSE;
     if (e == ESP_OK) CHECK(r[4] == ack && (at < 0 || r[at] == match), "reply %02x to %02x", r[4], cmd);
     if (len) *len = k;
     return e;
@@ -654,7 +669,7 @@ static void shot(const char *name)
 {
     run(120);
     char p[64];
-    sprintf(p, "shots/%s%s.ppm", s_fw1419 ? "fw1419_" : s_beat_fw ? "beat_" : s_fw141 ? "fw141_" : s_fw81 ? "fw81_" : s_fw73 ? "fw73_" : s_fw68 ? "fw68_" : "", name);
+    sprintf(p, "shots/%s%s.ppm", s_fw1420 ? "fw1420_" : s_fw1419 ? "fw1419_" : s_beat_fw ? "beat_" : s_fw141 ? "fw141_" : s_fw81 ? "fw81_" : s_fw73 ? "fw73_" : s_fw68 ? "fw68_" : "", name);
     FILE *f = fopen(p, "wb");
     fprintf(f, "P6 %d %d 255\n", LCD_W, LCD_H);
     for (int i = 0; i < LCD_W * LCD_H; i++) {
@@ -672,6 +687,14 @@ static lv_obj_t *find_text(lv_obj_t *o, const char *text)          // the topmos
         if (f) return f;
     }
     return lv_obj_check_type(o, &lv_label_class) && strstr(lv_label_get_text(o), text) ? o : NULL;
+}
+static bool heading(lv_obj_t *o, const char *text)       // in a list, and all of it fits on its line
+{
+    for (int i = (int)lv_obj_get_child_cnt(o) - 1; i >= 0; i--) if (heading(lv_obj_get_child(o, i), text)) return true;
+    if (!lv_obj_check_type(o, &lv_list_text_class) || !strstr(lv_label_get_text(o), text)) return false;
+    lv_point_t size;
+    lv_txt_get_size(&size, lv_label_get_text(o), lv_obj_get_style_text_font(o, 0), 0, 0, LV_COORD_MAX, 0);
+    return size.x <= lv_obj_get_content_width(o);
 }
 static void tap_on(const char *text)
 {
@@ -780,6 +803,7 @@ static void check_sound(const char *where)
             song_buttons(s, bt);
             for (int k = 0; k < 6; k++) if (bt[k].type == BTN_TOGGLE || bt[k].type == BTN_HOLD) keep |= 1 << bt[k].arg;
             tone_fx_fit(&want, s_fw141);
+            tone_wide_fit(&want, s_fw1419);
             tone_twin_fit(&want, s_fw1419);
     tone_taps_fit(&want, s_fw145);
             tone_eq_fit(&want, eq_own());
@@ -857,6 +881,7 @@ static orl_state_t played(const tone_t *t)      // the sound being edited, as th
     song_buttons(s, bt);
     for (int k = 0; k < 6; k++) if (bt[k].type == BTN_TOGGLE || bt[k].type == BTN_HOLD) keep |= 1 << bt[k].arg;
     tone_fx_fit(&want, s_fw141);
+    tone_wide_fit(&want, s_fw1419);
     tone_twin_fit(&want, false);
     tone_taps_fit(&want, s_fw145);
     tone_eq_fit(&want, eq_own());
@@ -1057,6 +1082,30 @@ static void own_dyneqs(void)
     CHECK(stat(path, &f) == 0 && f.st_size == file_size(&old), "in the oldest form (%ld)", (long)f.st_size);
     stage_edit_end(); run(1500);
     check_sound("without Dynamic EQs");
+}
+
+// The wideners, the Stereo Expander and the Attack Doubler: 1.4.18's. Off on an older pedal
+static void wideners(void)
+{
+    printf("== the wideners\n");
+    const song_t *s = stage_song();
+    const tone_t *lt = lib_tone(s->part[0].tone);
+    if (!lt) lt = lib_tone(lib.role[s->part[0].role]);
+    tone_t t = *lt;
+    static const struct { uint8_t b, fx[6]; } PUT[] = { { 2, { 1, FX_MOD1 << 3, 30, 52, 48, 24 } }, { 8, { 1, FX_MOD1 << 3 | 5, 127, 64, 64, 64 } },
+        { 9, { 1, FX_EXT << 3 | 7, 22, 94, 0, 0 } }, { 11, { 1, FX_MOD1 << 3 | 7, 85, 0, 0, 0 } } };
+    for (int k = 0; k < 4; k++) memcpy(orl_fx(&t.st, PUT[k].b), PUT[k].fx, 6);
+    t.st.b[ORL_ST_TEMPO_DIV + 2] = t.st.b[ORL_ST_TEMPO_DIV + 11] = 3;              // the Expander has no speed to follow it
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "wideners"); run(1500);
+    check_edit("wideners", &t);
+    for (int k = 1; k < 4; k++) {
+        const uint8_t *now = orl_fx(&s_live, PUT[k].b);
+        if (s_fw1419) CHECK(!memcmp(now, PUT[k].fx, 6) && !s_live.b[ORL_ST_TEMPO_DIV + PUT[k].b], "block %d plays it as set", PUT[k].b);
+        else CHECK(!now[0] && !tone_widens(PUT[k].b, now[1]), "block %d is off", PUT[k].b);
+    }
+    CHECK(orl_fx(&s_live, 2)[1] == FX_MOD1 << 3 && orl_fx(&s_live, 2)[2] != 30, "the chorus beside them follows the tempo");
+    stage_edit_end(); run(1500);
+    check_sound("after the wideners");
 }
 
 // Pedal firmware 1.4.1's effects and settings. An older one plays the sound without them, and never hears of them.
@@ -1307,6 +1356,48 @@ static void limiter(bool second)
     plug(); run(4000);
     CHECK(p->limiter && p->ceiling == 97 && s_lim_msgs == 4, "again after a reconnect: %d %d, %d", p->limiter, p->ceiling, s_lim_msgs);
     check_sound("after the limiter");
+}
+
+// The pedal's audio mode: its own until chosen here, then ours on every pedal that connects and can
+static void latency(bool second)
+{
+    printf("== latency\n");
+    if (second) {
+        CHECK(!s_mode_msgs && now_says("\"mode\":[1,-1]"), "kept over a restart, and nothing sent to a pedal without it: %d", s_mode_msgs);
+        return;
+    }
+    CHECK(!s_mode_msgs && now_says(s_fw1420 ? "\"mode\":[-1,0]" : "\"mode\":[-1,-1]"), "the pedal's own, not touched: %d", s_mode_msgs);
+    tap_on("Menu"); tap_on("Latency"); run(100);
+    shot("18g_latency");
+    if (!s_fw1420) {
+        CHECK(heading(ui_open(), "works one way only") && heading(ui_open(), "The web page can") && !find_text(ui_open(), "High Headroom"), "nothing to choose");
+        tap_on("Close"); run(100);
+        return;
+    }
+    CHECK(heading(ui_open(), "The quickest") && heading(ui_open(), "Less CPU") && heading(ui_open(), "For every sound"), "what they are");
+    s_mode_busy = 1;                                     // it is changing to another preset
+    tap_on("High Headroom"); run(300);
+    CHECK(!s_high && s_mode_msgs == 1 && now_says("\"mode\":[1,0]"), "not at once: %d", s_mode_msgs);
+    run(600);
+    CHECK(s_high && s_mode_msgs == 2 && now_says("\"mode\":[1,1]"), "but then: %d", s_mode_msgs);
+    shot("18h_latency_high");
+    stage_mode_set(true); run(4000);
+    uint8_t kept = 0;
+    CHECK(nvs_get_blob(1, "mode", &kept, &(size_t){ 1 }) == ESP_OK && kept == 1, "saved: %d", kept);
+    CHECK(s_mode_msgs == 2, "sent once: %d", s_mode_msgs);
+    tap_on("Close"); run(100);
+    unplug(); run(500);
+    CHECK(now_says("\"mode\":[1,-1]"), "known without a pedal");
+    plug(); run(4000);
+    CHECK(s_high && s_mode_msgs == 3, "again after a reconnect: %d", s_mode_msgs);
+    check_sound("after the reconnect");
+    s_mode_busy = 100;                                   // never
+    stage_mode_set(false); run(6500);
+    CHECK(s_high && s_mode_msgs == 13 && now_says("\"mode\":[0,1]") && now_says("didn't change its latency"), "it gives up and says so: %d", s_mode_msgs);
+    s_mode_busy = 0;
+    stage_mode_set(false); run(300);
+    CHECK(!s_high && s_mode_msgs == 14 && now_says("\"mode\":[0,0]"), "back: %d", s_mode_msgs);
+    check_sound("after the latency");
 }
 
 // The guitar's level into every sound: the pedal's own until set here, then ours on every pedal that connects
@@ -1927,7 +2018,8 @@ static void jam_touch(void)              // boards, favourites and amps changed 
     }
     jam_tap(2); run(300);
     static const struct { uint8_t cat, type; const char *shot; } LOOK[] = { { FX_DELAY, 8, "17s_twin" }, { FX_DELAY, 6, "17t_taps" }, { FX_EQ, 5, "17u_graphic" },
-        { FX_EQ, 6, "17v_param" }, { FX_PITCH, 6, "17w_harmony" }, { FX_REVERB, 7, "17x_shimmer" }, { FX_FREEZE, 3, "17y_grab" } };
+        { FX_EQ, 6, "17v_param" }, { FX_PITCH, 6, "17w_harmony" }, { FX_REVERB, 7, "17x_shimmer" }, { FX_FREEZE, 3, "17y_grab" },
+        { FX_MOD1, 5, "17z_modern" }, { FX_MOD1, 6, "17za_haas" }, { FX_MOD1, 7, "17zb_expander" }, { FX_EXT, 7, "17zc_doubler" } };
     for (size_t i = 0; i < sizeof(LOOK) / sizeof(LOOK[0]); i++) {     // the ones with the most
         CHECK(fav_start(&f, LOOK[i].cat, LOOK[i].type) && stage_fav_add(&f) == ESP_OK, "%s", LOOK[i].shot);
         stage_lock();
@@ -2780,14 +2872,15 @@ int main(int argc, char **argv)
 {
     s_part_only = argc > 2 ? argv[2] : "";
     const bool second = argc > 1 && !strcmp(argv[1], "again");
-    s_fw1419 = argc > 1 && !strcmp(argv[1], "fw1419");
+    s_fw1420 = argc > 1 && !strcmp(argv[1], "fw1420");
+    s_fw1419 = s_fw1420 || (argc > 1 && !strcmp(argv[1], "fw1419"));
     s_beat_fw = s_fw1419 || (argc > 1 && !strcmp(argv[1], "beat"));
     s_fw145 = s_beat_fw;
     s_fw141 = s_fw145 || (argc > 1 && !strcmp(argv[1], "fw141"));
     s_fw81 = s_fw141 || (argc > 1 && !strcmp(argv[1], "fw81"));
     s_fw73 = s_fw81 || (argc > 1 && !strcmp(argv[1], "fw73"));
     s_fw68 = s_fw73 || (argc > 1 && !strcmp(argv[1], "fw68"));
-    if (s_fw68) printf("== pedal firmware %s%d\n", s_fw141 ? "1.4." : "1.3.", s_fw1419 ? 19 : s_fw145 ? 5 : s_fw141 ? 1 : s_fw81 ? 81 : s_fw73 ? 73 : 68);
+    if (s_fw68) printf("== pedal firmware %s%d\n", s_fw141 ? "1.4." : "1.3.", s_fw1420 ? 20 : s_fw1419 ? 19 : s_fw145 ? 5 : s_fw141 ? 1 : s_fw81 ? 81 : s_fw73 ? 73 : 68);
     setvbuf(stdout, NULL, _IONBF, 0);
     timeBeginPeriod(1);                  // else a Sleep(1) can take 15 ms, and the pedal seven times as long as it does
     s_pm = CreateSemaphoreA(0, 1, 1, 0);
@@ -2798,6 +2891,7 @@ int main(int argc, char **argv)
     CHECK(!foot_learning() && foot_number(7) == 7, "learning");
     if (second) nvs_set_blob(1, "limiter", (uint8_t[]){ 1, 97 }, 2);       // what an earlier run saved
     if (second) nvs_set_blob(1, "trim", (uint8_t[]){ 77 }, 1);
+    if (second) nvs_set_blob(1, "mode", (uint8_t[]){ 1 }, 1);
     if (second) nvs_set_blob(1, "jam", (uint16_t[]){ 1, 7, 0 }, 6);
     CHECK(store_start() == ESP_OK && stage_start() == ESP_OK, "start");
 
@@ -2891,6 +2985,7 @@ int main(int argc, char **argv)
     }
     if (only("input")) {
         input_level(false);
+        latency(false);
         return finish();
     }
     if (only("sounds")) {
@@ -2902,6 +2997,7 @@ int main(int argc, char **argv)
         own_tempos();
         pedals_in_a_sound();
         new_effects();
+        wideners();
         return finish();
     }
     if (only("songs")) {
@@ -3190,7 +3286,7 @@ int main(int argc, char **argv)
         beat_clock();
         cut_tails();
         limiter(second);
-        if (second) input_level(true);
+        if (second) input_level(true), latency(true);
         stage_goto(set, pos); run(3000);
     }
 

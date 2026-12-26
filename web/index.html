@@ -323,12 +323,14 @@ const typing = () => main.contains(document.activeElement) && document.activeEle
 async function poll() {
   if (key && lib && !document.hidden && !paused) {
     try {
-      const at = () => [now.song, now.part, now.jam?.board].join('/'), was = at(), n = masterEdits, l = lateEdits, m = limEdits, k = trimEdits, got = await api('GET', 'now');
+      const at = () => [now.song, now.part, now.jam?.board].join('/'), was = at(), n = masterEdits, l = lateEdits, m = limEdits, k = trimEdits, o = modeEdits, got = await api('GET', 'now');
       if (l !== lateEdits || lateBusy) got.oneLate = now.oneLate;          // asked before our last change
       if (m !== limEdits || limBusy) got.limiter = now.limiter;
       if (k !== trimEdits || trimBusy) got.trim = now.trim;
+      if (o !== modeEdits || modeBusy) got.mode = now.mode;
       now = n === masterEdits ? got : {...got, eq: now.eq};
       showLate();
+      showMode();
       if (now.rev !== rev && !unsaved && !saving && !typing() && !paused) { await load(); if (!editing()) redraw(); else if (desk()) fillSide(); }
       else if (was !== at()) mark();
       showNow();
@@ -769,6 +771,43 @@ async function joinHome(name, pass) {
 
 const PEDAL_STEP = {restarting: 'Restarting the pedal into its loader...', loading: 'Loading the test firmware into the pedal...',
   starting: 'Starting it...'};
+// ---- the pedal's audio mode, how many samples it works on at a time. `now.mode`: [ours, the pedal's], each 0 = Low Latency,
+// 1 = High Headroom; -1 = not chosen here, or no pedal that can choose.
+
+let modeEdits = 0, modeBusy = false, modeShown = '';
+async function setMode(v) {
+  now.mode = [v, now.mode[1]];
+  modeEdits++;
+  showMode();
+  if (modeBusy) return;
+  modeBusy = true;
+  await attempt(async () => { for (let sent; sent !== now.mode[0];) await api('POST', 'mode?v=' + (sent = now.mode[0])); });
+  modeBusy = false;
+  modeEdits++;
+}
+function modeRows() {
+  const [ours, is] = now.mode || [-1, -1];
+  if (is < 0) return [h('p', {}, now.pedal ? `The pedal's firmware, ${now.pedal}, works one way only. For now it takes a test firmware that has both: see below.` : 'Connect the pedal to choose.')];
+  const mode = (v, name, hover) => h('button', {type: 'button', 'aria-pressed': String(v === (ours < 0 ? is : ours)), title: hover, onclick: () => setMode(v)}, name);
+  return [h('div', {className: 'row wrap seg', role: 'group', 'aria-label': 'Latency'}, mode(0, 'Low Latency', '12 samples at a time'), mode(1, 'High Headroom', '48 samples at a time')),
+    h('p', {}, 'For every sound. Low Latency answers your playing quickest and suits sounds with few effects. High Headroom takes less of the pedal\'s CPU, so there is room for more effects, '
+      + 'and the sound comes about 3 ms later. The pedal is silent for a moment while it changes. The controller keeps your choice and sets it each time the pedal connects.'),
+    now.cpu > 0 && h('p', {}, `The sound playing now takes ${now.cpu}% CPU.`)].filter(Boolean);
+}
+function showMode() {
+  const box = $('#mode'), seen = JSON.stringify([now.mode, now.cpu, now.pedal]);
+  if (!box || (seen === modeShown && box.firstChild)) return;
+  modeShown = seen;
+  const back = box.contains(document.activeElement) && document.activeElement.textContent;
+  box.replaceChildren(...modeRows());
+  if (back) [...box.querySelectorAll('button')].find(b => b.textContent === back)?.focus();
+}
+function modeBox() {
+  modeShown = '';
+  setTimeout(showMode);
+  return h('div', {id: 'mode'});
+}
+
 function pedalBox() {
   const box = h('div', {}, h('p', {}, 'Loading...'));
   let watching = false;
@@ -854,6 +893,7 @@ function moreContent(i) {
       if (await attempt(() => api('DELETE', 'restart'))) e.target.parentNode.remove();
     }, '', 'Clear the last unexpected restart')),
     btn('Choose an update (tonex_rig.bin)', () => ask('.bin', f => update(f, i))),
+    h('h2', {}, 'Latency'), modeBox(),
     h('h2', {}, 'Pedal test firmware'), pedalBox(),
     h('h2', {}, 'Home WiFi'),
     h('p', {}, i.hotspot ? 'This is the controller\'s own WiFi. Give it your home WiFi to reach it from there.' : `On "${i.network}", address ${i.ip}.`),

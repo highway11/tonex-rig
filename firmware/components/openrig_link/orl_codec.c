@@ -72,7 +72,10 @@ bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint32_t sound
     if (cmd == 0x36) return n == 2 && p[0] == 5;     // the other sub-commands write flash
     // 1.4.0's settings: <what> <0 ask, 1 set> <slot or 0x7F> <values>, or <7> <slot> to ask for all of a preset's.
     // Only these sets: 5 and 6, the pedal's footswitch, are written to flash at once.
-    if (cmd == 0x6B && n == 2) return p[0] == 7 && (p[1] < ORL_SLOTS || p[1] == 0x7F);
+    // The audio mode (orl_parse_mode): <10> <0> asks, <10> <1> <mode> <0> sets it until the pedal is switched off. A 1 at
+    // the end, or nothing there, would write it to flash.
+    if (cmd == 0x6B && n == 2) return (p[0] == 7 && (p[1] < ORL_SLOTS || p[1] == 0x7F)) || (p[0] == 10 && p[1] == 0);
+    if (cmd == 0x6B && p[0] == 10) return level >= ORL_LIVE && n == 4 && p[1] == 1 && p[2] <= 1 && p[3] == 0;
     const bool fxx = cmd == 0x6B && n > 3 && p[1] == 1
         && ((p[0] == 1 && n == 5) || (p[0] == 2 && n == 4 + ORL_BLOCKS && p[3] == 0x7F) ||
             (p[0] == 3 && n == 8 && p[3] < ORL_BLOCKS) || (p[0] == 4 && n == 4) || (p[0] == 8 && n == 3 + ORL_TRIGGER));
@@ -141,7 +144,8 @@ bool orl_allowed(const uint8_t *m, size_t len, orl_level_t level, uint32_t sound
 orl_fw_t orl_fw(const uint8_t fw[3])
 {
     if (fw[0] == 1 && fw[1] == 4) {
-        return fw[2] == 1 ? ORL_FW_141 : fw[2] == 2 ? ORL_FW_142 : fw[2] == 4 || fw[2] == 5 || (fw[2] >= 7 && fw[2] <= 9) || fw[2] == 11 || fw[2] == 12 || fw[2] == 14 || (fw[2] >= 16 && fw[2] <= 19) ? ORL_FW_145 : ORL_FW_UNKNOWN;
+        return fw[2] == 1 ? ORL_FW_141 : fw[2] == 2 ? ORL_FW_142 : fw[2] == 4 || fw[2] == 5 || (fw[2] >= 7 && fw[2] <= 9) || fw[2] == 11 || fw[2] == 12 || fw[2] == 14 || fw[2] == 16 || fw[2] == 17 ? ORL_FW_145
+             : fw[2] >= 18 && fw[2] <= 20 ? ORL_FW_1418 : ORL_FW_UNKNOWN;
     }
     if (fw[0] != 1 || fw[1] != 3) return ORL_FW_UNKNOWN;
     switch (fw[2]) {
@@ -188,6 +192,13 @@ bool orl_has_twin(const uint8_t fw[3], bool says)
 {
     if (fw[0] != 1 || fw[1] != 4) return fw[0] > 1 || (fw[0] == 1 && fw[1] > 4);
     return fw[2] >= 16 || (fw[2] == 14 && says);
+}
+
+bool orl_parse_mode(const uint8_t *m, size_t len, orl_mode_t *out)
+{
+    if (len < 14 || m[4] != ORL_RX_MODE || m[5] != 10 || m[6] > 1 || (m[11] & 3) != 3) return false;
+    *out = (orl_mode_t){ .high = m[6], .block = m[7] };
+    return true;
 }
 
 bool orl_parse_presets(const uint8_t *m, size_t len, orl_presets_t *out)

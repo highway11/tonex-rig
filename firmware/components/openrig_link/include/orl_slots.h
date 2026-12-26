@@ -23,3 +23,8 @@ typedef struct {
 esp_err_t orl_slot_write(uint8_t slot, const orl_slot_write_t *w);
 
 esp_err_t orl_autosave_on(bool *on);
+
+// The audio mode (orl_mode_t) as it is now; orl_mode_set changes it until the pedal is switched off, silent for about
+// 0.1 s. ESP_ERR_INVALID_RESPONSE: the pedal can't choose, or for orl_mode_set, not at this moment: try again.
+esp_err_t orl_mode_get(orl_mode_t *out);
+esp_err_t orl_mode_set(bool high, orl_mode_t *out);

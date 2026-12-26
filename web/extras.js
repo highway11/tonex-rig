@@ -52,6 +52,8 @@ function tidyEqs(old) {
 
 const LOG_MIX = 1, UNITY = 2;                // bits of the sound's switches
 const has14 = () => pedalAtLeast(1, 4, 1), hasTwin = () => now.twin !== false;
+// The two wideners, the Stereo Expander and the Attack Doubler (tone_widens): since 1.4.18
+const widens = model => (kindIn(model) === 6 && subOf(model) > 4) || (kindIn(model) === 15 && subOf(model) === 7), hasWide = () => pedalAtLeast(1, 4, 18);
 const isNew = model => { const cat = model >> 3, m = model & 7; return (cat === 7 && m > 5) || (cat === 12 && m > 1) || (cat === 13 && m > 2) || (cat === 15 && m > 0); };
 const isLofi = model => (model >> 3 & 15) === 15 && (model & 7) === 3;
 // An effect's settings beyond its four knobs: [name, what 0 stands for, how to show it or the choices, hover]. A row of
@@ -87,7 +89,7 @@ const FURTHER = {
   '15/5': [['Chord', 0, ['Fifths', 'Major', 'Minor', 'Sus4', 'Octaves', 'Whole tones'], 'What the strings are tuned to, from the root note']],
   '15/6': [['Loop', 0, ['Warm tape', 'Inverted, hollow', 'Resonant chaos'], 'What the sound goes through on each pass']],
 };
-const HARMONIZER = 8 << 3 | 6;
+const HARMONIZER = 8 << 3 | 6, EXPANDER = 6 << 3 | 7;
 function further(b, model) {
   if (isAmp(b) || isCab(b)) return [];
   const cat = catOf(b, model);
@@ -131,7 +133,10 @@ function furtherRows(b) {
     rows.push(from1(row));
   }
   if (twin && !hasTwin()) rows.unshift(h('p', {className: 'warn'}, `The pedal has firmware ${now.pedal}, which has no Twin Echo: it plays this as a Modulated Delay until it gets 1.4.16 or later (OpenRig 1.6.2).`));
-  if (!ok && fresh) rows.unshift(h('p', {className: 'warn'}, `The pedal has firmware ${now.pedal}: it leaves this effect out until it gets 1.4.1 or later (OpenRig 1.6).`));
+  if (model === EXPANDER) rows.push(h('p', {}, 'It widens the stereo that is there already: put it after a stereo delay, reverb or chorus, or after two amps. A sound that is the same left and right only gets a little quieter.'));
+  else if (cat === 6 && m > 4) rows.push(h('p', {}, 'It makes a mono sound wide with a very short delay on one side. Put it after the amps: they take left and right together.'));
+  if (widens(model) && !hasWide()) rows.unshift(h('p', {className: 'warn'}, `The pedal has firmware ${now.pedal}: it leaves this effect out until it gets 1.4.18 or later (OpenRig 1.6.3).`));
+  else if (!ok && fresh) rows.unshift(h('p', {className: 'warn'}, `The pedal has firmware ${now.pedal}: it leaves this effect out until it gets 1.4.1 or later (OpenRig 1.6).`));
   if (lost.length) rows.push(h('p', {className: 'warn'}, `The pedal has firmware ${now.pedal}: until it gets 1.4.1 or later (OpenRig 1.6) it plays this without ${lost.join(', ')}.`));
   if (lost4.length) rows.push(h('p', {className: 'warn'}, `The pedal has firmware ${now.pedal}: until it gets 1.4.4 or later it plays this without ${lost4.join(', ')}.`));
   return rows.filter(Boolean);

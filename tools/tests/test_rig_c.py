@@ -2,6 +2,7 @@
 
 tools/probe/.venv/Scripts/python.exe -m pytest tools/tests
 """
+import itertools
 import ctypes as ct
 import json
 import random
@@ -926,7 +927,7 @@ def test_settings_of_the_preset_playing(lib, presets):
 def test_firmware_versions(lib):
     fw = lambda *v: lib.orl_fw(bytes(v))
     assert fw(1, 3, 60) == 1 and fw(1, 3, 68) == 2 and fw(1, 3, 73) == fw(1, 3, 75) == 3 and fw(1, 3, 81) == fw(1, 3, 83) == 4
-    assert fw(1, 4, 1) == 5 and fw(1, 4, 2) == 6 and fw(1, 4, 4) == fw(1, 4, 5) == fw(1, 4, 7) == fw(1, 4, 8) == fw(1, 4, 9) == fw(1, 4, 11) == fw(1, 4, 12) == fw(1, 4, 14) == fw(1, 4, 16) == fw(1, 4, 17) == fw(1, 4, 18) == fw(1, 4, 19) == 7 and fw(1, 4, 0) == fw(1, 4, 3) == fw(1, 4, 6) == fw(1, 4, 10) == fw(1, 4, 13) == fw(1, 4, 15) == fw(1, 4, 20) == fw(1, 4, 81) == fw(1, 3, 1) == 0
+    assert fw(1, 4, 1) == 5 and fw(1, 4, 2) == 6 and fw(1, 4, 4) == fw(1, 4, 5) == fw(1, 4, 7) == fw(1, 4, 8) == fw(1, 4, 9) == fw(1, 4, 11) == fw(1, 4, 12) == fw(1, 4, 14) == fw(1, 4, 16) == fw(1, 4, 17) == 7 and fw(1, 4, 18) == fw(1, 4, 19) == fw(1, 4, 20) == 8 and fw(1, 4, 0) == fw(1, 4, 3) == fw(1, 4, 6) == fw(1, 4, 10) == fw(1, 4, 13) == fw(1, 4, 15) == fw(1, 4, 21) == fw(1, 4, 81) == fw(1, 3, 1) == 0
     assert fw(1, 3, 59) == fw(1, 3, 61) == fw(1, 3, 69) == fw(1, 3, 72) == fw(1, 3, 74) == 0
     assert fw(1, 3, 76) == fw(1, 3, 77) == fw(1, 3, 80) == fw(1, 3, 82) == fw(1, 4, 60) == fw(2, 3, 60) == 0
 
@@ -1107,6 +1108,8 @@ def test_gate_for_141_settings(lib):
                 for slot in (0, 3, 15, 16, 0x7F):
                     p = bytes([sub, op, slot, 0x7F if sub == 2 else 5] + [0] * 24)[:n]
                     good = sizes.get(sub) == n and op == 1
+                    if sub == 10:                              # the audio mode: below
+                        continue
                     read = n == 2 and sub == 7                 # <7> <slot>
                     assert ok(p, 0) == read and ok(p, 1) == (read or good and slot == 0x7F), p
                     assert ok(p, 2) == (read or good and slot in (3, 15, 0x7F)), p                # 0 plays
@@ -1115,6 +1118,11 @@ def test_gate_for_141_settings(lib):
     assert not ok([2, 1, 3, 4] + [0] * 14, 2) and not ok([3, 1, 3, 14, 0, 0, 0, 0], 2)           # one level alone, block 14
     for slot in range(128):
         assert ok([7, slot], 0) == (slot < 16 or slot == 0x7F)
+    for n in range(2, 8):                                     # <10> <0> asks; <10> <1> <mode> <0> sets it, and only the last 0 keeps it out of the flash
+        for p in itertools.product((0, 1, 2, 127), repeat=min(n - 1, 4)):
+            m = [10, *p, *[0] * (n - 1 - len(p))]
+            asks, sets = m == [10, 0], n == 4 and p[0] == 1 and p[1] < 2 and p[2] == 0
+            assert [ok(m, level) for level in range(3)] == [asks, asks or sets, asks or sets], m
     m = c.msg(0x35, b"\x02" + bytes(30))                      # a preset past 16 plays: our slots can be written
     assert lib.orl_allowed(m, len(m), 2, ct.c_uint32(1 << 16)) and not lib.orl_allowed(m, len(m), 2, ct.c_uint32(0))
 
@@ -1192,7 +1200,7 @@ def test_new_effects(lib, presets):
     names = {(cat, m): lib.fx_model_name(cat, m).decode() for cat in (7, 12, 13, 15) for m in range(8)}
     assert [names[x] for x in NEW_FX] == ["Pattern Slicer", "Auto Swell", "Sample Grab", "Bitcrusher", "Tape Cassette", "Voltage Sag",
                                           "Galactic", "kCyberCity", "Lo-Fi Delay", "Lo-Fi Reverb", "Resonator", "FB Looper"]
-    assert names[7, 7] == names[12, 4] == names[13, 6] == names[15, 7] == "?"
+    assert names[7, 7] == names[12, 4] == names[13, 6] == "?" and names[15, 7] == "Doubler"
     s = State.from_buffer_copy(lib_body(presets[0][0]))
 
     def put(**kw):
@@ -1205,10 +1213,10 @@ def test_new_effects(lib, presets):
         pooled = fx == (12, 3) or fx[0] == 15                 # two of each (fx_v16.h); the small ones as many as there are blocks
         assert lib.tone_ok(ct.byref(put(b0=fx, b1=fx, b2=fx))) == (not pooled), fx
     assert lib.tone_ok(ct.byref(put(b0=(12, 2), b1=(12, 0)))) and not lib.tone_ok(ct.byref(put(b0=(12, 1), b1=(12, 0))))
-    assert not lib.tone_ok(ct.byref(put(b0=(15, 7))))
+    assert lib.tone_ok(ct.byref(put(b0=(15, 7), b1=(15, 7), b2=(15, 7)))) and not lib.tone_ok(ct.byref(put(b0=(12, 5))))
     for cat in range(1, 16):
         for m in range(8):
-            assert lib.tone_new_fx(0, cat << 3 | m) == (cat > 11 and cat != 14 and (cat, m) in NEW_FX or cat == 7 and m >= 6
+            assert lib.tone_new_fx(0, cat << 3 | m) == (cat > 11 and cat != 14 and (cat, m) in NEW_FX or cat == 7 and m >= 6 or (cat, m) == (15, 7)
                                                         or names.get((cat, m)) == "?" and cat != 14), (cat, m)
     assert not lib.tone_new_fx(3, 9) and not lib.tone_new_fx(12, 16)                             # amp and cab models
 
@@ -1219,6 +1227,68 @@ def test_new_effects(lib, presets):
     assert bytes(new) == bytes(x)
     flat = [0, 4 << 3, 64, 64, 64, 42]                        # an older pedal: off, and nothing a button could bring up
     assert old.b[18:24] == flat and old.b[48:54] == flat and old.b[84:90] == x.b[84:90] and not any(old.b[695:])
+
+
+WIDE = [(6, 5), (6, 6), (6, 7), (15, 7)]
+
+
+def test_wideners(lib, presets):
+    assert [lib.fx_model_name(*x).decode() for x in WIDE] == ["Modern Widener", "Haas Widener", "Stereo Expand", "Doubler"]
+    lib.tone_widens.restype = ct.c_bool
+    assert [(c, m) for c in range(1, 16) for m in range(8) if lib.tone_widens(0, c << 3 | m)] == WIDE
+    assert not lib.tone_widens(3, 6) and not lib.tone_widens(12, 7)                             # an amp's and a cab's numbers
+    s = State.from_buffer_copy(lib_body(presets[0][0]))
+    for b in HOLDS:
+        s.b[18 + b * 6:24 + b * 6] = [0, 4 << 3, 64, 64, 64, 42]
+
+    def put(*what):
+        x = State.from_buffer_copy(s)
+        for b, (cat, m) in zip(HOLDS, what):
+            x.b[18 + b * 6:24 + b * 6] = [1, cat << 3 | m, 85, 64, 64, 64]
+        return x
+    for fx in WIDE:
+        assert lib.tone_ok(ct.byref(put(*[fx] * 10)))                                           # one for every block
+    assert lib.tone_ok(ct.byref(put((6, 0), (6, 2), *WIDE))) and not lib.tone_ok(ct.byref(put((6, 0), (6, 2), (6, 4), *WIDE)))
+
+    x = put((6, 1), *WIDE)
+    x.b[252:266] = [3] * 14                                                                     # only the chorus has a speed
+    x.b[697:711] = [80] * 14
+    was = bytes(x)
+    lib.tone_tempo(ct.byref(x), ct.byref(Tempo(1200, 0, False, True)))
+    assert list(x.b[252:266]) == [3] + [0] * 13 and x.b[20] != 85 and all(x.b[20 + b * 6] == 85 for b in HOLDS[1:5])
+    here, gone = State.from_buffer_copy(x), State.from_buffer_copy(x)
+    lib.tone_wide_fit(ct.byref(here), True), lib.tone_wide_fit(ct.byref(gone), False)
+    assert bytes(here) == bytes(x) != was
+    for b in HOLDS[1:5]:
+        assert list(gone.b[18 + b * 6:24 + b * 6]) == [0, 4 << 3, 64, 64, 64, 42] and gone.b[697 + b] == 0
+    assert gone.b[18:24] == x.b[18:24] and gone.b[697] == 80
+
+
+def test_wideners_in_a_jam(lib):
+    """The two that make stereo go before the delays, the Expander behind everything; a third chorus takes a chorus's block."""
+    lib.fav_start.restype = ct.c_bool
+    used = (ct.c_uint32 * 14)()
+
+    def started(cat, sub):
+        f = Fav()
+        assert lib.fav_start(ct.byref(f), cat, sub), (cat, sub)
+        assert not f.before
+        return f
+    s, places = State(), {}
+    for b in range(14):
+        s.b[4 + b] = b
+        if b in HOLDS:
+            lib.jam_empty(ct.byref(s), b)
+    for b, what in zip(HOLDS, [(6, 7), (10, 0), (9, 1), (6, 6), (15, 7), (6, 0), (6, 2)]):
+        lib.jam_put(ct.byref(s), b, ct.byref(started(*what)), True)
+        places[what] = b
+    at = {what: list(s.b[4:18]).index(b) for what, b in places.items()}
+    amps = max(list(s.b[4:18]).index(b) for b in (3, 4, 12, 13))
+    assert amps < min(at.values()) and max(at, key=at.get) == (6, 7), at
+    assert max(at[6, 0], at[6, 2]) < min(at[6, 6], at[15, 7]) and max(at[6, 6], at[15, 7]) < at[9, 1] < at[10, 0], at
+    pool = sum(1 << b for b in HOLDS)
+    assert lib.jam_pick(ct.byref(s), ct.byref(started(6, 4)), pool, used) in (places[6, 0], places[6, 2])      # two at most
+    assert lib.jam_pick(ct.byref(s), ct.byref(started(6, 5)), pool, used) == HOLDS[7]                          # any free block
 
 
 def test_new_effects_follow_the_tempo(lib, presets):
@@ -1952,7 +2022,7 @@ def test_every_control(lib):
                         assert lib.ctl_get(ct.byref(back), 0, c_.field) == v, (cat, sub, c_.name, v)
                     lib.orl_eq_tidy(ct.byref(x))
                     assert lib.ctl_get(ct.byref(x), 0, c_.field) == v, ("tidy", cat, sub, c_.name, v)
-                assert len(texts) == c_.n or (not c_.n and len(texts) > 2), (cat, sub, c_.name, texts)
+                assert len(texts) == c_.n or (not c_.n and len(texts) > 2) or (cat, sub, c_.field) == (15, 7, 3), (cat, sub, c_.name, texts)
                 assert c_.lo <= was < (c_.n or 128)
                 assert not c_.n or not lib.ctl_set(ct.byref(s), 0, c_.field, c_.n)
     assert "Shape" in seen[7, 3] and "Shape" in seen[7, 4] and "Attack" in seen[7, 6] and "Interval" in seen[10, 7] and "Motion" in seen[12, 0]

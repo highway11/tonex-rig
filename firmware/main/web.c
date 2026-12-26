@@ -248,6 +248,15 @@ static esp_err_t post_limiter(httpd_req_t *r)             // the pedal's output 
     return done(r);
 }
 
+static esp_err_t post_mode(httpd_req_t *r)                // the pedal's audio mode
+{
+    if (!allowed(r)) return ESP_FAIL;
+    const int v = query_int(r, "v", -1);
+    if (v < 0 || v > 1) return fail(r, BAD, "The page sent nonsense");
+    stage_mode_set(v);
+    return done(r);
+}
+
 static esp_err_t post_trim(httpd_req_t *r)                // the guitar's level into every sound
 {
     if (!allowed(r)) return ESP_FAIL;
@@ -684,6 +693,7 @@ void web_start(void)
         { .uri = "/api/late", .method = HTTP_POST, .handler = post_late },
         { .uri = "/api/limiter", .method = HTTP_POST, .handler = post_limiter },
         { .uri = "/api/trim", .method = HTTP_POST, .handler = post_trim },
+        { .uri = "/api/mode", .method = HTTP_POST, .handler = post_mode },
         { .uri = "/api/tone", .method = HTTP_POST, .handler = post_tone },
         { .uri = "/api/tone", .method = HTTP_PUT, .handler = put_tone },
         { .uri = "/api/tone", .method = HTTP_DELETE, .handler = delete_tone },
