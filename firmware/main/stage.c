@@ -442,6 +442,8 @@ static void sync_chain(const orl_state_t *want)
         if (orl_category(b, model) != orl_category(b, live[1])) {
             memset(s_programmed.b + ORL_ST_EXT_P + b * 4, 0, 4);
             memset(s_live.b + ORL_ST_EXT_P + b * 4, 0, 4);
+            // From 1.4.18 on the pedal puts its output level back to 0 dB too: no level, so sync_live sends it
+            if (s_new_fx) s_programmed.b[ORL_ST_OUT_VOL + b] = 0xFF;
         }
         was[0] = live[0] = 0;
         was[1] = live[1] = model;

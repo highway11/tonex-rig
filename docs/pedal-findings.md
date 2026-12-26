@@ -465,3 +465,22 @@ rule gives none, and the buffer never below 13 samples, even with slices twice a
 v1.6.3-rc.1 (1.4.17) still have the old rule.
 
 From 3.46 on the page's loudness manages with 2 to 3 spectra a second, and says so when the pedal sends none.
+
+## OpenRig v1.6.3-rc.3 (1.4.18) and rc.4 (1.4.19), checked 2026-12-26
+
+From the source (v1.6.3-rc.1 to v1.6.3-rc.4 f6c69be). Not on the pedal yet. What a preset holds is the same, and 3.47 takes both.
+
+- **CPU (#157):** the two changes from our patch are in (`-ffast-math` kept on the three hot functions, blocks that are off
+  skipped on both paths), and PR #164's 48-sample output buffer. With that patch 1.4.16 showed 93% on Solo, our daily 1.4.14
+  build 88 to 89%. What 1.4.19 shows isn't measured. It still has 12-sample blocks.
+- **Another kind of effect in a block (`0x37`) now also puts the block's output level back to 0 dB.** 3.46 and older don't know: an
+  effect in Jam mode at the level the one before it had would play at 0 dB. 3.47 always sends the level again.
+- **Uploads are checked:** pieces in order, from the first byte, with none too many, or the capture is refused. Ours are.
+- New effects: Mod 1 types 5 to 7 (Modern Widener, Haas Widener, Stereo Expander) and EXT type 7 (Doubler). The sound editor doesn't
+  have them, so don't make sounds with them in OpenRig for the rig yet.
+- Twin Echo, the glides, the fade on and off and our Drop Tune are in. The second harmony voice (#168) isn't, nor the spectrum on busy
+  sounds.
+
+Our branch `rc4-rig` (local, on v1.6.3-rc.4) adds those two: `firmware/updates/pedal-1.4.19-rig.orb`. Two functions of the harmonizer
+moved to the ITCM part that is loaded at the start, or the image would be 212 bytes too big. All 77 host tests pass.
+`firmware/updates/pedal-1.4.19-official.orb` is OpenRig's own file, for comparing.

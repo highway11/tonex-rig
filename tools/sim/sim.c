@@ -134,8 +134,8 @@ static bool s_fw73;                      // the pedal runs 1.3.73 or later
 static bool s_fw81;                      // the pedal runs 1.3.81 or later
 static bool s_fw141;                     // the pedal runs 1.4.1
 static bool s_fw145;                     // 1.4.5 ("beat"): the Level Trigger after those settings, and the louder taps
-static bool s_beat_fw;                   // with the beat clock ("beat", or "fw149")
-static bool s_fw149;                     // 1.4.9 (OpenRig v1.6.0-rc.12): the same as 1.4.5 for us
+static bool s_beat_fw;                   // with the beat clock ("beat", or "fw1419")
+static bool s_fw1419;                     // 1.4.19 (OpenRig v1.6.3-rc.4): another kind of effect in a block takes the block's output level too
 static int64_t s_fw_one_at;
 static int s_fw_bpm = 1200, s_fw_one;    // its tempo; how often beat one was set, -1 = forgotten
 static uint8_t s_live_v16[73 + ORL_TRIGGER];
@@ -238,7 +238,7 @@ static void plug(void)                   // power on: RAM is what flash holds
     static uint32_t epoch;
     s_status.epoch = ++epoch;
     s_status.link = ORL_READY;
-    s_status.ping.fw[0] = 1, s_status.ping.fw[1] = s_fw141 ? 4 : 3, s_status.ping.fw[2] = s_fw149 ? 9 : s_fw145 ? 5 : s_fw141 ? 1 : s_fw81 ? 81 : s_fw73 ? 73 : s_fw68 ? 68 : 60;
+    s_status.ping.fw[0] = 1, s_status.ping.fw[1] = s_fw141 ? 4 : 3, s_status.ping.fw[2] = s_fw1419 ? 19 : s_fw145 ? 5 : s_fw141 ? 1 : s_fw81 ? 81 : s_fw73 ? 73 : s_fw68 ? 68 : 60;
     s_status.beat = s_beat_fw;
     s_fw_bpm = 1200, s_fw_one = -1;
     s_status.ping.cpu = 81;
@@ -475,7 +475,10 @@ static size_t pedal(uint8_t cmd, const uint8_t *p, size_t n, uint8_t *r)
     case 0x37: {                         // dsp_set_fx_model: the four settings stay, the further ones only within a category
         uint8_t *fx = orl_fx(&s_live, p[0]);
         CHECK(!fx[0], "block %d gets another effect while it is on", p[0]);
-        if (s_fw141 && orl_category(p[0], fx[1]) != orl_category(p[0], p[1])) memset(s_live_v16 + 17 + p[0] * 4, 0, 4);
+        if (s_fw141 && orl_category(p[0], fx[1]) != orl_category(p[0], p[1])) {
+            memset(s_live_v16 + 17 + p[0] * 4, 0, 4);
+            if (s_fw1419) s_live_v16[3 + p[0]] = 0;
+        }
         fx[1] = p[1];
         s_types++;
         return 0;
@@ -626,7 +629,7 @@ static void shot(const char *name)
 {
     run(120);
     char p[64];
-    sprintf(p, "shots/%s%s.ppm", s_fw149 ? "fw149_" : s_beat_fw ? "beat_" : s_fw141 ? "fw141_" : s_fw81 ? "fw81_" : s_fw73 ? "fw73_" : s_fw68 ? "fw68_" : "", name);
+    sprintf(p, "shots/%s%s.ppm", s_fw1419 ? "fw1419_" : s_beat_fw ? "beat_" : s_fw141 ? "fw141_" : s_fw81 ? "fw81_" : s_fw73 ? "fw73_" : s_fw68 ? "fw68_" : "", name);
     FILE *f = fopen(p, "wb");
     fprintf(f, "P6 %d %d 255\n", LCD_W, LCD_H);
     for (int i = 0; i < LCD_W * LCD_H; i++) {
@@ -751,7 +754,7 @@ static void check_sound(const char *where)
             song_buttons(s, bt);
             for (int k = 0; k < 6; k++) if (bt[k].type == BTN_TOGGLE || bt[k].type == BTN_HOLD) keep |= 1 << bt[k].arg;
             tone_fx_fit(&want, s_fw141);
-            tone_twin_fit(&want, false);
+            tone_twin_fit(&want, s_fw1419);
     tone_taps_fit(&want, s_fw145);
             tone_eq_fit(&want, eq_own());
             // 1.3.60 shares the cuts between all EQs: with cuts the master EQ steps aside where another one plays
@@ -1432,6 +1435,10 @@ static void check_jam(const char *where, const char *amp)        // the pedal pl
         on += v.tile[i].on;
         if (v.tile[i].on) CHECK(b >= 0 && orl_fx(&s_live, b)[0], "%s: %s is %s", where, v.tile[i].name, b < 0 ? "not loaded" : "off");
         else CHECK(b < 0 || !orl_fx(&s_live, b)[0], "%s: %s sounds", where, v.tile[i].name);
+        if (stage_more() && v.tile[i].on && b >= 0) {
+            const uint8_t vol = s_live_v16[3 + b], should = jam_fav(v.tile[i].name)->vol;
+            CHECK((vol ? vol : 64) == (should ? should : 64), "%s: %s plays at output level %d, not %d", where, v.tile[i].name, vol, should);
+        }
         if (b >= 0 && t) CHECK(jam_front(b) == jam_fav(v.tile[i].name)->before, "%s: %s is on the wrong side of the amp", where, v.tile[i].name);
     }
     for (int b = 0; b < 14; b++) {
@@ -2002,10 +2009,10 @@ static void jam(void)
     uint32_t rev = (uint32_t)cJSON_GetObjectItem(root, "rev")->valueint;
     free(all);
     cJSON_ReplaceItemInObject(l, "favs", cJSON_Parse("["
-        "{\"id\":1,\"name\":\"RAT\",\"m\":26,\"before\":true,\"p\":[72,58,76,0]},{\"id\":2,\"name\":\"Chorus\",\"m\":48,\"p\":[28,52,48,24]},"
-        "{\"id\":3,\"name\":\"Tremolo\",\"m\":59,\"p\":[44,74,86,12]},{\"id\":4,\"name\":\"Ping-Pong\",\"m\":73,\"p\":[46,46,36,72],\"div\":1},"
-        "{\"id\":5,\"name\":\"Twin Echo\",\"m\":11,\"p\":[52,58,52,40]},{\"id\":6,\"name\":\"Cloud\",\"m\":86,\"p\":[90,50,60,127]},"
-        "{\"id\":7,\"name\":\"Drop Tune\",\"m\":69,\"before\":true,\"p\":[11,32,108,127]},{\"id\":8,\"name\":\"Big Shimmer for ever\",\"m\":84,\"p\":[98,36,58,86]},"
+        "{\"id\":1,\"name\":\"RAT\",\"m\":26,\"before\":true,\"p\":[72,58,76,0]},{\"id\":2,\"name\":\"Chorus\",\"m\":48,\"p\":[28,52,48,24],\"vol\":90},"
+        "{\"id\":3,\"name\":\"Tremolo\",\"m\":59,\"p\":[44,74,86,12]},{\"id\":4,\"name\":\"Ping-Pong\",\"m\":73,\"p\":[46,46,36,72],\"div\":1,\"vol\":90},"
+        "{\"id\":5,\"name\":\"Twin Echo\",\"m\":11,\"p\":[52,58,52,40]},{\"id\":6,\"name\":\"Cloud\",\"m\":86,\"p\":[90,50,60,127],\"vol\":90},"
+        "{\"id\":7,\"name\":\"Drop Tune\",\"m\":69,\"before\":true,\"p\":[11,32,108,127],\"vol\":90},{\"id\":8,\"name\":\"Big Shimmer for ever\",\"m\":84,\"p\":[98,36,58,86],\"vol\":90},"
         "{\"id\":9,\"name\":\"Hall\",\"m\":80,\"p\":[62,54,34,96]}]"));
     cJSON_ReplaceItemInObject(l, "boards", cJSON_Parse("["
         "{\"id\":4,\"name\":\"Ambient\",\"sw\":[[1,1],[1,2],[1,3],[1,4],[1,5],[1,6],[1,9],[1,8],[2,0],[3,0]],\"exp\":[[8,6,2,10,110],[12,0,0,0,127]]},"
@@ -2048,6 +2055,21 @@ static void jam(void)
     check_jam("a third reverb", "Pair one");
     CHECK(!jam_on(5) && jam_on(6) && jam_on(7), "instead of the older");
     CHECK(s_selects == sel, "no preset change for any of it");
+
+    // Another kind of effect in a block, at the output level the one before had: 1.4.18 and later take the level away
+    jam_tap(7); jam_tap(6); jam_tap(1);                  // Chorus off
+    CHECK(!jam_on(1), "Chorus is off");
+    const int chorus = jam_block("Chorus");
+    if (stage_more()) CHECK(chorus >= 0 && s_live_v16[3 + chorus] == 90, "Chorus in block %d at 90", chorus);
+    types = s_types;
+    stage_lock(); lib.board[0].sw[1].fav = 7; stage_edited(); stage_unlock(); run(1500);
+    jam_tap(1);
+    check_jam("Drop Tune for Chorus", "Pair one");
+    CHECK(jam_on(1) && s_types > types && jam_block("Chorus") < 0, "in its place");
+    jam_tap(1);
+    stage_lock(); lib.board[0].sw[1].fav = 2; stage_edited(); stage_unlock(); run(1500);
+    jam_tap(1); jam_tap(6); jam_tap(7);
+    check_jam("Chorus again", "Pair one");
 
     // The amps: the neighbours are loaded, the effects stay
     jam_tap(7); jam_tap(6); run(2500);
@@ -2659,14 +2681,14 @@ int main(int argc, char **argv)
 {
     s_part_only = argc > 2 ? argv[2] : "";
     const bool second = argc > 1 && !strcmp(argv[1], "again");
-    s_fw149 = argc > 1 && !strcmp(argv[1], "fw149");
-    s_beat_fw = s_fw149 || (argc > 1 && !strcmp(argv[1], "beat"));
+    s_fw1419 = argc > 1 && !strcmp(argv[1], "fw1419");
+    s_beat_fw = s_fw1419 || (argc > 1 && !strcmp(argv[1], "beat"));
     s_fw145 = s_beat_fw;
     s_fw141 = s_fw145 || (argc > 1 && !strcmp(argv[1], "fw141"));
     s_fw81 = s_fw141 || (argc > 1 && !strcmp(argv[1], "fw81"));
     s_fw73 = s_fw81 || (argc > 1 && !strcmp(argv[1], "fw73"));
     s_fw68 = s_fw73 || (argc > 1 && !strcmp(argv[1], "fw68"));
-    if (s_fw68) printf("== pedal firmware %s%d\n", s_fw141 ? "1.4." : "1.3.", s_fw149 ? 9 : s_fw145 ? 5 : s_fw141 ? 1 : s_fw81 ? 81 : s_fw73 ? 73 : 68);
+    if (s_fw68) printf("== pedal firmware %s%d\n", s_fw141 ? "1.4." : "1.3.", s_fw1419 ? 19 : s_fw145 ? 5 : s_fw141 ? 1 : s_fw81 ? 81 : s_fw73 ? 73 : 68);
     setvbuf(stdout, NULL, _IONBF, 0);
     timeBeginPeriod(1);                  // else a Sleep(1) can take 15 ms, and the pedal seven times as long as it does
     s_pm = CreateSemaphoreA(0, 1, 1, 0);
