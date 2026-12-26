@@ -36,6 +36,20 @@ function blank(st, b) {
   setCutsIn(st, b, [0, 0, 0]);
 }
 const isBlank = (st, b) => blockOf(st, b).every((x, i) => x === [0, EMPTY, 64, 64, 64, 64][i]);
+// What the pedal has one of for all delays, all reverbs or all freezes (fav_t.wide): [low cut, 127 - high cut, ducking or the
+// Shimmer Plate's interval], or the motion. null: nothing for this kind
+function wideIn(st, b) {
+  const cat = catIn(st, b), sub = subOf(blockOf(st, b)[1]), wet = AT.tone + (cat === 10 ? 2 : 0);
+  if (cat === 9 || cat === 10) return [st[wet], 127 - st[wet + 1], cat === 9 ? st[AT.duck] : sub === 7 ? st[AT.rev] & 3 : 0];
+  return cat === 12 && sub < 2 ? [st[AT.motion], 0, 0] : null;
+}
+function setWide(st, b, [low, high, more] = [0, 0, 0]) {
+  const cat = catIn(st, b), wet = AT.tone + (cat === 10 ? 2 : 0);
+  if (!wideIn(st, b)) return;
+  if (cat === 12) { st[AT.motion] = low; return; }
+  st.set([low, 127 - high], wet);
+  if (cat === 9) st[AT.duck] = more; else st[AT.rev] = st[AT.rev] & ~3 | more & 3;
+}
 function take(st, b) {                       // as a favourite has it
   const x = blockOf(st, b), cat = catIn(st, b), f = {m: typeOf(cat, subOf(x[1])), p: [...x.slice(2)]}, u = isTap(st, b) && unitIn(st, b);
   f.ext = [...st.slice(AT.ext + b * 4, AT.ext + b * 4 + 4)];
@@ -44,6 +58,8 @@ function take(st, b) {                       // as a favourite has it
   for (const k of ['ext', 'own']) if (!f[k].some(Boolean)) delete f[k];
   if (st[AT.vol + b] && st[AT.vol + b] !== 64) f.vol = st[AT.vol + b];
   if (st[AT.div + b]) f.div = st[AT.div + b];
+  const wide = wideIn(st, b);
+  if (wide?.some(Boolean)) f.wide = wide;
   return f;
 }
 function give(st, b, f, on) {
@@ -59,6 +75,55 @@ function give(st, b, f, on) {
     const u = [0, 1].map(n => st.subarray(AT.mtap + n * UNIT, AT.mtap + (n + 1) * UNIT)).find(x => x[0] === b || x[0] >= 14 || !isTap(st, x[0]));
     if (u) u.set([b, ...f.own]);
   }
+}
+
+// One control of a block, as a song part's tweaks have it: they are made on the touchscreen (ctl_set in rig_ctl.c, whose field
+// numbers these are). `st` with each EQ's own bands.
+const MIX = 14, TAPS = [0, 16, 0, 127, 35, 123, 32, 0, 127, 92, 127, 48, 0, 127, 30, 123, 64, 0, 127, 97, 127];
+function ctlSet(st, b, field, v) {
+  const bit = (at, mask) => { st[at] = v ? st[at] | mask : st[at] & ~mask; };
+  if (b === MIX) return field === 87 ? bit(AT.split + 7, 1) : void (st[AT.split + field - 80] = v);
+  if (field < 5) return void (blockOf(st, b)[field ? 1 + field : 0] = v);
+  if (field < 9) return void (st[AT.ext + b * 4 + field - 5] = v);
+  const cat = catIn(st, b), wet = AT.tone + (cat === 10 ? 2 : 0), e = ownBands(st, b);
+  if (field >= 20 && field <= 23) {          // an EQ's cuts and their slopes: 0-3 = 6, 12, 18, 24 dB
+    const c = cutsIn(st, b), at = field === 22 ? 0 : 2;
+    if (!(c[2] & CUT_SET)) c.splice(0, 3, 0, 127, 0);
+    if (field < 22) c[field - 20] = v; else c[2] = c[2] & ~(3 << at) | (v < 2 ? v ^ 1 : v) << at;
+    return setCutsIn(st, b, [c[0], c[1], c[2] | CUT_SET]);
+  }
+  switch (field) {
+    case 9: st[AT.vol + b] = v === 64 ? 0 : v; return;
+    case 10: st[AT.div + b] = v; return;
+    case 11: case 12: st[wet + field - 11] = v; return;
+    case 13: st[AT.duck] = v; return;
+    case 14: st[AT.rev] = st[AT.rev] & ~3 | v; return;
+    case 15: st[AT.motion] = v; return;
+    case 16: return bit(AT.tone + 4, KILL_DRY);
+    case 17: return bit(AT.fxx, LOG_MIX);
+    case 18: return bit(AT.fxx, UNITY);
+    case 19: return bit(AT.tone + 4, GATE_KEY);
+  }
+  if (isTap(st, b)) {
+    const unit = n => st.subarray(AT.mtap + n * UNIT, AT.mtap + (n + 1) * UNIT);
+    let u = unitIn(st, b);
+    if (!u) {
+      u = [unit(0), unit(1)].find(x => x[0] >= 14 || !isTap(st, x[0]));
+      if (!u) return;
+      u.set([b, ...TAPS]);
+    }
+    if (field < 72) u[field - 32] = v;
+    else {
+      const time = Math.min(MTAP_MAX, u[1] & 1 ? Math.floor((v * MTAP_MAX + 63) / 127) : Math.floor(v * MTAP_ONE / 48));
+      u.set([time >> 7, time & 127], 2 + (field - 72) * 5);
+    }
+    return;
+  }
+  if (!bandEq(st, b)) return;
+  if (!(e[31] & VALID)) { const s = st.subarray(AT.eqExt, AT.eqExt + 32); e.set(s[31] & VALID ? s : eqStart('g10')); }
+  if (field === 24 || field === 25) e[31] = v ? e[31] | field - 23 : e[31] & ~(field - 23);
+  else if (field === 26) fiveBands(e, !!v);
+  else e[field - 32] = v;
 }
 
 // ---- favourites
@@ -79,7 +144,10 @@ function favRow(b) {                         // in the settings of an effect blo
 function loadFav(b, id) {
   const f = lib.favs.find(x => x.id === id);
   if (!f || noRoom(b, f.m)) return;
-  change(() => give(ed.st, b, f, true));
+  change(() => {
+    give(ed.st, b, f, true);
+    if (effectBlocks(kindIn(f.m)).length === 1) setWide(ed.st, b, f.wide);      // else they are another one's too
+  });
   ed.favs[b] = f.id;
 }
 function saveFav(b) {

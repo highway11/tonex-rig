@@ -91,13 +91,14 @@ How it works:
   place of the sound's own; every other effect that is on keeps its block and its side of the amps. When no block is empty,
   an EQ takes the block of an effect that is off, and the page says which.
 - Favourites are `favs` in the library: `{id, name, m, p, ext, own, vol, div, before}`, `fav_t` in `rig_jam.h`; what is 0 is
-  left out. `own` is an EQ's 35 bytes (bands and cuts) or a 4-tap's 21 (its unit without the block). What a sound has once
-  for all its delays or reverbs (wet cuts, Kill Dry, ducking) isn't in it. The controller drops entries the pedal can't
+  left out. `own` is an EQ's 35 bytes (bands and cuts) or a 4-tap's 21 (its unit without the block). `wide` (since 3.42) is
+  what a sound has once for all its delays or reverbs: low cut, 127 - high cut, ducking for a delay; the cuts and Shimmer's
+  interval for a reverb; Freeze's motion. Loading the favourite sets it for the sound. Kill Dry isn't in it. The controller drops entries the pedal can't
   play, and keeps its own when a page sends no `favs` (one that was open since before 3.39).
 - Both are copies: changing one doesn't change the sounds it was used in.
 - Jam boards are `boards` in the library, since 3.40: `{id, name, amp, sw, exp}`, `board_t` in `rig_jam.h`. `sw` is `[job,
   favourite]` for each of the ten switches, numbered as in `foot.h`; `exp` is `[job, favourite, control, heel, toe]` for each
-  pedal. They only refer to favourites and amp presets, so a change to one is heard on every board. As with favourites, the
+  pedal; control 0-3 are the main settings, 4-7 the further ones and 8 the output level (since 3.42). They only refer to favourites and amp presets, so a change to one is heard on every board. As with favourites, the
   controller keeps its own when a page sends none. `POST /api/jam?board=<id>` starts Jam mode (0 = the first board, -1 = back
   to the song); while it is on, `now` has `jam: {board, name, amp}`.
 - Files are converted in the browser, to the same bytes as OpenRig 1.4.96 makes. The controller names a

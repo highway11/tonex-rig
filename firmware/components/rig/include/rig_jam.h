@@ -1,7 +1,7 @@
 // Jam mode: favourite effects put into the sound playing at the press of a switch, on boards. Plain C.
 #pragma once
 
-#include "rig_tone.h"
+#include "rig_ctl.h"
 
 #define FAV_NAME_MAX 24
 #define FAV_TAPS     21          // a 4-tap's unit (ORL_ST_MTAP) without the block it is for
@@ -12,15 +12,20 @@ typedef struct {
     bool    before;              // in front of the amps, else after them
     uint8_t vol, div;            // ORL_ST_OUT_VOL, ORL_ST_TEMPO_DIV
     uint8_t own[ORL_EQ_OWN];     // an EQ's bands and cuts, as in ORL_ST_EQ_OWN, or a 4-tap's FAV_TAPS bytes. Zeros: none
+    uint8_t wide[3];             // what the pedal has one of for all delays: low cut, 127 - high cut, ducking; for all reverbs:
+                                 // the cuts, the Shimmer Plate's interval; for all freezes: the motion. Zeros: as usual
     uint16_t id;                 // 1..
 } fav_t;
 #define FAV_MODEL(cat, type) ((uint8_t)((cat) << 3 | (type)))
 #define fav_category(f) orl_category(0, (f)->model)
 bool fav_ok(const fav_t *f);     // an effect the pedal has, with values it can take, and a name. No gate: that goes with the amps
 int fav_own(const fav_t *f);     // how many bytes of `own` this kind of effect uses
-// A new one of this kind, named after it. False: not one to start from its four settings (a gate, an EQ with bands, a 4-tap).
+// A new one of this kind, named after it. False: not a favourite's kind (a gate, the Dynamic EQ).
 bool fav_start(fav_t *f, uint8_t cat, uint8_t type);
 bool fav_take(fav_t *f, const orl_state_t *st, int block);       // the effect in that block, without name and id. False: none
+
+void fav_state(orl_state_t *st, const fav_t *f);                 // a state with only this effect, in block 0, to use rig_ctl.h on
+void fav_update(fav_t *f, const orl_state_t *st);                // and back
 
 // The blocks (bits) that can hold an effect and that `st` doesn't need: not its gate and EQs that are on, nor `eq`
 // (the master EQ's, -1 = none).
@@ -38,11 +43,12 @@ void jam_empty(orl_state_t *st, int block);              // off, and of a kind t
 typedef enum { SW_NOTHING, SW_FAV, SW_AMP_DOWN, SW_AMP_UP, SW_TAP, SW_TUNER, SW_JOBS } jam_job_t;
 typedef struct { uint8_t job; uint16_t fav; } jam_switch_t;
 // exp_job_t, and what only a board has: one control of a favourite or of the amps, or the blend of the two
+#define JEXP_CONTROLS 9          // the four settings, the further ones, the output level
 enum { JEXP_FAV = 8, JEXP_AMP1, JEXP_AMP2, JEXP_AMPS, JEXP_BLEND, JEXP_JOBS };
 typedef struct {
     uint8_t  job;
     uint16_t fav;                // JEXP_FAV
-    uint8_t  i;                  // which control, 0-3; not for the blend
+    uint8_t  i;                  // which control, a field of rig_ctl.h less TWEAK_P0 (JEXP_CONTROLS); not for the blend
     uint8_t  lo, hi;             // its value at heel and toe
 } jam_exp_t;
 typedef struct {
@@ -59,6 +65,7 @@ typedef struct { uint16_t fav; bool on; uint32_t used; } jam_in_t;       // the 
 void jam_amps(orl_state_t *st);          // leaves the amps, cabs, the gate and EQs that are on, and the mixer
 // Puts the board's favourites (`fav`, n of them, in the order of the switches) into the blocks `free` of a sound with
 // amps only. `in` says what is loaded: those that are on go first, each into the block it has if that is free here.
+// What the pedal has one of (fav_t.wide) is as the favourite switched on last has it.
 // Then more of them, off, while there is room, so that a press only has to switch. Updates `in`. Returns a favourite
 // that was on and has no room, 0 = none.
 uint16_t jam_fill(orl_state_t *st, uint16_t free, jam_in_t in[ORL_BLOCKS], const fav_t *const *fav, int n);

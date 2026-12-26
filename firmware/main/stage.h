@@ -42,6 +42,7 @@ typedef struct {
     uint8_t block;               // 0-13
     uint8_t cat, model;          // for fx_model_name and fx_param_name
     bool    on, tempo;           // tempo: the song's tempo sets p[0]
+    bool    song;                // and it is the song that says how, not the effect's own note
     uint8_t p[4];
     char    name[40];
 } stage_fx_t;
@@ -49,19 +50,21 @@ typedef struct {
 typedef struct {
     int        count;            // 0 = no sound here
     stage_fx_t fx[ORL_BLOCKS];   // in signal order
+    orl_state_t st;              // all of it, for rig_ctl.h
+    bool       mixer;            // it has two paths, so TWEAK_MIX has settings
     char       part[PART_NAME_MAX], tone[TONE_NAME_MAX];
     bool       own;              // the part has settings of its own saved
     bool       unsaved, elsewhere;       // elsewhere: they belong to another part, keep or undo them first
     uint16_t   id;               // stage_jam_amps: the tone's
     bool       preset;           // stage_jam_amps: these amps are an amp preset, not a song's
-    int8_t     blend;            // stage_jam_amps: 0 = only path A to 127 = only B; -1 = there is one path
     char       unsaved_part[PART_NAME_MAX], unsaved_song[SONG_NAME_MAX], unsaved_tone[TONE_NAME_MAX];
 } stage_chain_t;
 
 typedef enum { KEEP_PART, KEEP_SONG, KEEP_TONE, KEEP_NOT } keep_t;
 
 void stage_chain(stage_chain_t *out);
-void stage_tweak(int block, int field, uint8_t value);       // rig_tone.h
+void stage_tweak(int block, int field, uint8_t value);       // rig_ctl.h
+bool stage_more(void);                                       // the pedal has 1.4.0's further settings
 void stage_tweak_end(keep_t how);
 void stage_part_reset(void);                                 // drop the part's own settings
 int  stage_box_block(int box);                               // the effect a button switches; -1 = none
@@ -104,7 +107,6 @@ esp_err_t stage_fav_rename(uint16_t id, const char *name);
 void stage_fav_delete(uint16_t id);             // from the boards too
 esp_err_t stage_fav_from(int block, const char *name);       // the effect in a block of the song part playing
 
-#define TWEAK_BLEND ORL_BLOCKS                  // as the block: the blend of the two amps
 void stage_jam_amps(stage_chain_t *out);        // the amps, cabs, gate and EQs of what plays
 void stage_jam_tweak(int block, int field, uint8_t value);
 void stage_jam_amps_undo(void);

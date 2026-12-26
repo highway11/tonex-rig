@@ -12,7 +12,8 @@ static uint16_t s_fav;
 static stage_chain_t s_amps;             // screen task only
 static fav_t s_f;                        // the favourite on the page
 static bool s_lit, s_changed;            // as drawn
-static lv_obj_t *s_value[4], *s_sub;
+static lv_obj_t *s_value[2], *s_sub;
+static uint32_t s_hue;                   // of the page
 static char s_what[96];               // below the title, when there is no message
 
 static const char *const PLACE[JAM_SWITCHES] = { "Top 1", "Top 2", "Top 3", "Bottom 1", "Bottom 2", "Bottom 3", "Top 4", "Bottom 4", "Back left", "Back right" };
@@ -40,17 +41,10 @@ static void bar_add(const char *text, int w, uint32_t color, lv_event_cb_t cb, i
 
 // ---- the switch's effect
 
-static bool with_tempo(const fav_t *f)   // kinds that can follow it
+static void set_effect(int field, uint8_t v)
 {
-    const uint8_t cat = fav_category(f), type = orl_sub(f->model);
-    return (cat == FX_DELAY && type != 6) || cat == FX_MOD1 || cat == FX_MOD2 || (cat == FX_EXT && type == 3);
-}
-
-static void on_param(lv_event_t *e)
-{
-    const int v = lv_slider_get_value(lv_event_get_target(e));
-    percent(s_value[DATA(e)], v);
-    s_f.p[DATA(e)] = (uint8_t)v;
+    (void)field, (void)v;
+    fav_update(&s_f, ui_controls_state());
     stage_fav_try(&s_f);
 }
 
@@ -74,13 +68,6 @@ static const char *effect_renamed(const char *name)
     return wrong;
 }
 
-static void on_div(lv_event_t *e)
-{
-    s_f.div = (uint8_t)DATA(e);
-    stage_fav_try(&s_f);
-    page_switch(s_sw);
-}
-
 static void on_delete(lv_event_t *e)
 {
     (void)e;
@@ -93,10 +80,6 @@ static void on_effect_bar(lv_event_t *e)
     char t[80];
     switch (DATA(e)) {
     case 0: page_job(s_sw); break;
-    case 1:
-        ui_list(fav_category(&s_f) == FX_DELAY || fav_category(&s_f) == FX_EXT ? "Delay time" : "Speed");
-        for (int d = 0; d < TONE_DIVS; d++) ui_item(d ? TONE_DIV_NAME[d] : "Set by hand", d == s_f.div, on_div, d);
-        break;
     case 2:
         ui_list(s_f.name);
         ui_item(LV_SYMBOL_EDIT "  Rename", false, on_effect_bar, 6);
@@ -139,6 +122,7 @@ void page_switch(int n)
         page_job(n);
         return;
     }
+    static orl_state_t s_st;             // a screen task's stack is small
     const uint8_t cat = fav_category(&s_f), type = orl_sub(s_f.model);
     char t[80];
     s_fav = s_f.id;
@@ -147,25 +131,13 @@ void page_switch(int n)
     snprintf(t, sizeof(t), "%s: %s%s", fx_category_name(cat), fx_model_name(cat, type), s_changed ? ", changed" : "");
     snprintf(s_what, sizeof(s_what), "%s", t);
     lv_obj_t *p = ui_effect_panel(s_f.name, s_what, cat, 440, &s_sub);
+    s_hue = ui_fx_color(cat);
     opened(EFFECT);
     ui_on_off(p, s_lit, ui_fx_color(cat), on_effect);
-    int rows = 0;
-    for (int i = 0; i < 4; i++) {
-        const char *name = fx_param_name(cat, type, i);
-        if (!name) continue;
-        const int y = 96 + 70 * rows++;
-        if (i == 0 && s_f.div && with_tempo(&s_f)) {
-            lv_label_set_text(ui_label(p, &lv_font_montserrat_28, C_TEXT, LV_ALIGN_TOP_LEFT, 20, y, 150), name);
-            lv_label_set_text_fmt(ui_label(p, &lv_font_montserrat_28, C_SOFT, LV_ALIGN_TOP_LEFT, 196, y, 0), "%s of the tempo", TONE_DIV_NAME[s_f.div]);
-        } else {
-            ui_slider(p, y, name, s_f.p[i], ui_fx_color(cat), on_param, i, &s_value[i]);
-            percent(s_value[i], s_f.p[i]);
-        }
-    }
-    if (!rows) lv_label_set_text(ui_label(p, &lv_font_montserrat_28, C_SOFT, LV_ALIGN_CENTER, 0, 0, 0), "Edit this one on the web page");
+    fav_state(&s_st, &s_f);
+    ui_controls(p, &s_st, 0, s_fav, true, NULL, ui_fx_color(cat), set_effect);
     bar_start(p);
     bar_add(LV_SYMBOL_SETTINGS "  Switch", 132, C_OFF, on_effect_bar, 0);
-    if (with_tempo(&s_f)) bar_add("Tempo", 108, C_OFF, on_effect_bar, 1);
     bar_add("More", 100, C_OFF, on_effect_bar, 2);
     if (s_changed) {
         bar_add("Save", 108, C_PLAY, on_effect_bar, 3);
@@ -326,7 +298,7 @@ void page_amps(void)
         ui_item_color(b, ui_fx_color(f->cat < FX_AMP ? f->cat : 0));
         if (!f->on) lv_obj_set_style_text_color(b, lv_color_hex(C_FAINT), 0);
     }
-    if (s_amps.blend >= 0) ui_item_color(ui_item("Blend of the amps", false, on_amp, TWEAK_BLEND), ui_fx_color(0));
+    if (s_amps.mixer) ui_item_color(ui_item("Mixer: blend, levels, pans", false, on_amp, TWEAK_MIX), ui_fx_color(0));
     if (!s_amps.preset) return;
     ui_heading("Amp presets");
     uint8_t at[MAX_TONES];
@@ -344,12 +316,7 @@ void page_amps(void)
     ui_item(LV_SYMBOL_TRASH "  Delete", false, on_amps, 4);
 }
 
-static void on_amp_param(lv_event_t *e)
-{
-    const int v = lv_slider_get_value(lv_event_get_target(e));
-    percent(s_value[DATA(e)], v);
-    stage_jam_tweak(s_block, TWEAK_P0 + DATA(e), (uint8_t)v);
-}
+static void set_amp(int field, uint8_t v) { stage_jam_tweak(s_block, field, v); }
 
 static void on_amp_switch(lv_event_t *e)
 {
@@ -370,7 +337,7 @@ static void page_amp(int block)          // one of the amps, cabs, gate or EQs, 
     const stage_fx_t *f = NULL;
     char t[64];
     for (int i = 0; i < s_amps.count; i++) if (s_amps.fx[i].block == block) f = &s_amps.fx[i];
-    if (!f && !(block == TWEAK_BLEND && s_amps.blend >= 0)) {
+    if (!f && !(block == TWEAK_MIX && s_amps.mixer)) {
         page_amps();
         return;
     }
@@ -379,24 +346,11 @@ static void page_amp(int block)          // one of the amps, cabs, gate or EQs, 
     snprintf(t, sizeof(t), "%s%s", s_amps.tone, s_changed ? ", changed" : "");
     const uint8_t cat = f && f->cat < FX_AMP ? f->cat : 0;
     snprintf(s_what, sizeof(s_what), "%s", t);
-    lv_obj_t *p = ui_effect_panel(f ? f->name : "Blend of the amps", s_what, cat, 440, &s_sub);
+    lv_obj_t *p = ui_effect_panel(f ? f->name : "Mixer of the two paths", s_what, cat, 440, &s_sub);
+    s_hue = ui_fx_color(cat);
     opened(AMP);
-    int rows = 0;
-    if (!f) {
-        ui_slider(p, 166, "A / B", s_amps.blend, ui_fx_color(0), on_amp_param, 0, &s_value[0]);
-        percent(s_value[0], s_amps.blend);
-        lv_label_set_text(ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_TOP_LEFT, 196, 220, 430), "Left: only path A. Right: only path B.");
-        rows = 1;
-    } else if (f->cat >= FX_AMP) {
-        ui_on_off(p, f->on, ui_fx_color(0), on_amp_switch);
-    }
-    for (int i = 0; i < 4 && f; i++) {
-        const char *name = fx_param_name(f->cat, f->model, i);
-        if (!name) continue;
-        ui_slider(p, 96 + 70 * rows++, name, f->p[i], ui_fx_color(cat), on_amp_param, i, &s_value[i]);
-        percent(s_value[i], f->p[i]);
-    }
-    if (!rows) lv_label_set_text(ui_label(p, &lv_font_montserrat_28, C_SOFT, LV_ALIGN_CENTER, 0, 0, 0), "Edit this one on the web page");
+    if (f && f->cat >= FX_AMP) ui_on_off(p, f->on, ui_fx_color(0), on_amp_switch);
+    ui_controls(p, &s_amps.st, block, s_amps.id, false, NULL, ui_fx_color(cat), set_amp);
     bar_start(p);
     bar_add(LV_SYMBOL_LEFT "  Amps", 124, C_OFF, on_amps, 6);
     if (!s_changed) return;
@@ -409,8 +363,8 @@ static void page_amp(int block)          // one of the amps, cabs, gate or EQs, 
 
 static bool can_move(const fav_t *f, int i)              // not a time that follows the tempo, nor a 4-tap's
 {
-    const uint8_t cat = fav_category(f), type = orl_sub(f->model);
-    return fx_param_name(cat, type, i) && !(i == 0 && (f->div || (cat == FX_DELAY && type == 6)));
+    if (i >= 4 && !stage_more()) return false;
+    return ctl_exp_name(f->model, i) && !(i == 0 && (f->div || (fav_category(f) == FX_DELAY && orl_sub(f->model) == 6)));
 }
 
 static void set_pedal(const jam_exp_t *x)
@@ -429,7 +383,32 @@ static jam_exp_t pedal_now(void)
     return x;
 }
 
-static uint8_t toe(const fav_t *f, int i) { return f->p[i] ? f->p[i] : 127; }       // as the favourite has it
+static const orl_state_t *state_of(const fav_t *f)
+{
+    static orl_state_t st;
+    fav_state(&st, f);
+    return &st;
+}
+
+static uint8_t toe(const fav_t *f, int i)                // as the favourite has it
+{
+    const uint8_t v = ctl_get(state_of(f), 0, TWEAK_P0 + i);
+    return v ? v : 127;
+}
+
+static void end_text(lv_obj_t *l, const jam_exp_t *x, int v)
+{
+    char t[24];
+    fav_t f;
+    if (x->job != JEXP_FAV || !stage_fav(x->fav, &f)) {
+        percent(l, v);
+        return;
+    }
+    const orl_state_t *st = state_of(&f);
+    const int field = TWEAK_P0 + x->i, low = ctl_low(st, 0, field);
+    ctl_text(st, 0, field, (uint8_t)LV_MAX(v, low), t, sizeof(t));
+    lv_label_set_text(l, t);
+}
 
 static void on_moves(lv_event_t *e)      // data: job, or JEXP_FAV | id << 8
 {
@@ -438,7 +417,7 @@ static void on_moves(lv_event_t *e)      // data: job, or JEXP_FAV | id << 8
     if (x.job == JEXP_FAV) {
         x.fav = (uint16_t)(DATA(e) >> 8);
         if (!stage_fav(x.fav, &f)) return;
-        while (x.i < 3 && !can_move(&f, x.i)) x.i++;
+        while (x.i < JEXP_CONTROLS - 1 && !can_move(&f, x.i)) x.i++;
         x.hi = toe(&f, x.i);
     }
     set_pedal(&x);
@@ -460,7 +439,7 @@ static void on_end(lv_event_t *e)        // 0 = heel, 1 = toe
 {
     const int v = lv_slider_get_value(lv_event_get_target(e));
     jam_exp_t x = pedal_now();
-    percent(s_value[DATA(e)], v);
+    end_text(s_value[DATA(e)], &x, v);
     if (DATA(e)) x.hi = (uint8_t)v;
     else x.lo = (uint8_t)v;
     set_pedal(&x);
@@ -483,14 +462,14 @@ static void on_pedal_bar(lv_event_t *e)
         for (int i = 0; i < JAM_SWITCHES; i++) {
             if (!v.tile[i].fav || !stage_fav(v.tile[i].fav, &f)) continue;
             bool any = false;
-            for (int k = 0; k < 4; k++) any |= can_move(&f, k);
+            for (int k = 0; k < JEXP_CONTROLS; k++) any |= can_move(&f, k);
             if (any) ui_item(f.name, x.job == JEXP_FAV && x.fav == f.id, on_moves, JEXP_FAV | f.id << 8);
         }
     } else {
         ui_list("Which control?");
         const bool fav = x.job == JEXP_FAV && stage_fav(x.fav, &f);
-        for (int i = 0; i < (fav ? 4 : 3); i++) {
-            if (!fav || can_move(&f, i)) ui_item(fav ? fx_param_name(fav_category(&f), orl_sub(f.model), i) : AMP_CONTROL[i], x.i == i, on_control, i);
+        for (int i = 0; i < (fav ? JEXP_CONTROLS : 3); i++) {
+            if (!fav || can_move(&f, i)) ui_item(fav ? ctl_exp_name(f.model, i) : AMP_CONTROL[i], x.i == i, on_control, i);
         }
     }
 }
@@ -510,15 +489,15 @@ void page_pedal(int n)
     snprintf(t, sizeof(t), "Moves:  %s", what);
     lv_obj_set_size(ui_button(p, t, LV_ALIGN_TOP_LEFT, 16, 92, on_pedal_bar, 0, NULL), fav || amp ? 376 : 768, 60);
     if (fav || amp) {
-        const char *name = fav ? fx_param_name(fav_category(&f), orl_sub(f.model), x.i) : AMP_CONTROL[x.i % 3];
+        const char *name = fav ? ctl_exp_name(f.model, x.i) : AMP_CONTROL[x.i % 3];
         snprintf(t, sizeof(t), "%s", name ? name : "?");
         lv_obj_set_size(ui_button(p, t, LV_ALIGN_TOP_LEFT, 408, 92, on_pedal_bar, 1, NULL), 376, 60);
     }
     if (fav || amp || x.job == JEXP_BLEND) {
         ui_slider(p, 200, "Heel", x.lo, C_FX, on_end, 0, &s_value[0]);
         ui_slider(p, 280, "Toe", x.hi, C_FX, on_end, 1, &s_value[1]);
-        percent(s_value[0], x.lo);
-        percent(s_value[1], x.hi);
+        end_text(s_value[0], &x, x.lo);
+        end_text(s_value[1], &x, x.hi);
         lv_label_set_text(ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_TOP_LEFT, 20, 350, 760),
                           x.job == JEXP_BLEND ? "0% is only path A, 100% only path B." : "Its value with the heel down and with the toe down.");
     } else if (x.job == EXP_WAH) {
@@ -670,11 +649,7 @@ void jam_edit_refresh(const stage_view_t *stage)
         return;
     }
     if (s_page == EFFECT || s_page == AMP) {             // why it stays off, say
-        const char *say = stage->note[0] ? stage->note : s_what;
-        if (strcmp(lv_label_get_text(s_sub), say) != 0) {
-            lv_label_set_text(s_sub, say);
-            lv_obj_set_style_text_color(s_sub, lv_color_hex(stage->note[0] ? C_WAIT : C_SOFT), 0);
-        }
+        ui_effect_say(s_sub, s_hue, s_what, stage->note);
     }
     if (lv_indev_get_next(NULL) && lv_indev_get_next(NULL)->proc.state == LV_INDEV_STATE_PRESSED) return;       // not under a finger
     stage_jam_view(&v);

@@ -72,13 +72,17 @@ function switchTile(b, [n, col, row, place]) {
 }
 
 // The controls of a favourite a pedal can move: not a time that follows the tempo, or that a 4-tap has in its timeline
-const controlsOf = f => EFFECTS[kindIn(f.m)][1][subOf(f.m)][2].map((p, i) => [i, p[0]]).filter(([i, name]) => name && !(i === 0 && (f.div || f.m === (9 << 3 | 6))));
+// Numbered as the controller has them: 0-3, then its further settings (not a choice), 8 = its output level
+const controlsOf = f => [...EFFECTS[kindIn(f.m)][1][subOf(f.m)][2].map((p, i) => [i, p[0]]).filter(([i, name]) => name && !(i === 0 && (f.div || f.m === (9 << 3 | 6)))),
+  ...further(0, f.m).map((x, i) => [4 + i, x && !Array.isArray(x[2]) && x[0]]).filter(x => x[1]), [8, 'Output level']];
+const controlNow = (f, i) => i < 4 ? f.p[i] : i < 8 ? f.ext?.[i - 4] || further(0, f.m)[i - 4]?.[1] : f.vol || 64;
+const controlText = (f, i, v) => i < 4 ? meaningOf(kindIn(f.m), subOf(f.m), i, v) : i === 8 ? outDb(v || 1) : (([, usual, show]) => show(v || (usual ? 1 : 0)))(further(0, f.m)[i - 4] || [, , percent]);
 function pedalCard(b, n) {
   const e = b.exp[n], [job, id, i, lo, hi] = e, f = job === JEXP.fav && favOf(id), on = id => b.sw.some(s => s[0] === SW.fav && s[1] === id), P = 'Pedal ' + 'AB'[n];
   const favs = lib.favs.filter(x => x === f || (on(x.id) && controlsOf(x).length));
   const start = (job, x) => {                // toe down: as the favourite has it
     const c = x ? controlsOf(x)[0][0] : 0;
-    return [job, x ? x.id : 0, c, 0, (x && x.p[c]) || 127];
+    return [job, x ? x.id : 0, c, 0, (x && controlNow(x, c)) || 127];
   };
   const what = select([...EXP.map(([v, t]) => opt(v + ',0', t)), h('optgroup', {label: 'Amps'}, Object.entries(JEXP_NAME).map(([v, t]) => opt(v + ',0', t))),
     favs.length > 0 && h('optgroup', {label: 'Effects on this board'}, favs.map(x => opt(JEXP.fav + ',' + x.id, x.name)))].filter(Boolean),
@@ -88,8 +92,8 @@ function pedalCard(b, n) {
     edited();
   }, P + ' moves');
   const list = f ? controlsOf(f) : job >= JEXP.amp1 && job <= JEXP.amps ? AMP_CONTROLS : null;
-  const which = list && select(list.map(([k, t]) => opt(k, t)), i, v => { e[2] = +v; e[3] = 0; e[4] = (f && f.p[v]) || 127; edited(); }, P + ' control');
-  const value = v => f ? meaningOf(kindIn(f.m), subOf(f.m), i, v) : job === JEXP.blend ? (v < 64 ? `${percent(127 - v)} amp 1` : `${percent(v)} amp 2`) : percent(v);
+  const which = list && select(list.map(([k, t]) => opt(k, t)), i, v => { e[2] = +v; e[3] = 0; e[4] = (f && controlNow(f, +v)) || 127; edited(); }, P + ' control');
+  const value = v => f ? controlText(f, i, v) : job === JEXP.blend ? (v < 64 ? `${percent(127 - v)} amp 1` : `${percent(v)} amp 2`) : percent(v);
   const end = (k, name) => range(name, e[k], value, v => { e[k] = v; edited(false); });
   return h('div', {className: 'card'}, h('div', {className: 'row'}, h('b', {}, P), h('div', {className: 'grow'}, what), which && h('div', {className: 'grow'}, which)),
     (list || job === JEXP.blend) && [end(3, `${P}, heel down`), end(4, `${P}, toe down`)],

@@ -125,7 +125,7 @@ static void jam_play(void);
 static void try_gone(void);
 
 // What was changed on the touchscreen in Jam mode and isn't saved: whole favourites, and settings of the amps `amp`
-static struct { fav_t fav[JAM_SWITCHES]; int favs; uint16_t amp; tweak_t tweak[TWEAKS_MAX]; uint8_t tweaks; int16_t blend; } s_try = { .blend = -1 };
+static struct { fav_t fav[JAM_SWITCHES]; int favs; uint16_t amp; tweak_t tweak[TWEAKS_MAX]; uint8_t tweaks; } s_try;
 
 // The pedal's slots
 static win_t s_slot[WIN_SLOTS];
@@ -329,6 +329,23 @@ static void exp_follow(bool now)
         return;
     }
     sent = t;
+    if (jam_now() && s_new_fx) {                         // the further settings and output levels, which only a board moves
+        static orl_state_t want;                         // only used locked
+        const size_t tail = ORL_STATE_FULL - ORL_ST_OUT_VOL;
+        want = s_live;
+        memcpy(want.b + ORL_ST_OUT_VOL, s_programmed.b + ORL_ST_OUT_VOL, tail);
+        for (int b = 0; b < ORL_BLOCKS; b++) {
+            for (int i = 4; i < JEXP_CONTROLS; i++) {
+                const uint8_t low = ctl_low(&want, b, TWEAK_P0 + i);
+                uint8_t v;
+                if (jam_exp(s_jam.exp, s_exp_at, s_jam.in, b, i, &v)) ctl_set(&want, b, TWEAK_P0 + i, v < low ? low : v);
+            }
+        }
+        if (memcmp(want.b + ORL_ST_OUT_VOL, s_live.b + ORL_ST_OUT_VOL, tail) != 0) {
+            orl_live_fxx(&want, &s_live);
+            s_live = want;
+        }
+    }
     uint8_t split[9];
     memcpy(split, s_programmed.b + ORL_ST_SPLIT, 9);
     tone_exp_levels(&s_programmed, s_exp, s_exp_at, split + 3);
@@ -421,7 +438,10 @@ static void sync_chain(const orl_state_t *want)
         uint8_t *was = orl_fx(&s_programmed, b), *live = orl_fx(&s_live, b);
         const uint8_t model = orl_fx_c(want, b)[1];
         orl_block_type(b, model);
-        if (orl_category(b, model) != orl_category(b, live[1])) memset(s_programmed.b + ORL_ST_EXT_P + b * 4, 0, 4);
+        if (orl_category(b, model) != orl_category(b, live[1])) {
+            memset(s_programmed.b + ORL_ST_EXT_P + b * 4, 0, 4);
+            memset(s_live.b + ORL_ST_EXT_P + b * 4, 0, 4);
+        }
         was[0] = live[0] = 0;
         was[1] = live[1] = model;
         memset(was + 2, 0xFF, 4);        // sync_live sends all four
@@ -734,22 +754,20 @@ static const fav_t *fav_of(uint16_t id)  // as it plays
     return i >= 0 ? &s_try.fav[i] : f;
 }
 
-static bool amps_tried(const tone_t *t) { return t && s_try.amp == t->id && (s_try.tweaks || s_try.blend >= 0); }
+static bool amps_tried(const tone_t *t) { return t && s_try.amp == t->id && s_try.tweaks; }
 static void amps_try(const tone_t *t, orl_state_t *st)
 {
     if (!amps_tried(t)) return;
     tone_tweak(st, s_try.tweak, s_try.tweaks);
-    if (s_try.blend >= 0 && st->b[ORL_ST_SPLIT]) st->b[ORL_ST_SPLIT + 8] = (uint8_t)s_try.blend;
 }
 static void amps_try_gone(void)
 {
     s_try.amp = s_try.tweaks = 0;
-    s_try.blend = -1;
 }
 
 static void try_gone(void)               // another board, or a song
 {
-    if (s_try.favs || s_try.tweaks || s_try.blend >= 0) NOTE("The changes that weren't saved are gone");
+    if (s_try.favs || s_try.tweaks) NOTE("The changes that weren't saved are gone");
     s_try.favs = 0;
     amps_try_gone();
 }
@@ -1084,7 +1102,7 @@ static void exp_name(const jam_exp_t *e, char *out, size_t max)
     if (e->job == EXP_WAH) strcpy(out, "Wah");
     else if (e->job && e->job < EXP_JOBS) strcpy(out, "Volume");
     else if (e->job == JEXP_BLEND) strcpy(out, "Blend of the amps");
-    else if (e->job == JEXP_FAV && f && (name = fx_param_name(fav_category(f), orl_sub(f->model), e->i))) snprintf(out, max, "%s: %s", f->name, name);
+    else if (e->job == JEXP_FAV && f && (name = ctl_exp_name(f->model, e->i))) snprintf(out, max, "%s: %s", f->name, name);
     else if (e->job >= JEXP_AMP1 && t && (name = fx_param_name(FX_AMP, orl_fx_c(&t->st, 3 + amp)[1], e->i))) {
         snprintf(out, max, "%s: %s", e->job == JEXP_AMPS ? "Both amps" : amp ? "Amp 2" : "Amp 1", name);
     }
@@ -1182,6 +1200,8 @@ void stage_chain(stage_chain_t *o)
     if (s) snprintf(o->part, sizeof(o->part), "%s", s->part[s_part].name);
     if (t) {
         const tone_tempo_t tempo = tempo_of(s, s_part, true);
+        o->st = st;
+        o->mixer = st.b[ORL_ST_SPLIT] != 0;
         snprintf(o->tone, sizeof(o->tone), "%s", t->name);
         o->own = s->part[s_part].tweaks > 0;
         for (int i = 0; i < ORL_BLOCKS; i++) {
@@ -1195,6 +1215,7 @@ void stage_chain(stage_chain_t *o)
             *f = (stage_fx_t){ .block = b, .model = fx[1], .on = fx[0], .tempo = tone_follows_tempo(&st, b, &tempo) };
             memcpy(f->p, fx + 2, 4);
             block_name(t, f);
+            f->song = f->tempo && (!st.b[ORL_ST_TEMPO_DIV + b] || ((f->cat == FX_DELAY || f->cat == FX_EXT) && s->delay_div));
         }
     }
     const song_t *u = lib_song(s_tw_song);
@@ -1233,6 +1254,8 @@ static void tweaks_gone(void)
     s_tweaks = 0;
 }
 
+bool stage_more(void) { return s_new_fx; }
+
 void stage_tweak(int block, int field, uint8_t value)
 {
     lock();
@@ -1240,8 +1263,10 @@ void stage_tweak(int block, int field, uint8_t value)
     orl_state_t st;
     if (s_edit.heard) NOTE("%s is open on the web page: change it there", s_edit.t.name);
     const bool ours = s && !s_edit.heard && !s_jam.on && (s_tw_song == 0 || (s_tw_song == s->id && s_tw_part == s_part));
-    if (ours && block >= 0 && block < ORL_BLOCKS && tweaked(s, s_part, &st)) {
-        if (tweak_put(s_tweak, &s_tweaks, (tweak_t){ block, orl_fx_c(&st, block)[1], field, value })) {
+    if (ours && block >= 0 && block <= TWEAK_MIX && tweaked(s, s_part, &st)) {
+        if (!tweak_put(s_tweak, &s_tweaks, (tweak_t){ block, block < ORL_BLOCKS ? orl_fx_c(&st, block)[1] : 0, field, value })) {
+            NOTE("That's too many changes at once: keep these first");
+        } else {
             s_tw_song = s->id;
             s_tw_part = s_part;
             // Asked for on or off by name: also when a button had switched it already
@@ -1284,6 +1309,7 @@ void stage_tweak_end(keep_t how)
             const tweak_t w = s_tweak[i];
             if (how == KEEP_TONE && t) {
                 tone_tweak(&t->st, &w, 1);
+                orl_eq_tidy(&t->st);
                 tone_knobs_out(&t->st);
                 s_tone_dirty[t - lib.tone] = true;
                 tweak_drop(mine->tweak, &mine->tweaks, w.block, w.field);
@@ -1292,7 +1318,7 @@ void stage_tweak_end(keep_t how)
                 part_t *o = &s->part[p];
                 const tone_t *ot = part_tone(o);
                 // Whole song: every part with the same effect in the same place
-                if (o == mine || (how == KEEP_SONG && ot && orl_fx_c(&ot->st, w.block)[1] == w.model)) {
+                if (o == mine || (how == KEEP_SONG && ot && tweak_fits(&ot->st, &w))) {
                     full |= !tweak_put(o->tweak, &o->tweaks, w);
                 }
             }
@@ -1546,18 +1572,18 @@ esp_err_t stage_fav_from(int block, const char *name)
 void stage_jam_amps(stage_chain_t *o)
 {
     memset(o, 0, sizeof(*o));
-    o->blend = -1;
     lock();
     const tone_t *t = jam_amp(0);
     if (t) {
         orl_state_t st = t->st;
         jam_amps(&st);
         amps_try(t, &st);
+        o->st = st;
+        o->mixer = st.b[ORL_ST_SPLIT] != 0;
         snprintf(o->tone, sizeof(o->tone), "%s", t->name);
         o->id = t->id;
         o->preset = t->amp;
         o->unsaved = amps_tried(t);
-        if (st.b[ORL_ST_SPLIT]) o->blend = (int8_t)st.b[ORL_ST_SPLIT + 8];
         for (int i = 0; i < ORL_BLOCKS; i++) {
             const int b = st.b[ORL_ST_ORDER + i];
             if (b >= ORL_BLOCKS) continue;
@@ -1582,8 +1608,8 @@ void stage_jam_tweak(int block, int field, uint8_t value)
             amps_try_gone();
             s_try.amp = t->id;
         }
-        if (block == TWEAK_BLEND) s_try.blend = value;
-        else if (block >= 0 && block < ORL_BLOCKS) tweak_put(s_try.tweak, &s_try.tweaks, (tweak_t){ (uint8_t)block, orl_fx_c(&t->st, block)[1], (uint8_t)field, value });
+        const uint8_t model = block >= 0 && block < ORL_BLOCKS ? orl_fx_c(&t->st, block)[1] : 0;
+        if (!tweak_put(s_try.tweak, &s_try.tweaks, (tweak_t){ (uint8_t)block, model, (uint8_t)field, value })) NOTE("That's too many changes at once: save these first");
         jam_play();
     }
     unlock();
@@ -1633,6 +1659,7 @@ esp_err_t stage_jam_amps_keep(const char *name)
             err = amps_new(t, &st, name, &to);
         } else {
             t->st = st;
+            orl_eq_tidy(&t->st);
             tone_knobs_out(&t->st);
             s_tone_dirty[t - lib.tone] = true;
         }

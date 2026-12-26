@@ -157,6 +157,7 @@ void page_part(void)
             if (!on) lv_obj_set_style_text_color(b, lv_color_hex(C_FAINT), 0);
         }
     }
+    if (s_chain.mixer) ui_item_color(ui_item("Mixer of the two paths", false, on_block, TWEAK_MIX), ui_fx_color(0));
     if (s_chain.count) ui_item(s_taken ? LV_SYMBOL_OK "  Saved as an amp preset" : LV_SYMBOL_SAVE "  Save the amps as a preset for Jam mode", false, on_take, 0);
     s_taken = false;
     if (s_chain.own) {
@@ -165,12 +166,7 @@ void page_part(void)
     }
 }
 
-static void on_param(lv_event_t *e)
-{
-    const int v = lv_slider_get_value(lv_event_get_target(e));
-    show_value(DATA(e), v);
-    stage_tweak(s_block, TWEAK_P0 + DATA(e), v);
-}
+static void set_part(int field, uint8_t v) { stage_tweak(s_block, field, v); }
 
 static void on_switch(lv_event_t *e)
 {
@@ -189,37 +185,25 @@ void page_block(int block)
     stage_chain(&s_chain);
     const stage_fx_t *f = NULL;
     for (int i = 0; i < s_chain.count; i++) if (s_chain.fx[i].block == block) f = &s_chain.fx[i];
-    if (!f || s_chain.elsewhere) {
+    const bool mixer = block == TWEAK_MIX && s_chain.mixer;
+    if ((!f && !mixer) || s_chain.elsewhere) {
         page_part();
         return;
     }
     s_block = block;
-    const bool effect = f->cat < FX_AMP, fav = effect && f->cat >= 2;
+    const bool effect = f && f->cat < FX_AMP, fav = effect && f->cat >= 2;
     const uint32_t color = ui_fx_color(effect ? f->cat : 0);
     char kind[96];
     snprintf(kind, sizeof(kind), "%s%s%s", effect ? fx_category_name(f->cat) : "", effect ? ", in " : "In ", s_chain.part);
-    lv_obj_t *p = ui_effect_panel(effect ? fx_model_name(f->cat, f->model) : f->name, kind, effect ? f->cat : 0, fav ? 292 : 440, NULL);
+    lv_obj_t *p = ui_effect_panel(mixer ? "Mixer of the two paths" : effect ? fx_model_name(f->cat, f->model) : f->name, kind, effect ? f->cat : 0, fav ? 284 : 440, NULL);
     opened(BLOCK);
-    ui_on_off(p, f->on, color, on_switch);
+    if (f) ui_on_off(p, f->on, color, on_switch);
     if (fav) {
         lv_obj_t *b = ui_button(p, s_taken ? LV_SYMBOL_OK "  Saved" : LV_SYMBOL_SAVE "  Favorite", LV_ALIGN_TOP_RIGHT, -278, 6, on_take, 1, NULL);
         lv_obj_set_width(b, 150);
     }
     s_taken = false;
-    int rows = 0;
-    for (int i = 0; i < 4; i++) {
-        const char *name = fx_param_name(f->cat, f->model, i);
-        if (!name) continue;
-        const int y = 96 + 70 * rows++;
-        if (i == 0 && f->tempo) {
-            lv_label_set_text(ui_label(p, &lv_font_montserrat_28, C_TEXT, LV_ALIGN_TOP_LEFT, 20, y, 150), name);
-            lv_label_set_text(ui_label(p, &lv_font_montserrat_28, C_SOFT, LV_ALIGN_TOP_LEFT, 196, y, 0), "follows the song's tempo");
-        } else {
-            ui_slider(p, y, name, f->p[i], color, on_param, i, &s_value[i]);
-            show_value(i, f->p[i]);
-        }
-    }
-    if (!rows) lv_label_set_text(ui_label(p, &lv_font_montserrat_28, C_SOFT, LV_ALIGN_CENTER, 0, 0, 0), "Edit this one in OpenRig");
+    ui_controls(p, &s_chain.st, block, s_where, false, f && f->song ? "The song's" : NULL, color, set_part);
 
     ui_button(p, LV_SYMBOL_LEFT "  Part", LV_ALIGN_BOTTOM_LEFT, 12, -10, on_back, 0, NULL);
     static const char *const TEXT[] = { "This part", "Whole song", "Everywhere", "Undo" };

@@ -325,19 +325,19 @@ def test_tweaks(lib, presets):
     st = State((U8 * STATE)(*body(presets[0][0])))
     before = bytes(st.b)
     model = before[18 + 7 * 6 + 1]
-    tw, n = (Tweak * 24)(), U8()
+    tw, n = (Tweak * 32)(), U8()
     put = lambda *a: lib.tweak_put(tw, ct.byref(n), Tweak(*a))
     assert put(7, model, 3, 99) and put(7, model, 3, 33) and put(7, model, 0, 0) and n.value == 2
-    assert not put(14, 0, 1, 1) and not put(7, model, 5, 1) and not put(7, model, 1, 128)
+    assert not put(15, 0, 1, 1) and not put(7, model, 89, 1) and not put(7, model, 1, 128)
     assert put(8, 99, 1, 5)                  # made for another effect: no longer counts
     lib.tone_tweak(ct.byref(st), tw, n.value)
     assert {i: st.b[i] for i in range(275) if st.b[i] != before[i]} == {18 + 42: 0, 18 + 42 + 4: 33}
     lib.tweak_drop(tw, ct.byref(n), 7, 3)
     assert n.value == 2 and sorted((t.block, t.field) for t in tw[:2]) == [(7, 0), (8, 1)]
-    for b in range(5):
-        for f in range(5):
+    for b in range(6):
+        for f in range(6):
             put(b, 0, f, 1)
-    assert n.value == 24 and not put(13, 0, 1, 1) and put(7, model, 0, 1)
+    assert n.value == 32 and not put(13, 0, 1, 1) and put(7, model, 0, 1)
 
 
 def bands_of(lib, s, b):
@@ -1413,7 +1413,7 @@ def test_expression_pedals(lib):
 
 class Fav(ct.Structure):
     _fields_ = [("name", ct.c_char * 24), ("model", U8), ("p", U8 * 4), ("ext", U8 * 4), ("before", ct.c_bool),
-                ("vol", U8), ("div", U8), ("own", U8 * 35), ("id", ct.c_uint16)]
+                ("vol", U8), ("div", U8), ("own", U8 * 35), ("wide", U8 * 3), ("id", ct.c_uint16)]
 
 
 def fav(cat, sub, before=False, ext=(0, 0, 0, 0)):
@@ -1690,7 +1690,7 @@ def test_jam_pedals(lib):
     assert [(x.job, x.fav) for x in b.sw] == [(1, 7), (1, 8), (1, 9)] + [(0, 0)] * 5 + [(2, 0), (3, 0)] and not lib.board_ok(ct.byref(b))
     b.id = 1
     assert lib.board_ok(ct.byref(b))
-    for bad in (JamExp(5), JamExp(7), JamExp(13), JamExp(8, 1, 4), JamExp(8, 1, 0, 128), JamExp(8, 1, 0, 0, 255)):
+    for bad in (JamExp(5), JamExp(7), JamExp(13), JamExp(8, 1, 9), JamExp(8, 1, 0, 128), JamExp(8, 1, 0, 0, 255)):
         b.exp[1] = bad
         assert not lib.board_ok(ct.byref(b))
     b.exp[1], b.sw[4].job = JamExp(4), 6
@@ -1748,6 +1748,10 @@ def test_favorite_from_a_sound(lib, presets):                    # what jam_put 
         lib.jam_put(ct.byref(s), block, ct.byref(f), True)
         got = Fav()
         assert lib.fav_take(ct.byref(got), ct.byref(s), block)
+        wet = 202 + 2 * (cat == 10)                                  # and what the sound has for all of its kind
+        assert list(got.wide) == ([s.b[wet], 127 - s.b[wet + 1], s.b[266] if cat == 9 else s.b[197] & 3 if sub == 7 else 0] if cat in (9, 10)
+                                  else [s.b[267] if cat == 12 and sub < 2 else 0, 0, 0])
+        got.wide = f.wide
         assert bytes(got) == bytes(f), (cat, sub, block, n % 2)
     assert not any(lib.fav_take(ct.byref(Fav()), ct.byref(s), b) for b in (-1, 3, 4, 12, 13, 14))
     s.b[18], s.b[19] = 1, 1 << 3                                 # a gate goes with the amps
@@ -1770,4 +1774,138 @@ def test_new_favorite(lib):
             assert f.model == (11 if (cat, sub) == (9, 8) else cat << 3 | sub)
             assert f.before == (cat in (2, 3, 5, 8, 11, 13, 14))
     assert made > 70
-    assert not any(lib.fav_start(ct.byref(Fav()), c, m) for c, m in ((0, 0), (1, 0), (9, 6), (4, 4), (4, 7), (15, 0), (32, 0), (9, 9)))
+    assert not any(lib.fav_start(ct.byref(Fav()), c, m) for c, m in ((0, 0), (1, 0), (15, 0), (32, 0), (9, 9)))
+
+
+class Ctl(ct.Structure):
+    _fields_ = [("field", U8), ("page", U8), ("lo", U8), ("n", U8), ("mid", ct.c_bool), ("shared", ct.c_bool), ("name", ct.c_char * 12)]
+
+
+def controls(lib, st, block, more=True):
+    out = (Ctl * 40)()
+    n = lib.ctl_list(ct.byref(st), block, more, out)
+    assert n < 40
+    return list(out[:n])
+
+
+def ctl_lib(lib):
+    for f in ("ctl_set", "fav_start", "fav_ok", "fav_take", "tone_ok"):
+        getattr(lib, f).restype = ct.c_bool
+    lib.ctl_get.restype = U8
+    lib.ctl_page_name.restype = lib.ctl_exp_name.restype = ct.c_char_p
+    lib.ctl_list.argtypes = [ct.c_void_p, ct.c_int, ct.c_bool, ct.c_void_p]
+    lib.ctl_set.argtypes = [ct.c_void_p, ct.c_int, ct.c_int, U8]
+    lib.ctl_get.argtypes = [ct.c_void_p, ct.c_int, ct.c_int]
+    lib.ctl_text.argtypes = [ct.c_void_p, ct.c_int, ct.c_int, U8, ct.c_char_p, ct.c_size_t]
+    return lib
+
+
+def test_every_control(lib):
+    """All an effect can be set to, in every type: listed, set, read back, said, and kept in a favourite."""
+    ctl_lib(lib)
+    seen = {}
+    for cat in range(1, 16):
+        for sub in range(9):
+            f = Fav()
+            if not lib.fav_start(ct.byref(f), cat, sub):
+                continue
+            f.id = 1
+            s = State()
+            lib.fav_state(ct.byref(s), ct.byref(f))
+            assert lib.tone_ok(ct.byref(s)), (cat, sub)
+            assert lib.tone_ok(ct.byref(s))
+            if cat == 4:                                         # a slope without a cut isn't kept
+                assert lib.ctl_set(ct.byref(s), 0, 20, 30) and lib.ctl_set(ct.byref(s), 0, 21, 90)
+            ctls = controls(lib, s, 0)
+            seen[cat, sub] = names = [c_.name.decode() for c_ in ctls]
+            assert len({c_.field for c_ in ctls}) == len(ctls) and len({(c_.page, c_.name) for c_ in ctls if c_.name != b"Slope"}) + 2 * (cat == 4) == len(ctls), names
+            assert all(sum(x.page == p for x in ctls) <= 11 for p in range(4)) and all(lib.ctl_page_name(ct.byref(s), 0, x.page) for x in ctls)
+            for c_ in ctls:
+                was = lib.ctl_get(ct.byref(s), 0, c_.field)
+                texts = set()
+                for v in range(c_.lo, c_.n or 128):
+                    x = State.from_buffer_copy(s)
+                    if 72 <= c_.field < 76 and v > 95:           # up to 2 x Time
+                        continue
+                    assert lib.ctl_set(ct.byref(x), 0, c_.field, v) and lib.ctl_get(ct.byref(x), 0, c_.field) == v, (cat, sub, c_.name, v)
+                    t = ct.create_string_buffer(24)
+                    lib.ctl_text(ct.byref(x), 0, c_.field, v, t, 24)
+                    assert t.value and b"?" not in t.value, (cat, sub, c_.name, v)
+                    texts.add(t.value)
+                    assert lib.tone_ok(ct.byref(x))
+                    if not c_.shared and v % 9 == 0:
+                        g, back = Fav.from_buffer_copy(f), State()
+                        lib.fav_update(ct.byref(g), ct.byref(x))
+                        assert lib.fav_ok(ct.byref(g)) and (g.name, g.id, g.before) == (f.name, 1, f.before)
+                        lib.fav_state(ct.byref(back), ct.byref(g))
+                        assert lib.ctl_get(ct.byref(back), 0, c_.field) == v, (cat, sub, c_.name, v)
+                    lib.orl_eq_tidy(ct.byref(x))
+                    assert lib.ctl_get(ct.byref(x), 0, c_.field) == v, ("tidy", cat, sub, c_.name, v)
+                assert len(texts) == c_.n or (not c_.n and len(texts) > 2), (cat, sub, c_.name, texts)
+                assert c_.lo <= was < (c_.n or 128)
+                assert not c_.n or not lib.ctl_set(ct.byref(s), 0, c_.field, c_.n)
+    assert "Shape" in seen[7, 3] and "Shape" in seen[7, 4] and "Attack" in seen[7, 6] and "Interval" in seen[10, 7] and "Motion" in seen[12, 0]
+    assert seen[9, 8][:9] == ["Time", "Fdbk", "Mix", "Mod", "Speed", "Satur.", "Spacing", "Sync", "Output"]
+    assert len(seen[4, 5]) == 10 + 1 + 5 and len(seen[4, 6]) == 30 + 1 + 3 + 5 and {"Level 1", "Time 4", "Pan 2", "Fdbk 3"} <= set(seen[9, 6])
+    s = State()                                                  # the mixer, only with two paths; no names for what isn't there
+    assert controls(lib, s, 14) == [] and not lib.ctl_set(ct.byref(s), 14, 88, 5) and not lib.ctl_set(ct.byref(s), 3, 9, 5)
+    s.b[116] = 1
+    assert [x.name for x in controls(lib, s, 14)] == [b"Blend", b"Level A", b"Level B", b"Pan A", b"Pan B", b"Phase B"]
+    assert lib.ctl_set(ct.byref(s), 14, 88, 5) and s.b[116 + 8] == 5
+    assert [lib.ctl_exp_name(7 << 3 | 3, i) for i in range(9)] == [b"Rate", b"Depth", b"Mix", b"Spread", b"Shape", None, None, None, b"Output"]
+    assert lib.ctl_exp_name(11, 7) is None and lib.ctl_exp_name(11, 5) == b"Speed"
+
+
+def test_controls_on_the_web_page(lib, tmp_path):
+    """web/presets.js has the same fields as rig_ctl.c, and the touchscreen all the further settings that the page has."""
+    ctl_lib(lib)
+    r, cases = random.Random(5), []
+    for n in range(600):
+        s, block = State(), r.choice([0, 1, 2, 5, 6, 7, 8, 9, 10, 11])
+        f, other = Fav(), Fav()
+        while not lib.fav_start(ct.byref(f), r.choice([2, 3, 4, 4, 4, 6, 7, 8, 9, 9, 10, 12, 13, 15]), r.randrange(9)):
+            pass
+        lib.fav_start(ct.byref(other), *r.choice([(9, 6), (9, 0), (10, 2), (4, 5), (4, 6)]))
+        lib.fav_state(ct.byref(s), ct.byref(other))              # in block 0
+        if block == 0:
+            block = 1
+        lib.jam_put(ct.byref(s), block, ct.byref(f), True)
+        s.b[207] = 3
+        s.b[116] = r.randrange(2)
+        mix = bool(s.b[116]) and r.random() < 0.1
+        lib.orl_eq_tidy(ct.byref(s))
+        before = bytes(s.b)
+        b = 14 if mix else block
+        todo = []
+        for c_ in r.sample(controls(lib, s, b), min(4, len(controls(lib, s, b)))):
+            v = r.randrange(c_.lo, c_.n or (96 if 72 <= c_.field < 76 else 128))
+            assert lib.ctl_set(ct.byref(s), b, c_.field, v)
+            todo.append([c_.field, v])
+        lib.orl_eq_tidy(ct.byref(s))
+        cases.append([before.hex(), b, todo, bytes(s.b).hex()])
+    further = {f"{cat}/{sub}": sum(lib.ctl_exp_name(cat << 3 | sub if (cat, sub) != (9, 8) else 11, i) is not None for i in range(4, 8))
+               for cat in range(1, 16) for sub in range(9) if sub < 8 or cat == 9}
+    (tmp_path / "cases.json").write_text(json.dumps([cases, further]))
+    (tmp_path / "run.js").write_text("""
+const fs = require('fs'), vm = require('vm'), web = process.argv[2] + '/';
+const any = () => new Proxy(function () {}, {get: (t, k) => k === Symbol.toPrimitive ? () => '' : any(), apply: any, set: () => true});
+const ctx = vm.createContext({document: any(), window: any(), localStorage: {getItem: () => null}, setTimeout: () => 0, setInterval: () => 0, addEventListener() {}, console,
+  now: {pedal: '1.4.14'}, h: any(), $: any(), lib: {}, structuredClone});
+vm.runInContext("'use strict';" + ['effects', 'editor', 'extras', 'presets'].map(f => fs.readFileSync(web + f + '.js', 'utf8')).join(String.fromCharCode(10)) + `
+globalThis.run = ([cases, exp]) => {
+  for (const [before, b, todo, after] of cases) {
+    const st = spreadEqs(unhex(before));
+    for (const [field, v] of todo) ctlSet(st, b, field, v);
+    const got = hex(tidyEqs(st));
+    if (got !== after) return 'block ' + b + ' ' + JSON.stringify(todo) + ' at ' + [...unhex(got)].map((x, i) => x === unhex(after)[i] ? '' : i + ':' + x + '/' + unhex(after)[i]).filter(Boolean).join(' ');
+  }
+  for (const k in exp) {
+    const [cat, sub] = k.split('/').map(Number), has = further(0, typeOf(cat, sub)).filter(x => x && !Array.isArray(x[2])).length;
+    if (EFFECTS[cat]?.[1][sub] && has !== exp[k]) return k + ': ' + has + ' on the page, ' + exp[k] + ' on the touchscreen';
+  }
+  return 'same';
+}`, ctx);
+console.log(ctx.run(JSON.parse(fs.readFileSync(process.argv[3], 'utf8'))));
+""", encoding="utf-8")
+    out = subprocess.run(["node", tmp_path / "run.js", ROOT / "web", tmp_path / "cases.json"], capture_output=True, text=True, encoding="utf-8")
+    assert out.stdout.strip() == "same", out.stdout + out.stderr[-1500:]

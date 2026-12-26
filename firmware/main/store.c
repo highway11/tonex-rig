@@ -555,6 +555,7 @@ static bool parse_fav(const cJSON *j, fav_t *f)
     bytes_in(j, "p", f->p, 4);
     bytes_in(j, "ext", f->ext, 4);
     bytes_in(j, "own", f->own, fav_own(f));
+    bytes_in(j, "wide", f->wide, 3);
     return fav_ok(f);
 }
 
@@ -729,6 +730,7 @@ char *store_songs_json(void)
         bytes_out(o, "p", f->p, 4);
         bytes_out(o, "ext", f->ext, 4);
         bytes_out(o, "own", f->own, fav_own(f));
+        bytes_out(o, "wide", f->wide, 3);
     }
     a = cJSON_AddArrayToObject(root, "boards");
     for (int n = 0; n < lib.boards; n++) {

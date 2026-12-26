@@ -647,6 +647,27 @@ static void drag(int y, int x0, int x1)
     s_touching = false;
     run(150);
 }
+static lv_obj_t *exact_text(lv_obj_t *o, const char *text)
+{
+    for (int i = (int)lv_obj_get_child_cnt(o) - 1; i >= 0; i--) {
+        lv_obj_t *f = exact_text(lv_obj_get_child(o, i), text);
+        if (f) return f;
+    }
+    return lv_obj_check_type(o, &lv_label_class) && !strcmp(lv_label_get_text(o), text) ? o : NULL;
+}
+static void pull(const char *name, int by)       // a control's bar, so many pixels up
+{
+    lv_obj_t *l = ui_open() ? exact_text(ui_open(), name) : NULL;
+    CHECK(l != NULL, "no control \"%s\"", name);
+    if (!l) return;
+    lv_area_t a;
+    lv_obj_get_coords(lv_obj_get_parent(l), &a);
+    const int y = by > 0 ? 380 : 180;
+    s_touching = true;
+    for (int i = 0; i <= 20; i++) { s_finger = (lv_point_t){ (a.x1 + a.x2) / 2, y - by * i / 20 }; run(i ? 15 : 60); }
+    s_touching = false;
+    run(150);
+}
 static void press(int b) { stage_button(b, true); run(30); stage_button(b, false); run(30); }
 static void nav(bool next) { ui_nav(next, true); run(60); ui_nav(next, false); run(30); }
 
@@ -1382,7 +1403,8 @@ static void jam_touch(void)              // boards, favourites and amps changed 
 {
     printf("== editing in jam mode\n");
     stage_jam_t v;
-    stage_chain_t c;
+    static stage_chain_t c;
+    fav_t f;
     const int boards = lib.boards, favs = lib.favs, tones = lib.tones;
     stage_jam(4); run(2500);
     for (int i = 0; i < 8; i++) if (jam_on(i)) jam_tap(i);
@@ -1403,18 +1425,18 @@ static void jam_touch(void)              // boards, favourites and amps changed 
     CHECK(lib.favs == favs + 1 && v.tile[3].on && v.tile[3].fav == lib.fav[favs].id && v.tile[3].cat == FX_REVERB, "a new effect, heard at once");
     const uint8_t first = lib.fav[favs].p[0], fresh[4] = { fx_param_start(FX_REVERB, 1, 0), fx_param_start(FX_REVERB, 1, 1), fx_param_start(FX_REVERB, 1, 2), fx_param_start(FX_REVERB, 1, 3) };
     CHECK(!memcmp(lib.fav[favs].p, fresh, 4), "as OpenRig starts it");
-    drag(113, 420, 560); run(200);
+    pull("Decay", 60); run(200);
     const uint8_t moved = tile_p(3, 0);
     CHECK(moved != first && moved != 255 && lib.fav[favs].p[0] == first && find_text(ui_open(), "Save as new"), "heard, not saved: %d", moved);
     shot("17f_changed");
     tap_on("Undo"); run(300);
     CHECK(tile_p(3, 0) == first && !find_text(ui_open(), "Undo"), "undone");
-    drag(113, 420, 560); run(200); tap_on("Save"); run(300);          // the topmost one that says it: Save as new
+    pull("Decay", 60); run(200); tap_on("Save"); run(300);          // the topmost one that says it: Save as new
     if (find_text(lv_scr_act(), "Name of the new favorite")) name_it("Big plate");
     run(500);
     CHECK(lib.favs == favs + 2 && jam_fav("Big plateq") && jam_fav("Big plateq")->p[0] != first && lib.fav[favs].p[0] == first
           && lib.board[boards].sw[3].fav == jam_fav("Big plateq")->id && tile_p(3, 0) == jam_fav("Big plateq")->p[0], "saved as a new one, in its place");
-    drag(183, 420, 560); run(200);
+    pull("Damp", 80); run(200);
     lv_obj_t *l = find_text(ui_open(), "Undo");
     CHECK(l != NULL, "changed again");
     const uint8_t second = tile_p(3, 1);
@@ -1431,9 +1453,86 @@ static void jam_touch(void)              // boards, favourites and amps changed 
     tap_on("Undo"); run(1500); tap_on("Close"); run(60);
     check_jam("after editing effects", v.amp);
 
-    tile(1); tap_on("Tempo"); run(60); tap_on("Dotted 1/8"); run(400);
-    CHECK(find_text(ui_open(), "Dotted 1/8 of the tempo"), "its speed follows");
+    tile(1); shot("17o_controls"); tap_on("1/8 dot"); run(400);
+    CHECK(stage_fav(jam_fav("Chorus")->id, &f) && f.div == 2, "its speed follows: %d", f.div);
+    pull("Rate", 60);
+    CHECK(stage_fav(jam_fav("Chorus")->id, &f) && f.p[0] == jam_fav("Chorus")->p[0], "so it isn't set by hand");
     tap_on("Undo"); run(300); tap_on("Close"); run(60);
+
+    // The further settings: in the pedal at once, saved, moved by a pedal
+    if (!jam_on(2)) jam_tap(2);
+    run(300);
+    tile(2); shot("17p_shape");
+    const int trem = jam_block("Tremolo");
+    const bool more = stage_more();                                  // 1.3.x has no such settings
+    if (more) pull("Shape", 100);
+    else pull("Spread", 100);
+    run(200);
+    CHECK(trem >= 0 && stage_fav(jam_fav("Tremolo")->id, &f) && (f.ext[0] > 90 || !more), "a square tremolo: %d", f.ext[0]);
+    if (stage_more()) CHECK(s_live_v16[17 + trem * 4] == f.ext[0], "the pedal has it: %d", s_live_v16[17 + trem * 4]);
+    if (more) pull("Output", -60);
+    run(200);
+    if (stage_more()) CHECK(s_live_v16[3 + trem] > 0 && s_live_v16[3 + trem] < 64, "softer: %d", s_live_v16[3 + trem]);
+    shot("17q_changed");
+    touch(300, 440); run(400);                                       // Save
+    CHECK(jam_fav("Tremolo")->ext[0] == f.ext[0] && jam_fav("Tremolo")->p[3] == f.p[3] && (jam_fav("Tremolo")->vol || !more), "saved: %d", jam_fav("Tremolo")->ext[0]);
+    tap_on("Close"); run(60);
+    if (stage_more()) {
+        stage_lock();
+        stage_board()->exp[0] = (jam_exp_t){ JEXP_FAV, jam_fav("Tremolo")->id, 4, 0, 127 };
+        stage_edited();
+        stage_unlock();
+        for (int i = 0; i < 3; i++) stage_pedals((const uint16_t[]){ 270, 270 }), run(30);     // as they are read, again and again
+        CHECK(s_live_v16[17 + trem * 4] == 1, "the shape by pedal, heel: %d", s_live_v16[17 + trem * 4]);
+        for (int i = 0; i < 3; i++) stage_pedals((const uint16_t[]){ 2990, 270 }), run(30);
+        CHECK(s_live_v16[17 + trem * 4] == 127, "toe: %d", s_live_v16[17 + trem * 4]);
+        tap_on("Pedal A"); run(60); shot("17r_pedal_shape"); tap_on("Close"); run(60);
+        for (int i = 0; i < 8; i++) stage_pedals(NULL);
+        run(60);
+        CHECK(s_live_v16[17 + trem * 4] == f.ext[0], "let go: %d", s_live_v16[17 + trem * 4]);
+        stage_lock();
+        stage_board()->exp[0] = (jam_exp_t){ .hi = 127 };
+        stage_edited();
+        stage_unlock();
+        run(100);
+    }
+    jam_tap(2); run(300);
+    static const struct { uint8_t cat, type; const char *shot; } LOOK[] = { { FX_DELAY, 8, "17s_twin" }, { FX_DELAY, 6, "17t_taps" }, { FX_EQ, 5, "17u_graphic" },
+        { FX_EQ, 6, "17v_param" }, { FX_PITCH, 6, "17w_harmony" }, { FX_REVERB, 7, "17x_shimmer" }, { FX_FREEZE, 3, "17y_grab" } };
+    for (size_t i = 0; i < sizeof(LOOK) / sizeof(LOOK[0]); i++) {     // the ones with the most
+        CHECK(fav_start(&f, LOOK[i].cat, LOOK[i].type) && stage_fav_add(&f) == ESP_OK, "%s", LOOK[i].shot);
+        stage_lock();
+        const jam_switch_t had = stage_board()->sw[4];
+        stage_board()->sw[4] = (jam_switch_t){ SW_FAV, f.id };
+        stage_edited();
+        stage_unlock();
+        run(100);
+        page_switch(4); run(60); shot(LOOK[i].shot);
+        const char *tab = f.model == ORL_MODEL_TWIN && more ? "Cuts, ducking" : LOOK[i].type == 6 && LOOK[i].cat == FX_DELAY ? "Taps" : LOOK[i].cat == FX_EQ ? "Cuts, level" : NULL;
+        if (tab) {
+            char name[40];
+            sprintf(name, "%s2", LOOK[i].shot);
+            tap_on(tab); run(60); shot(name);
+        }
+        if (LOOK[i].cat == FX_EQ && LOOK[i].type == 6) {
+            tap_on("5"); run(100);
+            CHECK(stage_fav(f.id, &f) && f.own[31] & EQ_PARAM5, "five bands");
+            tap_on("Gain"); run(60); pull("808", 50); run(100);
+            CHECK(stage_fav(f.id, &f) && f.own[7] > 64, "a band up: %d", f.own[7]);
+        }
+        if (LOOK[i].type == 6 && LOOK[i].cat == FX_DELAY) {
+            pull("Time 1", 60);
+            CHECK(stage_fav(f.id, &f) && f.own[1] > 16 && f.own[16] == 64, "a tap later: %d", f.own[1]);
+        }
+        tap_on("Close"); run(60);
+        stage_lock();
+        stage_board()->sw[4] = had;
+        stage_edited();
+        stage_unlock();
+        stage_fav_delete(f.id);
+    }
+    run(1500);
+    check_jam("after the further settings", v.amp);
 
     tap_on("Amps"); run(100); shot("17h_amps");
     stage_jam_amps(&c);
@@ -1442,7 +1541,8 @@ static void jam_touch(void)              // boards, favourites and amps changed 
     while (amp < c.count && c.fx[amp].block != 3) amp++;
     const uint8_t gain = c.fx[amp].p[0];
     const uint16_t was = c.id;
-    tap_on("Amp 1"); run(60); drag(113, 420, 300); run(300);
+    const char *input = fx_param_name(FX_AMP, c.fx[amp].model, 0);
+    tap_on("Amp 1"); run(60); pull(input, gain > 60 ? -60 : 60); run(300);
     const uint8_t turned = orl_fx(&s_live, 3)[2];
     CHECK(turned != gain && orl_fx(&lib_tone(was)->st, 3)[2] == gain, "heard, not saved: %d, %d", turned, gain);
     shot("17i_amp");
@@ -1451,7 +1551,7 @@ static void jam_touch(void)              // boards, favourites and amps changed 
     if (!find_text(ui_open(), "Undo")) CHECK(false, "the page follows the amps");
     tap_on("Undo"); run(500);
     CHECK(orl_fx(&s_live, 3)[2] == gain, "undone: %d", orl_fx(&s_live, 3)[2]);
-    drag(113, 420, 300); run(300);
+    pull(input, gain > 60 ? -60 : 60); run(300);
     const uint8_t kept = orl_fx(&s_live, 3)[2];
     const int sel = s_selects;
     tap_on("Save as new"); run(60); name_it("Touch amps"); run(400);
@@ -1462,9 +1562,9 @@ static void jam_touch(void)              // boards, favourites and amps changed 
     check_jam("the new amps", "Touch ampsq");
     CHECK(tone_amps_only(&lib_tone(v.amp_id)->st), "amps only");
     stage_jam_amps(&c);
-    if (c.blend >= 0) {
-        tap_on("Blend of the amps"); run(60); drag(183, 300, 500); run(300);
-        CHECK(s_live.b[ORL_ST_SPLIT + 8] != c.blend, "the blend: %d", s_live.b[ORL_ST_SPLIT + 8]);
+    if (c.mixer) {
+        tap_on("Mixer"); run(60); pull("Blend", c.st.b[ORL_ST_SPLIT + 8] > 60 ? -60 : 60); run(300);
+        CHECK(s_live.b[ORL_ST_SPLIT + 8] != c.st.b[ORL_ST_SPLIT + 8], "the blend: %d", s_live.b[ORL_ST_SPLIT + 8]);
         const uint8_t mix = s_live.b[ORL_ST_SPLIT + 8];
         shot("17j_blend"); touch(200, 440); run(400);                // Save
         CHECK(lib_tone(v.amp_id)->st.b[ORL_ST_SPLIT + 8] == mix && s_selects == sel, "saved: %d", mix);
@@ -1501,7 +1601,6 @@ static void jam_touch(void)              // boards, favourites and amps changed 
     stage_jam_view(&v);
     CHECK(lib.boards == boards + 2 && !strcmp(v.board, "Copyq") && !memcmp(lib.board[boards].sw, lib.board[boards + 1].sw, sizeof(lib.board[0].sw)), "a copy: %s", v.board);
     check_jam("the copy", "Pair three");
-    fav_t f;
     CHECK(stage_fav(jam_fav("Cloud")->id, &f), "Cloud");
     f.p[1] ^= 5;
     stage_fav_try(&f); run(300);
@@ -2497,8 +2596,8 @@ int main(int argc, char **argv)
     shot("13_adjust_part");
     tap_on("Analog BBD"); shot("14_adjust_delay");
     int mix = orl_fx(&s_live, 7)[4];
-    drag(96 + 70 * 2 + 17, 196 + 430 * mix / 127, 196 + 430 * 100 / 127);
-    CHECK(abs(orl_fx(&s_live, 7)[4] - 100) < 6, "mix heard at once: %d", orl_fx(&s_live, 7)[4]);
+    pull("Mix", mix > 64 ? -90 : 90);
+    CHECK(abs(orl_fx(&s_live, 7)[4] - mix) > 25, "mix heard at once: %d", orl_fx(&s_live, 7)[4]);
     CHECK(s_selects <= before + 1, "adjusting restarted the sound");
     shot("15_adjusted");
     stage_chain_t c;

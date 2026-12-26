@@ -59,12 +59,13 @@ void tone_exp_levels(const orl_state_t *st, const uint8_t exp[EXP_PEDALS], const
 
 // What a song part changes in its tone. A tweak counts only while the block still runs the effect
 // it was made for.
-#define TWEAKS_MAX 24
-enum { TWEAK_ON, TWEAK_P0 };     // field: 0 = on/off, 1-4 = the block's settings
+#define TWEAKS_MAX 32
+enum { TWEAK_ON, TWEAK_P0 };     // field: 0 = on/off, 1-4 = the block's settings, the rest in rig_ctl.h
 typedef struct { uint8_t block, model, field, value; } tweak_t;
 
 bool tweak_put(tweak_t *list, uint8_t *n, tweak_t t);     // false when the list is full
 void tweak_drop(tweak_t *list, uint8_t *n, int block, int field);
+bool tweak_fits(const orl_state_t *st, const tweak_t *t); // the effect it was made for is there (model 0: the mixer)
 void tone_tweak(orl_state_t *st, const tweak_t *list, int n);
 
 // What the song's tempo does to it. Beat divisions are OpenRig's (tempo.h): 1 quarter, 2 dotted

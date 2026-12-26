@@ -178,19 +178,39 @@ void ui_ask(const char *title, const char *name, const char *(*then)(const char 
 
 lv_obj_t *ui_effect_panel(const char *title, const char *kind, uint8_t cat, int w, lv_obj_t **kind_obj)
 {
-    lv_obj_t *p = ui_panel(title), *i = lv_img_create(p), *t = lv_obj_get_child(p, 0);
+    lv_obj_t *p = ui_panel(""), *head = lv_obj_create(p), *i = lv_img_create(head);
+    lv_obj_set_pos(head, 0, 0);
+    lv_obj_set_size(head, 72 + w + 8, 70);
+    lv_obj_set_style_bg_color(head, lv_color_hex(ui_fx_color(cat)), 0);
+    lv_obj_set_style_border_width(head, 0, 0);
+    lv_obj_set_style_radius(head, 4, 0);
+    lv_obj_set_style_pad_all(head, 0, 0);
+    lv_obj_clear_flag(head, LV_OBJ_FLAG_SCROLLABLE);
     lv_img_set_src(i, &FX_ICON[cat & 15]);
-    lv_obj_set_pos(i, 12, 14);
+    lv_obj_set_pos(i, 12, 11);
     lv_obj_set_style_img_recolor_opa(i, LV_OPA_COVER, 0);
-    lv_obj_set_style_img_recolor(i, lv_color_hex(ui_fx_color(cat)), 0);
-    lv_obj_set_width(t, w);
+    lv_obj_set_style_img_recolor(i, lv_color_black(), 0);
+    lv_obj_t *t = ui_label(head, &lv_font_montserrat_28, 0, LV_ALIGN_TOP_LEFT, 72, 6, w), *k = ui_label(head, &lv_font_montserrat_20, 0, LV_ALIGN_TOP_LEFT, 72, 40, w);
     lv_obj_set_height(t, 34);
-    lv_obj_align(t, LV_ALIGN_TOP_LEFT, 72, 8);
-    lv_obj_t *k = ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_TOP_LEFT, 72, 44, w);
+    lv_label_set_text(t, title);
     lv_obj_set_height(k, 26);
     lv_label_set_text(k, kind);
     if (kind_obj) *kind_obj = k;
     return p;
+}
+
+void ui_effect_say(lv_obj_t *k, uint32_t color, const char *kind, const char *note)
+{
+    const char *say = note[0] ? note : kind;
+    if (strcmp(lv_label_get_text(k), say) == 0) return;
+    lv_label_set_text(k, say);
+    lv_obj_t *head = lv_obj_get_parent(k);
+    const lv_color_t ink = note[0] ? lv_color_white() : lv_color_black();
+    lv_obj_set_style_bg_color(head, lv_color_hex(note[0] ? 0x8E1B1B : color), 0);
+    for (uint32_t i = 0; i < lv_obj_get_child_cnt(head); i++) {
+        lv_obj_set_style_text_color(lv_obj_get_child(head, i), ink, 0);
+        lv_obj_set_style_img_recolor(lv_obj_get_child(head, i), ink, 0);
+    }
 }
 
 void ui_on_off(lv_obj_t *p, bool on, uint32_t color, lv_event_cb_t cb)

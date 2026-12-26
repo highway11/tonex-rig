@@ -2403,7 +2403,7 @@ def test_wide_jam_pedals(wide):
     page.get_by_role("button", name="New board").click()
     a, which = page.get_by_label("Pedal A moves"), page.get_by_label("Pedal A control")
     names = a.locator("optgroup").nth(1).locator("option").all_inner_texts()
-    assert "Cloud" in names and "Mid push" not in names and "Plate" not in names      # bands aren't controls; Plate is on no switch
+    assert "Cloud" in names and "Mid push" in names and "Plate" not in names          # an EQ has its output level; Plate is on no switch
     a.select_option("Tape")
     assert "Time" not in which.locator("option").all_inner_texts()    # it follows the tempo
     a.select_option("Cloud")

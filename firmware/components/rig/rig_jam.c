@@ -17,6 +17,7 @@ bool fav_ok(const fav_t *f)
     if (f->model > 127 || fx_model_name(cat, orl_sub(f->model))[0] == '?') return false;
     for (int i = 0; i < 4; i++) if (f->p[i] > 127 || f->ext[i] > 127) return false;
     for (int i = 0; i < ORL_EQ_OWN; i++) if (f->own[i] > 127) return false;
+    for (int i = 0; i < 3; i++) if (f->wide[i] > 127) return false;
     return f->vol <= 127 && f->div < TONE_DIVS;
 }
 
@@ -166,8 +167,8 @@ static bool in_front(uint8_t cat) { return rank(cat) <= rank(FX_FEEDBACK); }
 bool fav_start(fav_t *f, uint8_t cat, uint8_t type)
 {
     memset(f, 0, sizeof(*f));
-    if (cat < 2 || cat > FX_EXT || (cat == FX_DELAY && type == 6) || (cat == FX_EXT && type == 0)) return false;       // 15/0: the Dynamic EQ
-    bool any = false;
+    if (cat < 2 || cat > FX_EXT || (cat == FX_EXT && type == 0)) return false;       // 15/0: the Dynamic EQ
+    bool any = cat == FX_EQ;
     for (int i = 0; i < 4; i++) {
         any |= fx_param_name(cat, type, i) != NULL;
         f->p[i] = fx_param_start(cat, type, i);
@@ -177,6 +178,8 @@ bool fav_start(fav_t *f, uint8_t cat, uint8_t type)
     strncpy(f->name, name, sizeof(f->name) - 1);
     f->model = cat == FX_DELAY && type == ORL_SUB_TWIN ? ORL_MODEL_TWIN : FAV_MODEL(cat, type);
     f->before = in_front(cat);
+    if (cat == FX_DELAY && type == 6) f->div = 1;        // its taps are notes
+    if (cat == FX_EQ && type >= 4) eq_bands_start(type, f->own);
     return true;
 }
 
@@ -207,8 +210,7 @@ bool fav_take(fav_t *f, const orl_state_t *st, int block)
     f->before = before_amps(st, block);
     if (cat == FX_EQ) {
         if (orl_band_eq(st, block)) {
-            memcpy(f->own, orl_eq_bands(st, block), 32);
-            f->own[31] |= ORL_EQ_VALID;
+            eq_bands_of(st, block, f->own);
         }
         uint8_t cut[3];
         orl_eq_cut(st, block, cut);
@@ -226,7 +228,54 @@ bool fav_take(fav_t *f, const orl_state_t *st, int block)
             if (unit[0] == block) memcpy(f->own, unit + 1, FAV_TAPS);
         }
     }
+    const uint8_t *wet = st->b + ORL_ST_FX_TONE + (cat == FX_REVERB ? 2 : 0);
+    if (cat == FX_DELAY || cat == FX_REVERB) {
+        f->wide[0] = wet[0];
+        f->wide[1] = (uint8_t)(127 - wet[1]);
+        f->wide[2] = cat == FX_DELAY ? st->b[ORL_ST_DUCK] : orl_sub(fx[1]) == 7 ? st->b[ORL_ST_REV_EXT] & 3 : 0;
+    } else if (cat == FX_FREEZE && orl_sub(fx[1]) < 2) {
+        f->wide[0] = st->b[ORL_ST_MOTION];
+    }
     return true;
+}
+
+static void widen(orl_state_t *st, const fav_t *f)       // for all of its kind
+{
+    const uint8_t cat = fav_category(f);
+    uint8_t *wet = st->b + ORL_ST_FX_TONE + (cat == FX_REVERB ? 2 : 0);
+    if (cat == FX_DELAY || cat == FX_REVERB) {
+        wet[0] = f->wide[0];
+        wet[1] = (uint8_t)(127 - f->wide[1]);
+        if (cat == FX_DELAY) st->b[ORL_ST_DUCK] = f->wide[2];
+        else st->b[ORL_ST_REV_EXT] = f->wide[2] & 3;
+    } else if (cat == FX_FREEZE) {
+        st->b[ORL_ST_MOTION] = f->wide[0];
+    }
+}
+
+void fav_state(orl_state_t *st, const fav_t *f)
+{
+    memset(st, 0, sizeof(*st));
+    for (int b = 0; b < ORL_BLOCKS; b++) st->b[ORL_ST_ORDER + b] = (uint8_t)b;
+    for (int u = 0; u < 2; u++) st->b[ORL_ST_MTAP + u * (FAV_TAPS + 1)] = 0x7F;
+    st->b[ORL_ST_FX_TONE + 1] = st->b[ORL_ST_FX_TONE + 3] = st->b[ORL_ST_EQ_CUT + 1] = 127;
+    jam_put(st, 0, f, true);
+    if (fav_category(f) == FX_EQ && orl_band_eq(st, 0)) {
+        uint8_t e[32];
+        eq_bands_of(st, 0, e);                           // its own from here on
+        orl_eq_set_bands(st, 0, e);
+    }
+    widen(st, f);
+}
+
+void fav_update(fav_t *f, const orl_state_t *st)
+{
+    fav_t now;
+    if (!fav_take(&now, st, 0)) return;
+    memcpy(now.name, f->name, sizeof(now.name));
+    now.id = f->id;
+    now.before = f->before;
+    *f = now;
 }
 
 void jam_empty(orl_state_t *st, int block)
@@ -246,7 +295,7 @@ bool board_ok(const board_t *b)
     for (int i = 0; i < JAM_SWITCHES; i++) if (b->sw[i].job >= SW_JOBS) return false;
     for (int i = 0; i < EXP_PEDALS; i++) {
         const jam_exp_t *e = &b->exp[i];
-        if ((e->job >= EXP_JOBS && e->job < JEXP_FAV) || e->job >= JEXP_JOBS || e->i > 3 || e->lo > 127 || e->hi > 127) return false;
+        if ((e->job >= EXP_JOBS && e->job < JEXP_FAV) || e->job >= JEXP_JOBS || e->i >= JEXP_CONTROLS || e->lo > 127 || e->hi > 127) return false;
     }
     return true;
 }
@@ -326,6 +375,15 @@ uint16_t jam_fill(orl_state_t *st, uint16_t free, jam_in_t in[ORL_BLOCKS], const
     for (int i = 0; i < n; i++) {                        // so that the order in the chain doesn't depend on the presses
         const int b = jam_where(in, fav[i]->id);
         if (b >= 0) jam_put(st, b, fav[i], in[b].on);
+    }
+    for (int k = 0; k < 3; k++) {
+        const uint8_t cat = (const uint8_t[]){ FX_DELAY, FX_REVERB, FX_FREEZE }[k];
+        int best = -1;
+        for (int b = 0; b < ORL_BLOCKS; b++) {
+            if (!put[b] || fav_category(put[b]) != cat || (cat == FX_FREEZE && orl_sub(put[b]->model) > 1)) continue;
+            if (best < 0 || in[b].on > in[best].on || (in[b].on == in[best].on && in[b].used > in[best].used)) best = b;
+        }
+        if (best >= 0) widen(st, put[best]);
     }
     return lost;
 }

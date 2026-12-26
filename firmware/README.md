@@ -43,14 +43,17 @@ brings its own back.
     effect or to the amps are heard at once and marked with a `*`; **Save** keeps them for every board that has it, **Save as
     new** makes another favorite or preset. Not saved, they are gone with the next board or song. The board's name at the
     top opens the list of boards, to make, rename, copy or delete one.
-  - Bands of a parametric or graphic EQ, and the 4-tap delay's taps, are edited on the web page only.
+  - From 3.42 a page has every control its effect has, also an EQ's bands and the 4-tap delay's taps: tall bars, to drag up or
+    down anywhere on them. What doesn't fit side by side is under tabs. An expression pedal can move those further
+    settings and the output level too, if the pedal's firmware has them. Kill Dry, Fine mix and the split's Unity are set once
+    for a whole sound, so a favorite doesn't have them.
   - An effect that isn't loaded is put into a free block at the press. The pedal has memory for two delays, two reverbs, two
     pitch effects and so on: a third one replaces the one switched on longest ago.
   - A press that would take the pedal over 95% CPU is refused, with a message. The guess is OpenRig's table of what each block
     costs, corrected by what the pedal says. If the pedal still gets to 97%, the last press is undone.
   - It works with any pedal firmware listed above. With 1.4.14 as released an effect can click a little when it goes on;
     the test build `sweep4-fade` of it fades effects in and out.
-- **Hold a button on the screen** to adjust that part or effect with sliders. You hear it at once; it
+- **Hold a button on the screen** to adjust that part or effect: from 3.42 with every control it has. You hear it at once; it
   is kept only when you choose this part, the whole song, or everywhere the sound is used. From 3.41 its page can also save an effect
   as a favorite, and the list of the part's settings its amps as an amp preset, for Jam mode.
 - **Menu**: setlists, songs, volume and EQ, tuner, sounds (copy the pedal's presets here), footswitch
@@ -192,5 +195,5 @@ those checks fail with the example one.
 - `components/board`: screen, touch, footswitches.
 - `components/rig`: songs, tones, tempo and the slot planner (plain C).
 - `main`: the app. `stage.c` plays songs and loads slots, `store.c` keeps the library, `ui.c` draws,
-  `ui_pages.c` the slider pages and the tuner, `foot.c` learns the footswitch order,
+  `ui_ctl.c` the bars that set an effect (which ones: `rig_ctl.c`), `ui_pages.c` the other pages and the tuner, `foot.c` learns the footswitch order,
   `net.c` runs the WiFi and `web.c` the page's API. The page itself is `../web/index.html`.

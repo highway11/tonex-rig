@@ -31,11 +31,11 @@ The songs and sounds shown are examples.
     <td align="center">Hold a part to adjust its sound</td>
   </tr>
   <tr>
-    <td><img src="docs/images/screen-adjust-effect.png" alt="Sliders for a delay whose time follows the song's tempo" width="400"></td>
+    <td><img src="docs/images/screen-adjust-effect.png" alt="Tall bars for a delay whose time follows the song's tempo" width="400"></td>
     <td><img src="docs/images/screen-volume-eq.png" alt="Master volume and EQ sliders" width="400"></td>
   </tr>
   <tr>
-    <td align="center">Adjust an effect with sliders, heard live</td>
+    <td align="center">Adjust an effect with tall bars, heard live</td>
     <td align="center">Master volume and EQ</td>
   </tr>
   <tr>
@@ -79,7 +79,7 @@ The songs and sounds shown are examples.
   presses on the quarter notes are averaged.
 - A part can cut the delay and reverb tails of what played before, for a heavy sound that would otherwise stutter
   while the pedal plays both.
-- Hold a button on the touchscreen to adjust that part or effect with sliders. Keep the change for
+- Hold a button on the touchscreen to adjust that part or effect, with every control it has. Keep the change for
   this part, the whole song, or everywhere the sound is used.
 - **Jam mode**, for playing without songs: each of ten footswitches (two extra ones are optional) turns a favorite effect
   on or off, or steps through your amp presets, pairs of amps with their EQs. The screen shows what every switch and

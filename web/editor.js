@@ -438,7 +438,7 @@ async function openEditor(id, from) {        // from: {song, part, back} = opene
     const before = snapshot();
     for (let i = 0; i + 3 < p.tweaks.length; i += 4) {
       const [b, model, field, v] = p.tweaks.slice(i, i + 4);
-      if (fx(b)[1] === model) fx(b)[field ? 1 + field : 0] = v;
+      if (b === MIX ? split()[0] : fx(b)[1] === model) ctlSet(ed.st, b, field, v);
     }
     ed.own = true;
     if (!same(before, snapshot())) ed.undo.push(before);

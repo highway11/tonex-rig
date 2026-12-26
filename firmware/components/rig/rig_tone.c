@@ -1,4 +1,4 @@
-#include "rig_tone.h"
+#include "rig_ctl.h"
 
 #include <math.h>
 #include <string.h>
@@ -21,7 +21,7 @@ static tweak_t *tweak_find(tweak_t *list, int n, int block, int field)
 
 bool tweak_put(tweak_t *list, uint8_t *n, tweak_t t)
 {
-    if (t.block >= ORL_BLOCKS || t.field > TWEAK_P0 + 3 || t.value > 127) return false;
+    if (t.block > TWEAK_MIX || t.field >= TWEAK_FIELDS || t.value > 127) return false;
     tweak_t *at = tweak_find(list, *n, t.block, t.field);
     if (!at) {
         if (*n == TWEAKS_MAX) return false;
@@ -37,14 +37,14 @@ void tweak_drop(tweak_t *list, uint8_t *n, int block, int field)
     if (at) *at = list[--*n];
 }
 
+bool tweak_fits(const orl_state_t *st, const tweak_t *t)
+{
+    return t->block == TWEAK_MIX ? st->b[ORL_ST_SPLIT] != 0 : t->block < ORL_BLOCKS && orl_fx_c(st, t->block)[1] == t->model;
+}
+
 void tone_tweak(orl_state_t *st, const tweak_t *list, int n)
 {
-    for (int i = 0; i < n; i++) {
-        uint8_t *fx = orl_fx(st, list[i].block);
-        if (fx[1] != list[i].model) continue;
-        if (list[i].field == TWEAK_ON) fx[0] = list[i].value != 0;
-        else fx[1 + list[i].field] = list[i].value;
-    }
+    for (int i = 0; i < n; i++) if (tweak_fits(st, &list[i])) ctl_set(st, list[i].block, list[i].field, list[i].value);
 }
 
 static uint8_t division(const orl_state_t *st, int b, const tone_tempo_t *tempo)

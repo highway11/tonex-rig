@@ -35,11 +35,18 @@ const char *ui_name_error(esp_err_t err);        // for `then`: NULL = none
 // A row with a name, a slider for 0-127 and its value. cb gets LV_EVENT_VALUE_CHANGED
 lv_obj_t *ui_slider(lv_obj_t *parent, int y, const char *name, int value, uint32_t color, lv_event_cb_t cb, int data, lv_obj_t **value_obj);
 
-// An effect's page: the icon and colour of its category (0 = an amp) and `kind` below the title, w wide. Then its ON / OFF button,
-// whose data is the new state. And that colour on an item of a list.
+// An effect's page: a header in the colour of its category (0 = an amp) with its icon, the title, w wide, and `kind` below it.
+// Then its ON / OFF button, whose data is the new state. And that colour on an item of a list.
 lv_obj_t *ui_effect_panel(const char *title, const char *kind, uint8_t cat, int w, lv_obj_t **kind_obj);
+void ui_effect_say(lv_obj_t *kind_obj, uint32_t color, const char *kind, const char *note);       // the note, while there is one
 void ui_on_off(lv_obj_t *panel, bool on, uint32_t color, lv_event_cb_t cb);
 void ui_item_color(lv_obj_t *item, uint32_t color);
+
+// ui_ctl.c: every control of a block of `st` (rig_ctl.h) as bars, under an effect panel's header and above its buttons. `set` gets
+// each change, when ui_controls_state has it already. who: the page of controls stays open while this is the same. fav: not
+// what a favourite can't have. tempo: what is said instead of its first setting, which the song's tempo sets; NULL = the player.
+void ui_controls(lv_obj_t *panel, const orl_state_t *st, int block, uint32_t who, bool fav, const char *tempo, uint32_t color, void (*set)(int field, uint8_t value));
+const orl_state_t *ui_controls_state(void);
 
 // ui_pages.c
 void page_part(void);                            // the sounds in the part playing, to adjust

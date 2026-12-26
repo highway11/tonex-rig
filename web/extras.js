@@ -249,7 +249,10 @@ function panelOf(b) {
   return m === 4 ? 'p3' : m === 5 ? 'g10' : m === 6 ? (five ? 'p5' : 'p10') : m === 7 ? (five ? 'p5' : 'mesa') : '';
 }
 function setFive(b, five) {                     // eq::set_param5: bands still at one layout's start move to the other's
-  const e = eqExt(b), [from, to] = five ? ['p10', 'p5'] : ['p5', 'p10'];
+  fiveBands(eqExt(b), five);
+}
+function fiveBands(e, five) {
+  const [from, to] = five ? ['p10', 'p5'] : ['p5', 'p10'];
   if (sameBands(e, eqStart(from))) { const s = eqStart(to); e.set(s.slice(0, 30)); e[31] = s[31]; }
   e[31] = five ? e[31] | PARAM5 : e[31] & ~PARAM5;
 }
