@@ -149,7 +149,7 @@ class Handler(BaseHTTPRequestHandler):
         path = u.path.removeprefix("/api/")
         if u.path == "/":
             return self.reply((ROOT / "web/index.html").read_bytes(), kind="text/html; charset=utf-8")
-        if u.path in ("/editor.js", "/extras.js", "/dyneq.js", "/effects.js", "/import.js", "/desk.js", "/presets.js", "/jam.js"):
+        if u.path in ("/editor.js", "/extras.js", "/dyneq.js", "/effects.js", "/import.js", "/desk.js", "/presets.js", "/jam.js", "/songs.js"):
             return self.reply((ROOT / "web" / u.path[1:]).read_bytes(), kind="text/javascript; charset=utf-8")
         if path == "pair":
             return self.reply(KEY, kind="text/plain") if body == b"123456" else self.fail(403, "no")

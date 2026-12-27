@@ -103,6 +103,8 @@ The songs and sounds shown are examples.
 - Sound editor: effects and their settings, amps and cabs, drag to reorder the chain, one or two
   paths with pan and blend. You hear every change live. On a wide screen it uses a desktop layout like
   the OpenRig app's, with level meters on each block and a gain reduction meter on compressors.
+- Songs beside the sounds on a wide screen: click a song to play it and see its parts, click a part to play it
+  and edit its sound. Right-click for new parts, footswitches, tempo and more.
 - Dynamic EQ: four bands that act only while their range is loud, on a curve that shows live what they do.
 - Stereo effects of pedal firmware 1.4.18: two wideners, the Stereo Expander and the Attack Doubler.
 - Level matching on a wide screen: audition either amp alone, compare left and right (peaks and loudness)

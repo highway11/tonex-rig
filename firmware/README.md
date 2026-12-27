@@ -103,6 +103,12 @@ The page edits songs, parts, buttons and setlists, names and deletes sounds, sav
 backup, and installs updates: **More > Choose an update**, then `firmware/build/tonex_rig.bin`. A new
 version that doesn't run properly, or can't get its WiFi working, is replaced by the old one by itself.
 
+On a wide window with a mouse, **Sounds** can list the songs on the left (from 3.51; **Songs** above the list, and the
+browser remembers it). A click on a song plays it on the controller and the pedal and shows its parts, a click on a part
+plays that one, and its sound opens beside it. Up and down go to the next part. Unsaved changes are heard there too. A right
+click on a song has new parts, the footswitches, tempo and delay time, duplicate and delete; on a part its name, sound,
+place and tails.
+
 **Edit** beside a sound or a part opens the sound editor: effects and their settings, amps and cabs, the
 order of the chain (drag), one or two paths. You hear every change; nothing is kept until **Save**. From a
 part, **Save for this part only** makes a new sound, so the other parts that share the old one don't

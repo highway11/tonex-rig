@@ -82,12 +82,14 @@ function showTip(at) {
 }
 function fillSide() {
   hideTip();
+  if (sideSongs) return fillSongs();
   sideList.replaceChildren(...(sideAmps ? amps() : sounds()).filter(t => lower(t.name).includes(lower(seek))).map(t =>
     h('li', {'data-tone': t.id}, h('button', {type: 'button', onclick: () => choose(t.id)}, h('span', {}, t.name), h('i', {title: 'Unsaved changes'}),
       !t.amp && h('small', {title: '', onmouseenter: e => showTip(e.target), onmouseleave: hideTip}, usedBy(t.id))))));
   markSide();
 }
 function markSide() {
+  if (sideSongs) return markSongs();
   for (const li of sideList?.children || []) {
     const id = +li.dataset.tone, here = id === (wanted || (editing() ? ed.id : 0)), changed = isChanged(id);
     li.classList.toggle('here', here);
@@ -141,21 +143,25 @@ function choose(id) {
   if (!ed.hear) { ed.hear = true; send(); render(); }
 }
 function side() {
-  const which = (on, t) => h('button', {type: 'button', 'aria-pressed': String(sideAmps === on), onclick: () => { sideAmps = on; render(); }}, t);
+  const is = sideSongs ? 'songs' : sideAmps ? 'amps' : 'sounds';
+  const which = (k, t) => h('button', {type: 'button', 'aria-pressed': String(is === k), onclick: () => { showSongs(k === 'songs'); sideAmps = k === 'amps'; render(); if (sideSongs) seeSong(); }}, t);
+  const top = h('div', {className: 'row seg', role: 'group', 'aria-label': 'What the list shows'}, which('sounds', 'Sounds'), which('songs', 'Songs'), which('amps', 'Amp presets'));
+  if (sideSongs) return songSide(top);
   const box = h('input', {type: 'search', placeholder: sideAmps ? 'Search amp presets' : `Search ${sounds().length} sounds`, value: seek, 'aria-label': sideAmps ? 'Search amp presets' : 'Search sounds',
     oninput: () => { seek = box.value; fillSide(); }});
   sideList = h('ul', {className: 'names', title: 'Drag a sound to sort the list'});
   dragSounds(sideList);
   fillSide();
-  return h('aside', {}, h('div', {className: 'row seg', role: 'group', 'aria-label': 'What the list shows'}, which(false, 'Sounds'), which(true, 'Amp presets')), box,
+  return h('aside', {}, top, box,
     sideAmps && !amps().length ? h('p', {className: 'small'}, 'None yet. Open a sound, click one of its amps, then "Save these amps as a preset".')
       : h('div', {className: 'cols'}, h('span', {}, sideAmps ? 'Amp preset' : 'Sound'), !sideAmps && h('span', {}, 'Parts')), sideList, btn('Files and all sounds', () => show({tab: 'sounds'})));
 }
 
 let stepTimer;
 addEventListener('keydown', e => {           // up and down: the next sound
-  if (!desk() || paused || covered || e.ctrlKey || e.altKey || e.metaKey || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
+  if (!desk() || paused || covered || menu || e.ctrlKey || e.altKey || e.metaKey || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
   if (!(editing() || view.tab === 'sounds') || document.activeElement.matches('input:not([type=search]),select')) return;
+  if (sideSongs) { e.preventDefault(); return stepPart(e.key === 'ArrowUp' ? -1 : 1, e.repeat); }
   const rows = [...sideList.children], at = rows.findIndex(r => r.classList.contains('here'));
   const row = rows[at < 0 ? 0 : at + (e.key === 'ArrowUp' ? -1 : 1)];
   e.preventDefault();
@@ -871,7 +877,7 @@ function viewDesk() {
   bar();
   return [
     h('div', {className: 'row'},
-      s && btn('← ' + s.name, () => show({tab: 'songs', id: from.song, back: from.back}), '', 'Back'),
+      s && !from.side && btn('← ' + s.name, () => show({tab: 'songs', id: from.song, back: from.back}), '', 'Back'),
       h('div', {className: 'grow'}, soundTitle(t), s && h('span', {className: 'small'}, `${s.parts[from.part]?.name}, ${s.name}`), ed.amp && ampHelp()), ed.amp ? null : tempoRow()),
     barBox,
     ed.own && h('p', {}, 'Includes the settings this part had of its own.'),

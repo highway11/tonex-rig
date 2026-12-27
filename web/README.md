@@ -4,7 +4,7 @@
 (the 4-tap delay's taps, wet cuts, Kill Dry, ducking, the gate's key, EQ bands and cuts, Freeze motion, the
 Shimmer Plate's interval),
 `presets.js` favourite effects and amp presets, `jam.js` the jam boards,
-`desk.js` its layout on a wide window with a mouse (with the drafts and the master EQ), `import.js` turns files into
+`desk.js` its layout on a wide window with a mouse (with the drafts and the master EQ), `songs.js` the songs in that layout's left column, `import.js` turns files into
 what the pedal stores, and `effects.js` is the list of effects, made from
 OpenRig's catalogue by `tools/gen_fx_names.py`. They are built into the firmware, so a change needs a new
 build.
@@ -33,6 +33,10 @@ How it works:
   another slot and fades over. `/api/now` says which firmware the pedal runs ("" while not connected); the
   editor warns when a Shimmer Plate, one of OpenRig 1.6's effects or a setting of its own needs a newer one. `temp` is the pedal's processor temperature in °C (from 1.3.81
   on, else 0), shown beside the CPU: orange from 75, red from 85, as in OpenRig.
+- The songs beside the sounds (`songs.js`, since 3.51): a click sends `POST /api/play`, then opens the part's sound with
+  `from: {song, part, side: true}`, heard as any open sound. One click at a time, and only the last one counts (`openPart`).
+  Saving the library makes the controller play the part as saved, so `songEdited` sends the open sound again. The menu is
+  outside `main`: `load` draws it again too (`drawMenu`). It shares `songSwitches`, `songTempo` and `soundChoice` with the song's page.
 - The EQ's curve is worked out in the page the way the pedal's `fx.c` does it (RBJ biquads at 48 kHz, the tone
   stacks' one-pole crossovers, each EQ's own cuts), so it shows what is played, not an approximation.
 - OpenRig 1.6's settings are the 72 bytes from 695 (`AT.fxx`, `AT.vol`, `AT.ext` in `extras.js`; the layout is in

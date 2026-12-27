@@ -489,11 +489,13 @@ async function openEditor(id, from) {        // from: {song, part, back} = opene
   wanted = 0;
   if (!d) return markSide();
   stash();                                   // the one we leave
+  if (ed?.id === id) d.draft = null;         // the same sound for another part: what the controller has open is ours, see stash
   const saved = fixLayout({st: d.st, a: d.a, bpm: d.bpm || 0, exp: expOf(d)}), mine = draftOf(id, saved), start = fixLayout(mine?.s || d.draft) || saved, was = editing();
   const again = mine?.from && from && mine.from.song === from.song && mine.from.part === from.part;
   from ||= mine?.from;
   if (tone(id)?.amp) from = undefined;
   sideAmps = !!tone(id)?.amp;
+  if (from) openSong = from.song;
   ed = {id, from, saved, amp: sideAmps, favs: {}, st: libLayout(unhex(start.st)), a: [...start.a], bpm: start.bpm || 0, exp: expOf(start), undo: mine ? mine.undo : d.draft && !same(d.draft, saved) ? [saved] : [], hear: true, open: -1, own: mine?.own};
   const p = from && song(from.song).parts[from.part];
   if (p?.tweaks && (mine ? !again && from !== mine.from : !d.draft)) {

@@ -61,7 +61,7 @@ def song(name):
 
 
 def open_song(page, name):
-    page.get_by_role("button", name="Songs", exact=True).click()
+    page.locator("nav").get_by_role("button", name="Songs", exact=True).click()
     page.get_by_role("searchbox").fill(name)
     page.get_by_role("button", name=name, exact=True).click()
 
@@ -749,11 +749,11 @@ def test_sound_save_compare_and_leave(page):
     assert heard(page)[18 + 12] == 0 and dev.S["edit"]["hear"]
     page.remove_listener("dialog", page.accept)
     page.once("dialog", lambda d: d.dismiss())
-    page.get_by_role("button", name="Songs", exact=True).click()
+    page.locator("nav").get_by_role("button", name="Songs", exact=True).click()
     expect(page.get_by_role("heading", name="Lead Boost")).to_be_visible()
     page.get_by_role("button", name="Save", exact=True).click()
     expect(page.get_by_text("Saved", exact=True).last).to_be_visible()
-    page.get_by_role("button", name="Songs", exact=True).click()
+    page.locator("nav").get_by_role("button", name="Songs", exact=True).click()
     expect(page.get_by_role("searchbox")).to_be_visible()
     assert bytes.fromhex(tone("Lead Boost")["st"])[18 + 12] == 0
 
@@ -1025,7 +1025,7 @@ def test_wide_drafts(wide):
     page.get_by_role("button", name="Discard changes").click()
     assert heard(page).hex() == old and dots(page) == []
     tile(page, 2).locator(".led").click()
-    page.get_by_role("button", name="Songs", exact=True).click()
+    page.locator("nav").get_by_role("button", name="Songs", exact=True).click()
     expect(page.get_by_role("searchbox")).to_be_visible()
     page.wait_for_timeout(200)
     assert dev.S["edit"] is None
@@ -1301,7 +1301,7 @@ def test_wide_for_one_part(wide):
     assert heard(page)[18 + 66 + 3] == 99
     pick(page, "Lead Boost")
     assert dots(page) == []                                        # only looked at
-    page.get_by_role("button", name="Songs", exact=True).click()
+    page.locator("nav").get_by_role("button", name="Songs", exact=True).click()
     open_song(page, "Jolene")
     page.get_by_role("button", name="Edit the sound of Trem").click()
     tile(page, 2).locator(".led").click()
@@ -2045,7 +2045,7 @@ def test_wide_meters(wide):
     page.wait_for_timeout(600)
     assert dev.S["asked"] == n and page.locator(".meter, .num").count() == 0
     page.get_by_role("button", name="Level meters").click()
-    page.get_by_role("button", name="Songs", exact=True).click()
+    page.locator("nav").get_by_role("button", name="Songs", exact=True).click()
     page.wait_for_timeout(400)
     n = dev.S["asked"]
     page.wait_for_timeout(600)
@@ -2248,7 +2248,7 @@ def test_parts_without_a_sound(page):
     go.click()
     saved(page)
     assert [p for p in parts() if p.get("tone") != NONE] == own and len(parts()) == total
-    page.get_by_role("button", name="Songs", exact=True).click()
+    page.locator("nav").get_by_role("button", name="Songs", exact=True).click()
     only = page.get_by_label("Only songs with parts without a sound")
     rows = page.locator("li[data-song]")
     only.check()
@@ -2729,3 +2729,221 @@ def test_boards_of_an_older_page(page):                               # one from
     page.evaluate("delete lib.boards; edited(false)")
     saved(page)
     assert boards()[0]["name"] == "Kept"
+
+
+# ---- the songs beside the sounds
+
+def songs_side(page):
+    page.get_by_role("group", name="What the list shows").get_by_role("button", name="Songs", exact=True).click()
+    expect(page.get_by_label("Search songs")).to_be_visible()
+
+
+def song_row(page, name):
+    return page.locator(".names li[data-song] button").filter(has=page.get_by_text(name, exact=True))
+
+
+def part_row(page, name):
+    return page.locator(".names li.part button").filter(has=page.locator("span", has_text=re.compile(f"^{re.escape(name)}$")))
+
+
+
+def plays(page, name, part):                                         # on the controller, with that part's sound open and heard
+    s = song(name)
+    page.wait_for_function("([s, p]) => !going && now.song === s && now.part === p", arg=[s["id"], part])
+    want = page.evaluate("([s, p]) => partSound(song(s).parts[p])", [s["id"], part])
+    page.wait_for_function("id => ed && ed.id === id && ed.hear && !sending", arg=want)
+    order = dev.song_order()
+    assert (order[dev.S["pos"]], dev.S["part"]) == (s["id"], part)
+    assert dev.S["edit"]["id"] == want and dev.S["edit"]["hear"]
+
+
+def two_parts():                                                     # songs with several parts that all have a sound
+    ids = {t["id"] for t in dev.S["tones"]}
+    return sorted((s["name"] for s in dev.S["lib"]["songs"] if len(s["parts"]) > 1 and all(p.get("tone", 1) != 65535 for p in s["parts"])), key=str.lower)
+
+
+def test_wide_songs_beside_sounds(wide):
+    page = wide
+    songs_side(page)
+    names = page.locator(".names li[data-song] span").all_text_contents()
+    assert names == sorted((s["name"] for s in dev.S["lib"]["songs"]), key=str.lower)
+    first, other = two_parts()[:2]
+    song_row(page, first).click()
+    if page.locator(".names li.part").count() == 0:                  # it was the one playing, and open already
+        song_row(page, first).click()
+    expect(page.locator(".names li.part")).to_have_count(len(song(first)["parts"]))
+    page.wait_for_function("id => now.song === id && !going", arg=song(first)["id"])
+    plays(page, first, dev.S["part"])
+    second = song(first)["parts"][1]["name"]
+    page.locator(".names li.part button").nth(1).click()
+    plays(page, first, 1)
+    expect(page.locator(".names li.part.here.on span")).to_have_text(second)
+    expect(page.locator("nav [aria-current=page]")).to_have_text("Sounds")
+    expect(page.locator("#now")).to_contain_text(f"Playing: {first}, {second}")
+    page.screenshot(path=OUT / "desk_songs.png")
+    page.keyboard.press("ArrowUp")
+    plays(page, first, 0)
+    song_row(page, other).click()                                    # only one song is open
+    plays(page, other, 0)
+    expect(page.locator(".names li.part")).to_have_count(len(song(other)["parts"]))
+    n = page.evaluate("playEdits")
+    song_row(page, other).click()                                    # folds up, and goes on playing
+    expect(page.locator(".names li.part")).to_have_count(0)
+    page.wait_for_timeout(300)
+    assert page.evaluate("playEdits") == n
+    page.get_by_label("Search songs").fill(first)
+    song_row(page, first).click()
+    plays(page, first, 0)
+    page.reload()                                                    # the list stays the songs
+    page.get_by_role("button", name="Sounds", exact=True).first.click()
+    expect(page.get_by_label("Search songs")).to_be_visible()
+    expect(page.locator(".names li.open span").first).to_have_text(first)
+
+
+def test_wide_songs_quick_clicks(wide):                              # only the last one counts, also while the first is on its way
+    page = wide
+    songs_side(page)
+    a, b = two_parts()[:2]
+    page.evaluate("([a, b]) => { openPart(a, 0); openPart(a, 1); openPart(b, 0); openPart(b, 1); }", [song(a)["id"], song(b)["id"]])
+    plays(page, b, 1)
+    page.evaluate("a => { openPart(a, 1); setTimeout(() => openPart(a, 0), 15); }", song(a)["id"])
+    page.wait_for_timeout(200)
+    plays(page, a, 0)
+
+
+def test_wide_songs_same_sound_twice(wide):                          # a part's own settings don't get into the next part
+    page = wide
+    name = two_parts()[0]
+    s, t = song(name), tone("Test Tremolo")
+    s["parts"][0].update(tone=t["id"], tweaks=[11, bytes.fromhex(t["st"])[18 + 67], 2, 99])
+    s["parts"][1].update(tone=t["id"])
+    s["parts"][1].pop("tweaks", None)
+    dev.S["rev"] += 1
+    page.wait_for_timeout(2000)
+    songs_side(page)
+    page.evaluate("id => openPart(id, 0)", s["id"])
+    plays(page, name, 0)
+    assert heard(page)[18 + 66 + 3] == 99
+    page.evaluate("id => openPart(id, 1)", s["id"])
+    plays(page, name, 1)
+    assert heard(page)[18 + 66 + 3] != 99 and dots(page) == []
+    tile(page, 2).locator(".led").click()                            # an unsaved change is heard in the song too
+    changed = heard(page)
+    other = two_parts()[1]
+    page.evaluate("id => openPart(id, 0)", song(other)["id"])
+    plays(page, other, 0)
+    page.evaluate("id => openPart(id, 1)", s["id"])
+    plays(page, name, 1)
+    assert heard(page) == changed
+    assert len(dots(page)) >= 1
+
+
+def test_wide_song_menu(wide):
+    page = wide
+    songs_side(page)
+    name = two_parts()[0]
+    n = len(song(name)["parts"])
+    page.evaluate("id => openPart(id, 1)", song(name)["id"])
+    plays(page, name, 1)
+    menu = page.locator("#menu")
+    song_row(page, name).click(button="right")
+    page.screenshot(path=OUT / "desk_song_menu.png")
+    menu.get_by_role("button", name="Footswitches...").click()
+    page.screenshot(path=OUT / "desk_song_switches.png")
+    menu.get_by_label("Top left").select_option("5,0")               # Beat 1, with its setting
+    expect(menu.get_by_label("Tremolos start after Beat 1 (ms)")).to_be_visible()
+    menu.get_by_label("Top right").select_option("0,0")
+    saved(page)
+    assert song(name)["buttons"][:2] == [5, 0] and song(name)["buttons"][4:6] == [0, 0]
+    plays(page, name, 1)                                             # the open sound is heard again after saving
+    menu.get_by_role("button", name="Done").click()
+    expect(menu).to_have_count(0)
+
+    song_row(page, name).click(button="right")
+    menu.get_by_role("button", name="New part...").click()
+    page.screenshot(path=OUT / "desk_song_part.png")
+    was = page.evaluate("ed.id")
+    menu.get_by_label("Name").fill("Outro é")
+    menu.get_by_role("button", name="Add and play").click()
+    plays(page, name, n)
+    s = song(name)
+    assert s["parts"][-1]["name"] == "Outro e" and s["parts"][-1]["tone"] == was
+    assert [1, n] in [s["buttons"][i:i + 2] for i in range(0, 12, 2)]                # on a button that did nothing
+
+    part_row(page, "Outro e").click(button="right")
+    page.screenshot(path=OUT / "desk_part_menu.png")
+    menu.get_by_label("Name of the part").fill("End")
+    page.get_by_label("Search songs").click()                        # beside it: closed, and what was typed is kept
+    expect(menu).to_have_count(0)
+    expect(part_row(page, "End")).to_be_visible()
+    saved(page)
+    assert song(name)["parts"][-1]["name"] == "End"
+    part_row(page, "End").click(button="right")
+    menu.get_by_label("Name of the part").fill("Not this")
+    page.keyboard.press("Escape")
+    expect(menu).to_have_count(0)
+    page.wait_for_timeout(700)
+    assert song(name)["parts"][-1]["name"] == "End"
+
+    part_row(page, "End").click(button="right")
+    menu.get_by_label("Sound of End").select_option(label="Lead Boost")
+    page.wait_for_function("id => ed.id === id", arg=tone("Lead Boost")["id"])
+    plays(page, name, n)
+    menu.get_by_role("button", name="Move up").click()
+    page.wait_for_function("i => song(now.song).parts[i].name === 'End'", arg=n - 1)
+    plays(page, name, n - 1)                                         # it still plays, at its new place
+    menu.get_by_role("button", name="Remove").click()
+    page.wait_for_function("([id, n]) => song(id).parts.length === n", arg=[song(name)["id"], n])
+    plays(page, name, n - 1)
+    assert "End" not in [p["name"] for p in song(name)["parts"]]
+
+
+def test_wide_new_song_beside_sounds(wide):
+    page = wide
+    pick(page, "Lead Boost")
+    songs_side(page)
+    n = len(dev.S["lib"]["songs"])
+    menu = page.locator("#menu")
+    page.get_by_role("button", name="New song").click()
+    menu.get_by_label("Name", exact=True).fill("Zebra")
+    menu.get_by_label("Tempo (BPM)").fill("98.5")
+    menu.get_by_role("button", name="Add and play").click()
+    plays(page, "Zebra", 0)
+    s = song("Zebra")
+    assert s["bpm"] == 98.5 and s["parts"][0]["tone"] == tone("Lead Boost")["id"] and len(dev.S["lib"]["songs"]) == n + 1
+    expect(song_row(page, "Zebra")).to_be_in_viewport()
+    song_row(page, "Zebra").click(button="right")
+    menu.get_by_role("button", name="Tempo and delay time...").click()
+    menu.get_by_label("Tempo (BPM)").fill("101")
+    menu.get_by_label("Delay time").select_option("2")
+    menu.get_by_role("button", name="Done").click()
+    saved(page)
+    assert (song("Zebra")["bpm"], song("Zebra")["delay"]) == (101, 2)
+    song_row(page, "Zebra").click(button="right")
+    menu.get_by_role("button", name="Duplicate").click()
+    page.wait_for_function("() => song(now.song)?.name === 'Zebra (copy)' && !going")
+    plays(page, "Zebra (copy)", 0)
+    song_row(page, "Zebra (copy)").click(button="right")
+    menu.get_by_role("button", name="Delete").click()
+    expect(song_row(page, "Zebra (copy)")).to_have_count(0)
+    song_row(page, "Zebra").click(button="right")
+    menu.get_by_role("button", name="Open the song's page").click()
+    expect(page.get_by_label("Name of the song")).to_have_value("Zebra")
+    expect(menu).to_have_count(0)
+
+
+def test_wide_song_part_without_a_sound(wide):
+    page = wide
+    name = two_parts()[0]
+    song(name)["parts"][1]["tone"] = 65535
+    dev.S["rev"] += 1
+    page.wait_for_timeout(2000)
+    songs_side(page)
+    page.evaluate("id => openPart(id, 0)", song(name)["id"])
+    plays(page, name, 0)
+    page.locator(".names li.part button").nth(1).click()
+    expect(page.get_by_text("has no sound yet")).to_be_visible()
+    assert dev.S["part"] == 1 and not dev.S["edit"]["hear"]
+    page.locator(".names li.part button").nth(1).click(button="right")
+    page.locator("#menu select").select_option(label="Lead Boost")
+    plays(page, name, 1)

@@ -60,6 +60,12 @@ header{display:flex;align-items:center}nav{margin:0}nav button{padding:13px 22px
 .names span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .names button:hover{background:var(--card)}.names .here button{background:#20344a;border-color:var(--fx)}.names .on button{box-shadow:inset 4px 0 var(--play)}
 .names i{display:none;width:9px;height:9px;border-radius:50%;background:var(--warn);flex:none}.names .changed i{display:block}.names small{font-size:14px;color:var(--soft);min-width:22px;text-align:right}
+.desk aside .seg button{flex:1 1 auto;padding:6px 8px;white-space:nowrap}
+.names .part button{padding-left:26px}.names .part small{flex:0 1 auto;max-width:58%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.names small.warn{color:var(--warn)}
+.names .open button{font-weight:700}
+#menu{position:fixed;z-index:4;width:330px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow-y:auto;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;box-shadow:0 8px 30px #000c}
+#menu.broad{width:560px}#menu h2{margin:0 0 6px;color:var(--text);overflow-wrap:anywhere}#menu .item{display:block;width:100%;min-height:38px;padding:7px 10px;text-align:left;background:none;border-color:transparent}
+#menu .item:hover:not(:disabled){background:#2c343e}#menu input,#menu select{background-color:var(--bg)}#menu label{margin:8px 0}#menu .small{white-space:normal}#menu hr{border:0;border-top:1px solid var(--line);margin:6px 0}
 .cols{display:flex;justify-content:space-between;padding:0 13px;font-size:13px;color:var(--soft);margin-bottom:-6px}
 .desk section>.row:first-child{margin-top:0}.desk section button{min-height:38px;padding:7px 14px}
 .tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0 14px}.tools .grow{flex:none}.tools #heard{flex:1;min-width:200px}
@@ -153,6 +159,7 @@ li.fav{flex-wrap:wrap;border-left:3px solid var(--hue)}.fav .favname{flex:1 1 20
 <script src="/presets.js"></script>
 <script src="/desk.js"></script>
 <script src="/jam.js"></script>
+<script src="/songs.js"></script>
 <script>
 'use strict';
 const ROLES = ['Clean', 'Drive', 'Lead', 'Ambient'];
@@ -258,6 +265,7 @@ async function load() {
   lib.favs ||= [];
   lib.boards ||= [];
   pruneDrafts();
+  drawMenu();
 }
 
 // Redrawing takes away the button under a pressed finger, and its click with it: wait for the release.
@@ -319,11 +327,12 @@ function showNow() {
 }
 let paused = true;                           // nothing may touch the page or the library now
 let covered = false;                         // something else than a tab is on the page
-const typing = () => main.contains(document.activeElement) && document.activeElement.matches('input,select');
+const typing = () => (main.contains(document.activeElement) || menu?.contains(document.activeElement)) && document.activeElement.matches('input,select');
 async function poll() {
   if (key && lib && !document.hidden && !paused) {
     try {
-      const at = () => [now.song, now.part, now.jam?.board].join('/'), was = at(), n = masterEdits, l = lateEdits, m = limEdits, k = trimEdits, o = modeEdits, got = await api('GET', 'now');
+      const at = () => [now.song, now.part, now.jam?.board].join('/'), was = at(), n = masterEdits, l = lateEdits, m = limEdits, k = trimEdits, o = modeEdits, q = playEdits, got = await api('GET', 'now');
+      if (q !== playEdits || playBusy) Object.assign(got, {song: now.song, part: now.part, jam: now.jam});
       if (l !== lateEdits || lateBusy) got.oneLate = now.oneLate;          // asked before our last change
       if (m !== limEdits || limBusy) got.limiter = now.limiter;
       if (k !== trimEdits || trimBusy) got.trim = now.trim;
@@ -343,6 +352,7 @@ function mark() {
   for (const e of main.querySelectorAll('[data-song]')) e.classList.toggle('on', !now.jam && +e.dataset.song === now.song);
   for (const e of main.querySelectorAll('[data-part]')) e.classList.toggle('on', !now.jam && view.id === now.song && +e.dataset.part === now.part);
   for (const e of main.querySelectorAll('[data-board]')) e.classList.toggle('on', +e.dataset.board === now.jam?.board);
+  if (sideSongs && sideList?.isConnected) nowSongs();
 }
 const play = (set, pos, part) => attempt(async () => {       // set -1: the position among all songs
   await save();
@@ -399,8 +409,7 @@ function arrangeParts(s, order) {
   s.parts = order.map(i => s.parts[i]);
 }
 
-function viewPart(s, p, i, pos) {
-  const n = s.parts.length;
+function soundChoice(p, done) {              // which sound a part plays
   const sound = select([opt('none', 'No sound yet'),
     h('optgroup', {label: 'The sound for every...'}, ROLES.map((r, k) => opt('r' + k, `${r} part (${soundName({role: k})})`))),
     h('optgroup', {label: 'One sound'}, sounds().map(t => opt('t' + t.id, t.name)))],
@@ -408,9 +417,18 @@ function viewPart(s, p, i, pos) {
     if (v === 'none') p.tone = NO_SOUND;
     else if (v[0] === 'r') { p.role = +v.slice(1); delete p.tone; } else p.tone = +v.slice(1);
     delete p.tweaks;                         // they were made for the other sound
-    edited();
+    done();
   }, 'Sound of ' + p.name);
   if (!partSound(p)) sound.classList.add('warn');
+  return sound;
+}
+const cutChoice = (p, done) => h('label', {className: 'check', title: 'For a heavy sound after one with long echoes or reverb: what played before stops at once, so the pedal doesn\'t run both'},
+  h('input', {type: 'checkbox', checked: !!p.cut, 'aria-label': 'Cut tails when switching to ' + p.name,
+    onchange: e => { if (e.target.checked) p.cut = true; else delete p.cut; done(); }}),
+  h('span', {className: 'small'}, 'Cut the delay and reverb tails when switching here'));
+
+function viewPart(s, p, i, pos) {
+  const n = s.parts.length, sound = soundChoice(p, edited);
   const move = d => { const o = s.parts.map((_, k) => k); [o[i], o[i + d]] = [o[i + d], o[i]]; arrangeParts(s, o); edited(); };
   return h('div', {className: 'card', 'data-part': i},
     h('div', {className: 'row'}, h('div', {className: 'grow'}, text(p.name, MAX.part, 'Name of the part', v => { p.name = v; edited(); })),
@@ -423,10 +441,7 @@ function viewPart(s, p, i, pos) {
       btn('Edit', () => openEditor(partSound(p), {song: s.id, part: i, back: view.back}), '', 'Edit the sound of ' + p.name, !partSound(p))),
     p.tweaks && h('div', {className: 'row'}, h('span', {className: 'small grow'}, 'Has settings of its own'),
       btn('Drop them', () => { delete p.tweaks; edited(); })),
-    h('label', {className: 'check', title: 'For a heavy sound after one with long echoes or reverb: what played before stops at once, so the pedal doesn\'t run both'},
-      h('input', {type: 'checkbox', checked: !!p.cut, 'aria-label': 'Cut tails when switching to ' + p.name,
-        onchange: e => { if (e.target.checked) p.cut = true; else delete p.cut; edited(); }}),
-      h('span', {className: 'small'}, 'Cut the delay and reverb tails when switching here')));
+    cutChoice(p, edited));
 }
 
 // How long after Beat 1 tremolos start, in every song. Sent at once, the newest one at a time.
@@ -453,45 +468,52 @@ function viewLate() {
   h('p', {className: 'small'}, 'The same in every song. Heard from the next bar.')];
 }
 
-function viewSong(s) {
-  const pos = sorted().indexOf(s), n = s.parts.length;
+function songTempo(s, done) {                 // its tempo and its delay's note
   const bpm = h('input', {type: 'number', min: 20, max: 400, step: 0.1, value: s.bpm, inputMode: 'decimal', onchange: () => {
     const v = Math.round(+bpm.value * 10) / 10;
-    if (v >= 20 && v <= 400) { s.bpm = v; edited(false); } else { bpm.value = s.bpm; toast('A tempo is between 20 and 400 BPM'); }
+    if (v >= 20 && v <= 400) { s.bpm = v; done(false); } else { bpm.value = s.bpm; toast('A tempo is between 20 and 400 BPM'); }
   }});
   const tap = btn('Tap', tapper(v => { bpm.value = v; bpm.dispatchEvent(new Event('change')); }));
+  return h('div', {className: 'row low'}, h('label', {className: 'grow'}, 'Tempo (BPM)', bpm), tap,
+    h('label', {className: 'grow'}, 'Delay time', select(DIVS.map((d, i) => opt(i, d)), s.delay || 0, v => { s.delay = +v; done(false); })));
+}
+function songSwitches(s, done) {              // what its six footswitches do
   const jobs = () => [opt('0,0', 'Nothing'), h('optgroup', {label: 'Part'}, s.parts.map((p, i) => opt(`${PART},${i}`, p.name))), opt(`${TAP},0`, 'Tap tempo'), opt(`${ONE},0`, 'Beat 1 (tremolos start here)'),
     h('optgroup', {label: 'On / off'}, FX.map(([c, t]) => opt(`${TOGGLE},${c}`, t))),
     h('optgroup', {label: 'While held'}, FX.map(([c, t]) => opt(`${HOLD},${c}`, t + ' (hold)')))];
   const place = ['Top left', 'Top middle', 'Top right', 'Bottom left', 'Bottom middle', 'Bottom right'];
+  return [h('div', {className: 'grid'}, buttonsOf(s).map(([t, a], i) => select(jobs(), `${t},${a}`, v => {
+    const all = buttonsOf(s);
+    all[i] = v.split(',').map(Number);
+    s.buttons = all.flat();
+    done();
+  }, place[i]))),
+  ...(buttonsOf(s).some(([t]) => t === ONE) ? viewLate() : []),
+  s.buttons && h('div', {className: 'row'}, btn('Standard layout', () => { delete s.buttons; done(); }))];
+}
+const copyOf = s => ({...structuredClone(s), id: newId(lib.songs), name: s.name.slice(0, MAX.name - 7) + ' (copy)'});
+function removeSong(s) {                      // false = it stays
+  const sets = lib.sets.filter(l => l.songs.includes(s.id)).map(l => l.name);
+  if (lib.songs.length === 1) { toast('The last song has to stay'); return false; }
+  if (!confirm(`Delete "${s.name}"?` + (sets.length ? `\nIt is also removed from: ${sets.join(', ')}` : ''))) return false;
+  lib.songs = lib.songs.filter(x => x !== s);
+  for (const l of lib.sets) l.songs = l.songs.filter(x => x !== s.id);
+  return true;
+}
+
+function viewSong(s) {
+  const pos = sorted().indexOf(s), n = s.parts.length;
   return [
     h('div', {className: 'row'}, btn('←', () => show(view.back === undefined ? {tab: 'songs'} : {tab: 'sets', at: view.back}), 'icon', 'Back'),
       h('div', {className: 'grow'}, text(s.name, MAX.name, 'Name of the song', v => { s.name = v; edited(); })), btn('Play', () => play(-1, pos), 'go')),
-    h('div', {className: 'row low'}, h('label', {className: 'grow'}, 'Tempo (BPM)', bpm), tap,
-      h('label', {className: 'grow'}, 'Delay time', select(DIVS.map((d, i) => opt(i, d)), s.delay || 0, v => { s.delay = +v; edited(false); }))),
-    h('h2', {}, 'Parts'), ...s.parts.map((p, i) => viewPart(s, p, i, pos)),
+    songTempo(s, edited), h('h2', {}, 'Parts'), ...s.parts.map((p, i) => viewPart(s, p, i, pos)),
     btn('Add a part', () => { s.parts.push({name: 'Part ' + (n + 1), role: 0}); edited(); }, '', 'Add a part', n >= MAX.parts),
     h('h2', {}, 'Footswitches'),
-    h('div', {className: 'grid'}, buttonsOf(s).map(([t, a], i) => select(jobs(), `${t},${a}`, v => {
-      const all = buttonsOf(s);
-      all[i] = v.split(',').map(Number);
-      s.buttons = all.flat();
-      edited();
-    }, place[i]))),
-    ...(buttonsOf(s).some(([t]) => t === ONE) ? viewLate() : []),
-    s.buttons && h('div', {className: 'row'}, btn('Standard layout', () => { delete s.buttons; edited(); })),
+    ...songSwitches(s, edited),
     h('h2', {}, 'This song'),
     h('div', {className: 'row wrap'},
-      btn('Duplicate', () => full() || addSong({...structuredClone(s), id: newId(lib.songs), name: s.name.slice(0, MAX.name - 7) + ' (copy)'})),
-      btn('Delete', () => {
-        const sets = lib.sets.filter(l => l.songs.includes(s.id)).map(l => l.name);
-        if (lib.songs.length === 1) return toast('The last song has to stay');
-        if (!confirm(`Delete "${s.name}"?` + (sets.length ? `\nIt is also removed from: ${sets.join(', ')}` : ''))) return;
-        lib.songs = lib.songs.filter(x => x !== s);
-        for (const l of lib.sets) l.songs = l.songs.filter(x => x !== s.id);
-        view = {tab: 'songs'};
-        edited();
-      }, 'del'))];
+      btn('Duplicate', () => full() || addSong(copyOf(s))),
+      btn('Delete', () => { if (removeSong(s)) { view = {tab: 'songs'}; edited(); } }, 'del'))];
 }
 
 // ---- setlists
@@ -930,10 +952,10 @@ function render() {
   const TABS = {songs: 'Songs', sets: 'Setlists', jam: 'Jam', sounds: 'Sounds', more: 'More'};
   $('nav').replaceChildren(...Object.entries(TABS).map(([k, t]) => {
     const b = btn(t, () => show({tab: k}));
-    if (view.tab === k || (view.tab === 'edit' && k === (ed.from ? 'songs' : 'sounds')) || (view.tab === 'import' && k === 'sounds')) b.setAttribute('aria-current', 'page');
+    if (view.tab === k || (view.tab === 'edit' && k === (ed.from && !ed.from.side ? 'songs' : 'sounds')) || (view.tab === 'import' && k === 'sounds')) b.setAttribute('aria-current', 'page');
     return b;
   }));
-  const sounds = desk() && ['sounds', 'edit'].includes(view.tab), y2 = sideList?.scrollTop;
+  const sounds = desk() && ['sounds', 'edit'].includes(view.tab), y2 = sideList?.scrollTop, stays = sideList?.isConnected;
   document.body.classList.toggle('desk', sounds);
   let v;
   if (view.tab === 'songs' && song(view.id)) v = viewSong(song(view.id));
@@ -944,7 +966,9 @@ function render() {
   else if (view.tab === 'import' && chosen) v = viewImport();
   else v = view.tab === 'sets' ? viewSets() : view.tab === 'sounds' || view.tab === 'import' ? viewSounds() : viewMore();
   main.replaceChildren(...sounds ? [side(), h('section', {className: editing() ? '' : 'page'}, v)] : v.filter(Boolean));
-  if (sounds) { sideList.scrollTop = y2; drawMeters(); }
+  if (sounds) { sideList.scrollTop = y2; if (sideSongs && !stays) seeSong(); drawMeters(); }
+  else closeMenu();
+  tempoNow();
   if (focus >= 0 && controls().length === count) controls()[focus].focus({preventScroll: true});
   scrollTo(0, y);
   mark();

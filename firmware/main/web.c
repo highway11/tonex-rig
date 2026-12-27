@@ -36,6 +36,7 @@ extern const char desk_start[] asm("_binary_desk_js_start"), desk_end[] asm("_bi
 extern const char dyneq_start[] asm("_binary_dyneq_js_start"), dyneq_end[] asm("_binary_dyneq_js_end");
 extern const char extras_start[] asm("_binary_extras_js_start"), extras_end[] asm("_binary_extras_js_end");
 extern const char presets_start[] asm("_binary_presets_js_start"), presets_end[] asm("_binary_presets_js_end");
+extern const char songs_start[] asm("_binary_songs_js_start"), songs_end[] asm("_binary_songs_js_end");
 extern const char jam_start[] asm("_binary_jam_js_start"), jam_end[] asm("_binary_jam_js_end");
 extern const char import_start[] asm("_binary_import_js_start"), import_end[] asm("_binary_import_js_end");
 extern const char effects_start[] asm("_binary_effects_js_start"), effects_end[] asm("_binary_effects_js_end");
@@ -144,6 +145,7 @@ static esp_err_t get_script(httpd_req_t *r)
     if (strcmp(r->uri, "/dyneq.js") == 0) return httpd_resp_send(r, dyneq_start, dyneq_end - dyneq_start);
     if (strcmp(r->uri, "/extras.js") == 0) return httpd_resp_send(r, extras_start, extras_end - extras_start);
     if (strcmp(r->uri, "/presets.js") == 0) return httpd_resp_send(r, presets_start, presets_end - presets_start);
+    if (strcmp(r->uri, "/songs.js") == 0) return httpd_resp_send(r, songs_start, songs_end - songs_start);
     if (strcmp(r->uri, "/jam.js") == 0) return httpd_resp_send(r, jam_start, jam_end - jam_start);
     if (strcmp(r->uri, "/import.js") == 0) return httpd_resp_send(r, import_start, import_end - import_start);
     return httpd_resp_send(r, effects_start, effects_end - effects_start);
@@ -676,6 +678,7 @@ void web_start(void)
         { .uri = "/import.js", .method = HTTP_GET, .handler = get_script },
         { .uri = "/presets.js", .method = HTTP_GET, .handler = get_script },
         { .uri = "/jam.js", .method = HTTP_GET, .handler = get_script },
+        { .uri = "/songs.js", .method = HTTP_GET, .handler = get_script },
         { .uri = "/api/edit", .method = HTTP_GET, .handler = get_edit },
         { .uri = "/api/edit", .method = HTTP_POST, .handler = post_edit },
         { .uri = "/api/edit", .method = HTTP_DELETE, .handler = delete_edit },
