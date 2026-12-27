@@ -190,6 +190,11 @@ class Handler(BaseHTTPRequestHandler):
         if "boards" not in d:                               # and from before 3.40
             d["boards"] = S["lib"].get("boards", [])
         d["boards"] = [b for b in d["boards"] if self.board_ok(b)][:20]
+        for m in filter(None, q.get("moved", "").split(",")):       # parts_moved in stage.c
+            i, order = m.split(".")
+            s = self.playing()
+            if s and s["id"] == int(i) and str(S["part"]) in order:
+                S["part"] = order.index(str(S["part"]))
         S.update(lib=d, rev=S["rev"] + 1)
         self.reply({"rev": S["rev"]})
 

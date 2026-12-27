@@ -174,11 +174,12 @@ static esp_err_t get_now(httpd_req_t *r) { return allowed(r) ? send_json(r, stag
 static esp_err_t post_library(httpd_req_t *r)
 {
     if (!allowed(r)) return ESP_FAIL;
-    char *b = body(r, JSON_MAX), out[32], rev_s[16] = "0";
+    char *b = body(r, JSON_MAX), out[32], rev_s[16] = "0", moved[100] = "";
     if (!b) return fail(r, BAD, "Too big, or cut off");
     query(r, "rev", rev_s, sizeof(rev_s));
+    if (!query(r, "moved", moved, sizeof(moved))) moved[0] = 0;
     uint32_t rev = strtoul(rev_s, NULL, 10);
-    const esp_err_t err = stage_library_set(b, &rev);
+    const esp_err_t err = stage_library_set(b, &rev, moved);
     free(b);
     if (err == ESP_ERR_INVALID_VERSION) return fail(r, BUSY, "Changed on the controller meanwhile");
     if (err != ESP_OK) return fail(r, BAD, "The controller can't read these songs");

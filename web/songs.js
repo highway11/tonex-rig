@@ -22,7 +22,11 @@ async function openPart(id, part) {
   openSong = id;
   going = [id, part];
   wanted = sound || 0;
+  const row = () => sideList?.querySelector(`[data-song="${id}"]`), y = row()?.offsetTop;
   fillSide();
+  if (y !== undefined && row()) sideList.scrollTop += row().offsetTop - y;         // stays under the mouse as another song folds up
+  const parts = sideList?.querySelectorAll('.part');
+  for (const x of [parts?.[parts.length - 1], row()]) x?.scrollIntoView({block: 'nearest'});     // the song and all its parts can be seen
   playBusy = true;
   playLine = playLine.then(async () => {     // one at a time, and only the last one clicked
     while (sending || keeping) await sleep(10);
@@ -103,9 +107,10 @@ function seeSong() {
 function songSide(top) {
   const box = h('input', {type: 'search', placeholder: `Search ${lib.songs.length} songs`, value: songSeek, 'aria-label': 'Search songs', oninput: () => { songSeek = box.value; fillSide(); }});
   sideList = h('ul', {className: 'names'});
+  dragParts(sideList);
   fillSide();
   return h('aside', {}, top, box, h('div', {className: 'cols'}, h('span', {}, 'Song'), h('span', {}, 'BPM')), sideList,
-    h('div', {className: 'small'}, 'Right-click a song or part to change it'), btn('New song', e => full() || openMenu(e, 0, undefined, 'song')));
+    h('div', {className: 'small'}, 'Drag a part to move it. Right-click a song or part for more.'), btn('New song', e => full() || openMenu(e, 0, undefined, 'song')));
 }
 
 // ---- the menu. It is drawn again after each change, and closes on a click beside it or Escape
@@ -162,27 +167,24 @@ const back = () => h('div', {className: 'row'}, btn('←', () => turnTo(''), 'ic
 const nameField = (label, value, max) => h('label', {}, label, h('input', {value, maxLength: max, autocomplete: 'off', 'aria-label': label, onfocus: e => e.target.select()}));
 const typed = (label, instead) => plain(label.querySelector('input').value).trim() || instead;
 
-// Keeps the library, and the open sound heard: the controller goes back to the part as it is saved
-async function songEdited(draw = true) {
-  const me = editing() && ed.hear ? ed : null;
+function songEdited(draw = true) {
   edited(draw);
   if (!draw) fillSide();
   drawMenu();
-  await save();
-  if (!me || ed !== me || playBusy) return;
-  me.hear = true;
-  await send();
-  bar();
 }
 // order as for arrangeParts. The part that plays goes on, at its new place
-async function reorder(s, order) {
-  const plays = now.song === s.id && !now.jam, at = order.indexOf(now.part), from = ed?.from?.song === s.id ? ed.from : null;
-  if (from) {
-    if (order.includes(from.part)) from.part = order.indexOf(from.part); else ed.from = undefined;
-  }
+async function reorder(id, order) {
+  await playLine;                            // a part just clicked goes by its place
+  const s = song(id), gone = now.song === id && !now.jam && !order.includes(now.part);
+  if (!s || order.some(i => !s.parts[i])) return;
   arrangeParts(s, order);
-  await songEdited();
-  if (plays && at !== now.part) await openPart(s.id, at < 0 ? Math.min(now.part, s.parts.length - 1) : at);
+  songEdited();
+  if (gone) await openPart(id, Math.min(now.part, s.parts.length - 1));
+}
+function dragParts(list) {                   // within their song
+  const at = li => li.dataset.at?.split('/').map(Number);
+  const partsOf = li => at(li) && [...list.children].filter(x => at(x)?.[0] === at(li)[0]);
+  dragRows(list, partsOf, (li, moved) => { if (moved) reorder(at(li)[0], partsOf(li).map(x => at(x)[1])); });
 }
 
 function songMenu(s) {
@@ -205,7 +207,7 @@ const switchesMenu = s => [h('h2', {}, s.name + ': footswitches'), h('p', {class
 const tempoMenu = s => [h('h2', {}, s.name), songTempo(s, songEdited), back()];
 function partMenu(s, p, i) {
   const n = s.parts.length, order = s.parts.map((_, k) => k);
-  const move = d => { const o = [...order]; [o[i], o[i + d]] = [o[i + d], o[i]]; menuAt.part = i + d; reorder(s, o); };
+  const move = d => { const o = [...order]; [o[i], o[i + d]] = [o[i + d], o[i]]; menuAt.part = i + d; reorder(s.id, o); };
   return [text(p.name, MAX.part, 'Name of the part', v => { p.name = v; songEdited(); }),
     h('label', {}, 'Sound', soundChoice(p, async () => {          // heard at once where it plays, or was open
       const again = (now.song === s.id && !now.jam && now.part === i) || here().join() === [s.id, i].join();
@@ -218,7 +220,7 @@ function partMenu(s, p, i) {
     p.tweaks && h('div', {className: 'row'}, h('span', {className: 'small grow'}, 'Has settings of its own'), btn('Drop them', () => { delete p.tweaks; songEdited(); })),
     cutChoice(p, songEdited), h('hr'),
     item('Move up', () => move(-1), '', i === 0), item('Move down', () => move(1), '', i === n - 1),
-    item('Remove', () => { if (confirm(`Remove "${p.name}"?`)) { closeMenu(); reorder(s, order.filter(k => k !== i)); } }, 'del', n === 1)];
+    item('Remove', () => { if (confirm(`Remove "${p.name}"?`)) { closeMenu(); reorder(s.id, order.filter(k => k !== i)); } }, 'del', n === 1)];
 }
 
 // The sound that is open is proposed: often a new part starts as a variation of it
@@ -236,12 +238,7 @@ function newPart(s) {
     const s = song(id);                      // the library may have been loaded again
     if (s.parts.length >= MAX.parts) return toast(`${MAX.parts} parts is the limit`);
     p.name = typed(name, 'Part ' + (s.parts.length + 1));
-    s.parts.push(p);
-    if (s.buttons) {                         // buttons of its own: the new part gets one that does nothing
-      const all = buttonsOf(s), none = [3, 4, 5, 0, 1, 2].find(i => all[i][0] === NONE);
-      if (none === undefined) toast('No footswitch is free for the new part. Right-click the song, then Footswitches.', 8000);
-      else { all[none] = [PART, s.parts.length - 1]; s.buttons = all.flat(); }
-    }
+    addPart(s, p);
     closeMenu();
     edited(false);
     openPart(s.id, s.parts.length - 1);

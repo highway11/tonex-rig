@@ -99,17 +99,20 @@ function markSide() {
     if (here) li.firstChild.setAttribute('aria-current', 'true'); else li.firstChild.removeAttribute('aria-current');
   }
 }
-function dragSounds(list) {                  // a sound dragged up or down keeps its new place, on the controller's screen too
+
+// Rows dragged up or down: rowsOf(row) are those it can be moved among, done(row, whether it moved)
+function dragRows(list, rowsOf, done) {
   list.addEventListener('pointerdown', e => {
-    const li = e.target.closest('li');
-    if (!li || e.button) return;
+    const li = e.target.closest('li'), rows = li && !e.button && rowsOf(li);
+    if (!rows || rows.length < 2) return;
+    const end1 = rows.at(-1).nextElementSibling, was = [...list.children];
     let moving = false;
     const step = m => {
       if (!moving && Math.abs(m.clientY - e.clientY) < 6) return;
       moving = paused = true;
       hideTip();
       li.classList.add('drag');
-      const before = [...list.children].filter(x => x !== li).find(x => { const r = x.getBoundingClientRect(); return m.clientY < r.top + r.height / 2; }) || null;
+      const before = rows.filter(x => x !== li).sort((a, b) => a.offsetTop - b.offsetTop).find(x => { const r = x.getBoundingClientRect(); return m.clientY < r.top + r.height / 2; }) || end1;
       if (before !== li.nextElementSibling) list.insertBefore(li, before);
       const r = list.getBoundingClientRect();
       if (m.clientY < r.top + 30) list.scrollTop -= 12;
@@ -124,18 +127,24 @@ function dragSounds(list) {                  // a sound dragged up or down keeps
       addEventListener('click', stop, true);
       setTimeout(() => removeEventListener('click', stop, true));
       paused = false;
-      const t = tone(+li.dataset.tone), place = x => x ? rest.findIndex(o => o.id === +x.dataset.tone) : -1;
-      const rest = tones.filter(x => x !== t), next = place(li.nextElementSibling), was = tones.map(x => x.id).join();
-      if (t) rest.splice(next >= 0 ? next : place(li.previousElementSibling) + 1, 0, t);           // a search shows only some: next to those
-      tones = rest;
-      fillSide();
-      if (tones.map(x => x.id).join() === was) return;
-      lib.order = tones.map(x => x.id);
-      edited(!editing());
+      li.classList.remove('drag');
+      done(li, was.some((x, i) => x !== list.children[i]));
     };
     addEventListener('pointermove', step);
     addEventListener('pointerup', end);
     addEventListener('pointercancel', end);
+  });
+}
+function dragSounds(list) {                  // a sound keeps its new place, on the controller's screen too
+  dragRows(list, () => [...list.children], li => {
+    const t = tone(+li.dataset.tone), place = x => x ? rest.findIndex(o => o.id === +x.dataset.tone) : -1;
+    const rest = tones.filter(x => x !== t), next = place(li.nextElementSibling), was = tones.map(x => x.id).join();
+    if (t) rest.splice(next >= 0 ? next : place(li.previousElementSibling) + 1, 0, t);           // a search shows only some: next to those
+    tones = rest;
+    fillSide();
+    if (tones.map(x => x.id).join() === was) return;
+    lib.order = tones.map(x => x.id);
+    edited(!editing());
   });
 }
 function choose(id) {

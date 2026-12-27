@@ -1327,6 +1327,48 @@ static void cut_tails(void)
     check_sound("after cut tails");
 }
 
+static bool now_says(const char *what);
+// The web page puts the parts of the song that plays in another order: nothing is loaded again
+static void swap_parts(int part, const char *moved, int at)
+{
+    char *all = stage_library(), say[16];
+    cJSON *root = cJSON_Parse(all), *l = cJSON_GetObjectItem(root, "lib"), *o;
+    uint32_t rev = (uint32_t)cJSON_GetObjectItem(root, "rev")->valueint;
+    free(all);
+    cJSON_ArrayForEach(o, cJSON_GetObjectItem(l, "songs")) {
+        cJSON *parts = cJSON_GetObjectItem(o, "parts");
+        if (cJSON_GetObjectItem(o, "id")->valueint == stage_song()->id) cJSON_AddItemToArray(parts, cJSON_DetachItemFromArray(parts, part));
+    }
+    char *out = cJSON_PrintUnformatted(l);
+    const int sel = s_selects;
+    CHECK(stage_library_set(out, &rev, moved) == ESP_OK, "taken");
+    free(out);
+    cJSON_Delete(root);
+    run(1500);
+    snprintf(say, sizeof(say), "\"part\":%d,", at);
+    CHECK(now_says(say) && s_selects == sel, "%s: the part goes on at place %d, %d changes of preset", moved, at, s_selects - sel);
+    check_sound("after moving parts");
+}
+static void moved_parts(void)
+{
+    printf("== moved parts\n");
+    stage_goto(0, 4); run(3000);
+    const song_t was = *stage_song();
+    CHECK(was.parts > 1, "two parts");
+    char there[24], back[40];
+    press(s_part_box(1)); run(1500);
+    int n = snprintf(there, sizeof(there), "%d.", was.id);
+    for (int i = 1; i <= was.parts; i++) there[n++] = (char)('0' + i % was.parts);
+    there[n] = 0;
+    swap_parts(0, there, 0);                             // the first goes last
+    CHECK(!strcmp(stage_song()->part[0].name, was.part[1].name), "moved: %s", stage_song()->part[0].name);
+    for (int k = 1; k < was.parts; k++) {                // round until it is as it was
+        snprintf(back, sizeof(back), "999.10,x,%s", there);              // what makes no sense is passed over
+        swap_parts(0, back, was.parts - k);
+    }
+    CHECK(!strcmp(stage_song()->part[1].name, was.part[1].name), "as it was: %s", stage_song()->part[1].name);
+}
+
 static bool now_says(const char *what)
 {
     char *js = stage_now();
@@ -2212,12 +2254,12 @@ static void jam(void)
     cJSON_GetObjectItem(cJSON_GetArrayItem(cJSON_GetObjectItem(l, "boards"), 4), "name");
     cJSON_AddNumberToObject(cJSON_GetArrayItem(cJSON_GetObjectItem(l, "boards"), 4), "amp", id[1]);
     char *out = cJSON_PrintUnformatted(l);
-    CHECK(stage_library_set(out, &rev) == ESP_OK && lib.favs == 9 && lib.boards == 2 && lib.board[0].sw[7].fav == 8 && lib.board[0].exp[0].hi == 110 && lib.board[1].amp == id[1],
+    CHECK(stage_library_set(out, &rev, "") == ESP_OK && lib.favs == 9 && lib.boards == 2 && lib.board[0].sw[7].fav == 8 && lib.board[0].exp[0].hi == 110 && lib.board[1].amp == id[1],
           "boards: %d", lib.boards);
     free(out);
     cJSON_DeleteItemFromObject(l, "boards");             // a page from before 3.40
     out = cJSON_PrintUnformatted(l);
-    CHECK(stage_library_set(out, &rev) == ESP_OK && lib.boards == 2, "kept: %d", lib.boards);
+    CHECK(stage_library_set(out, &rev, "") == ESP_OK && lib.boards == 2, "kept: %d", lib.boards);
     free(out);
     cJSON_Delete(root);
 
@@ -2839,12 +2881,12 @@ static void amps_and_favorites(void)
         "{\"id\":3,\"name\":\"Twice\",\"m\":73},{\"id\":4,\"name\":\"Gate\",\"m\":8},{\"id\":5,\"name\":\"Loud\",\"m\":26,\"p\":[1,2,200,4]},"
         "{\"id\":9,\"name\":\"RAT\",\"m\":26,\"before\":true,\"p\":[72,58,76,0]}]"));
     char *out = cJSON_PrintUnformatted(l);
-    CHECK(stage_library_set(out, &rev) == ESP_OK && lib.favs == 2 && lib.fav[0].div == 2 && lib.fav[0].vol == 70 && lib.fav[1].id == 9 && lib.fav[1].before
+    CHECK(stage_library_set(out, &rev, "") == ESP_OK && lib.favs == 2 && lib.fav[0].div == 2 && lib.fav[0].vol == 70 && lib.fav[1].id == 9 && lib.fav[1].before
           && lib.fav[1].p[2] == 76, "the two good ones: %d", lib.favs);
     free(out);
     cJSON_DeleteItemFromObject(l, "favs");               // a page from before 3.39
     out = cJSON_PrintUnformatted(l);
-    CHECK(stage_library_set(out, &rev) == ESP_OK && lib.favs == 2, "kept: %d", lib.favs);
+    CHECK(stage_library_set(out, &rev, "") == ESP_OK && lib.favs == 2, "kept: %d", lib.favs);
     free(out);
     cJSON_Delete(root);
     run(2500);
@@ -3285,6 +3327,7 @@ int main(int argc, char **argv)
         stage_where(&set, &pos);
         beat_clock();
         cut_tails();
+        moved_parts();
         limiter(second);
         if (second) input_level(true), latency(true);
         stage_goto(set, pos); run(3000);
@@ -3378,11 +3421,11 @@ int main(int argc, char **argv)
     free(js);
     CHECK(cJSON_GetArraySize(cJSON_GetObjectItem(all, "tones")) == 9, "tones listed");
     js = cJSON_PrintUnformatted(l);
-    CHECK(stage_library_set(js, &stale) == ESP_ERR_INVALID_VERSION, "an old copy must be refused");
-    CHECK(stage_library_set("{\"songs\":[]}", &rev) == ESP_ERR_INVALID_ARG, "no songs");
-    CHECK(stage_library_set("{oops", &rev) == ESP_ERR_INVALID_ARG && lib.songs == 52, "no JSON");
+    CHECK(stage_library_set(js, &stale, "") == ESP_ERR_INVALID_VERSION, "an old copy must be refused");
+    CHECK(stage_library_set("{\"songs\":[]}", &rev, "") == ESP_ERR_INVALID_ARG, "no songs");
+    CHECK(stage_library_set("{oops", &rev, "") == ESP_ERR_INVALID_ARG && lib.songs == 52, "no JSON");
     const int sel2 = s_selects;
-    CHECK(stage_library_set(js, &rev) == ESP_OK && s_selects == sel2, "the same library again must not be heard");
+    CHECK(stage_library_set(js, &rev, "") == ESP_OK && s_selects == sel2, "the same library again must not be heard");
     free(js);
     js = store_songs_json();
     char *js2 = cJSON_PrintUnformatted(l);
@@ -3395,7 +3438,7 @@ int main(int argc, char **argv)
         cJSON_SetNumberValue(cJSON_GetObjectItem(it, "bpm"), 140);
     }
     js = cJSON_PrintUnformatted(l);
-    CHECK(stage_library_set(js, &rev) == ESP_OK && s_selects == sel2, "moving the song must not restart it");
+    CHECK(stage_library_set(js, &rev, "") == ESP_OK && s_selects == sel2, "moving the song must not restart it");
     stage_view(&v);
     CHECK(!strcmp(v.title, "Are You Gonna Be My Girl") && !strcmp(v.pos, "1/28") && v.bpm_x10 == 1400 && v.box[4].on, "%s %s", v.title, v.pos);
     check_sound("new tempo from the page");
@@ -3414,7 +3457,7 @@ int main(int argc, char **argv)
     }
     free(js);
     js = cJSON_PrintUnformatted(l);
-    CHECK(stage_library_set(js, &rev) == ESP_OK, "new tone");
+    CHECK(stage_library_set(js, &rev, "") == ESP_OK, "new tone");
     run(1500);
     check_sound("new tone from the page");
     free(js);

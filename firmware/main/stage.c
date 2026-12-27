@@ -2034,7 +2034,33 @@ char *stage_library(void)
     return out;
 }
 
-esp_err_t stage_library_set(const char *json, uint32_t *rev)
+// Which parts the page put in another place: "<song>.<old places in the new order>", like "12.201", more songs after a comma.
+// The part that plays goes on, and so do changes to a part that aren't kept yet.
+static void parts_moved(const char *moved, uint16_t playing)
+{
+    for (const char *m = moved; m && *m; m = strchr(m, ',') ? strchr(m, ',') + 1 : NULL) {
+        char *order;
+        const unsigned long id = strtoul(m, &order, 10);
+        const song_t *s = id && id < 0xFFFF ? lib_song((uint16_t)id) : NULL;
+        if (!s || *order++ != '.' || strcspn(order, ",") != s->parts) continue;
+        int part = -1, tw = -1;
+        for (int i = 0; i < s->parts; i++) {
+            if (order[i] - '0' == s_part) part = i;
+            if (order[i] - '0' == s_tw_part) tw = i;
+        }
+        if (id == playing && part >= 0 && part != s_part) {
+            s_part = part;
+            s_moved = true;
+            s_moved_at = esp_timer_get_time();
+        }
+        if (id == s_tw_song) {
+            if (tw >= 0) s_tw_part = (uint8_t)tw;
+            else tweaks_gone();
+        }
+    }
+}
+
+esp_err_t stage_library_set(const char *json, uint32_t *rev, const char *moved)
 {
     esp_err_t err = ESP_OK;
     lock();
@@ -2054,6 +2080,7 @@ esp_err_t stage_library_set(const char *json, uint32_t *rev)
         }
         if (s_pos >= set_count()) s_pos = 0;
         s = stage_song();
+        parts_moved(moved, id);
         if ((s ? s->id : 0) != id) start_song(0);
         else if (s && !s_tapped && !s_bpm_set) s_bpm = s->bpm_x10;
         if (s && s_part >= s->parts) {

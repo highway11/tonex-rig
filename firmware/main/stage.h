@@ -155,7 +155,7 @@ void stage_mode_set(bool high);
 // The whole library apart from the tones' contents. `rev` goes up with every change made anywhere.
 char *stage_library(void);                       // {"rev":..,"tones":[{id,name,a,amp}],"lib":{songs.json}}; free() it
 // ESP_ERR_INVALID_VERSION: it was changed elsewhere since `rev`. ESP_ERR_INVALID_ARG: unusable.
-esp_err_t stage_library_set(const char *json, uint32_t *rev);
+esp_err_t stage_library_set(const char *json, uint32_t *rev, const char *moved);   // moved: see parts_moved, "" = none
 char *stage_now(void);                           // what is playing, as JSON; free() it
 void stage_play(int set, int pos, int part);     // part -1 = start the song; set as in stage_goto
 #define ONE_LATE_MAX 150

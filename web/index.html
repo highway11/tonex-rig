@@ -60,7 +60,7 @@ header{display:flex;align-items:center}nav{margin:0}nav button{padding:13px 22px
 .names span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .names button:hover{background:var(--card)}.names .here button{background:#20344a;border-color:var(--fx)}.names .on button{box-shadow:inset 4px 0 var(--play)}
 .names i{display:none;width:9px;height:9px;border-radius:50%;background:var(--warn);flex:none}.names .changed i{display:block}.names small{font-size:14px;color:var(--soft);min-width:22px;text-align:right}
-.desk aside .seg button{flex:1 1 auto;padding:6px 8px;white-space:nowrap}
+.desk aside .small{white-space:normal}.desk aside .seg button{flex:1 1 auto;padding:6px 8px;white-space:nowrap}
 .names .part button{padding-left:26px}.names .part small{flex:0 1 auto;max-width:58%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.names small.warn{color:var(--warn)}
 .names .open button{font-weight:700}
 #menu{position:fixed;z-index:4;width:330px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow-y:auto;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;box-shadow:0 8px 30px #000c}
@@ -264,6 +264,7 @@ async function load() {
   lib.roles ||= [0, 0, 0, 0];
   lib.favs ||= [];
   lib.boards ||= [];
+  movedParts = {};
   pruneDrafts();
   drawMenu();
 }
@@ -291,8 +292,11 @@ async function save() {
   if (!unsaved) return;
   saving = true;
   unsaved = false;
+  const moved = movedParts, says = Object.entries(moved).map(([id, order]) => id + '.' + order.join('')).join();
+  movedParts = {};
   try {
-    ({rev} = await api('POST', 'library?rev=' + rev, JSON.stringify(lib)));
+    ({rev} = await api('POST', 'library?rev=' + rev + (says && '&moved=' + says), JSON.stringify(lib)));
+    playEdits++;
   } catch (e) {
     if (e.status === 409) {
       await attempt(load);
@@ -303,6 +307,7 @@ async function save() {
       toast(e.message);
     } else if (e.status !== 401) {           // keep trying: nothing is lost while the page is open
       unsaved = true;
+      for (const id in moved) movedParts[id] = movedThen(moved[id], movedParts[id] || moved[id].map((_, i) => i));
       saveTimer = setTimeout(save, 3000);
       toast('Not saved yet: ' + e.message);
     }
@@ -332,7 +337,7 @@ async function poll() {
   if (key && lib && !document.hidden && !paused) {
     try {
       const at = () => [now.song, now.part, now.jam?.board].join('/'), was = at(), n = masterEdits, l = lateEdits, m = limEdits, k = trimEdits, o = modeEdits, q = playEdits, got = await api('GET', 'now');
-      if (q !== playEdits || playBusy) Object.assign(got, {song: now.song, part: now.part, jam: now.jam});
+      if (q !== playEdits || playBusy || unsaved || saving) Object.assign(got, {song: now.song, part: now.part, jam: now.jam});
       if (l !== lateEdits || lateBusy) got.oneLate = now.oneLate;          // asked before our last change
       if (m !== limEdits || limBusy) got.limiter = now.limiter;
       if (k !== trimEdits || trimBusy) got.trim = now.trim;
@@ -403,10 +408,47 @@ function standard(n) {                       // the controller's own layout, see
 }
 const buttonsOf = s => s.buttons ? [0, 1, 2, 3, 4, 5].map(i => [s.buttons[2 * i], s.buttons[2 * i + 1]]) : standard(s.parts.length);
 
-// order[new place] = old place. Buttons keep playing the part they did.
+// The parts are on the switches in their order, as in the standard layout, except where the player chose something else:
+// that stays, and the part goes to a switch that does nothing, or has the Delay or Mod 2 of the standard layout.
+// `order` as in arrangeParts. inOrder: also a part the player put on another switch goes to its place again.
+// Returns the parts that found no switch.
+const usual = (i, t, a) => t === NONE || [0, 1, 2, 3, 4, 5, 6].some(n => standard(n)[i].join() === [t, a].join());
+function fitButtons(s, order, inOrder) {
+  if (!s.buttons) return [];
+  const was = buttonsOf(s), std = standard(order.length), place = a => inOrder ? a : order.indexOf(a), left = [];
+  const b = was.map(([t, a], i) => usual(i, t, a) || (t === PART && (inOrder || place(a) < 0)) ? null : [t, t === PART ? place(a) : a]);
+  const has = p => b.some(x => x && x[0] === PART && x[1] === p);
+  std.forEach((x, i) => { if (!b[i] && x[0] === PART && !has(x[1])) b[i] = x; });
+  was.forEach(([t, a], i) => { b[i] ||= t !== PART ? [t, a] : place(a) >= 0 && !has(place(a)) ? [PART, place(a)] : std[i][0] === PART ? [NONE, 0] : std[i]; });
+  for (let p = 0; p < order.length; p++) {
+    if (has(p)) continue;
+    const i = [3, 4, 5, 0, 1, 2].find(i => b[i][0] === NONE) ?? [2, 1].find(i => b[i][0] !== PART && usual(i, ...b[i]));
+    if (i === undefined) left.push(p); else b[i] = [PART, p];
+  }
+  if (b.join() === std.join()) delete s.buttons; else s.buttons = b.flat();
+  return left;
+}
+
+// Which parts moved, for the controller: the part that plays goes on at its new place. {song: old places in the new order}
+let movedParts = {};
+const NEW_PART = 9;
+const movedThen = (first, then) => first ? then.map(i => first[i] ?? NEW_PART) : then;
+
+// order[new place] = old place; fewer than there are: a part is removed
 function arrangeParts(s, order) {
-  if (s.buttons) s.buttons = buttonsOf(s).flatMap(([t, a]) => t !== PART ? [t, a] : order.includes(a) ? [PART, order.indexOf(a)] : [NONE, 0]);
+  const to = i => order.indexOf(i);
+  fitButtons(s, order, order.length === s.parts.length);
   s.parts = order.map(i => s.parts[i]);
+  movedParts[s.id] = movedThen(movedParts[s.id], order);
+  if (now.song === s.id && to(now.part) >= 0) now.part = to(now.part);
+  for (const x of [ed, ...Object.values(drafts)]) {       // what was opened for one of them
+    if (x?.from?.song === s.id) x.from = to(x.from.part) < 0 ? undefined : {...x.from, part: to(x.from.part)};
+  }
+}
+function addPart(s, p) {
+  s.parts.push(p);
+  movedParts[s.id]?.push(NEW_PART);
+  if (fitButtons(s, s.parts.map((_, i) => i)).includes(s.parts.length - 1)) toast(`Every footswitch of this song is taken, so none plays "${p.name}" yet`, 8000);
 }
 
 function soundChoice(p, done) {              // which sound a part plays
@@ -507,7 +549,7 @@ function viewSong(s) {
     h('div', {className: 'row'}, btn('←', () => show(view.back === undefined ? {tab: 'songs'} : {tab: 'sets', at: view.back}), 'icon', 'Back'),
       h('div', {className: 'grow'}, text(s.name, MAX.name, 'Name of the song', v => { s.name = v; edited(); })), btn('Play', () => play(-1, pos), 'go')),
     songTempo(s, edited), h('h2', {}, 'Parts'), ...s.parts.map((p, i) => viewPart(s, p, i, pos)),
-    btn('Add a part', () => { s.parts.push({name: 'Part ' + (n + 1), role: 0}); edited(); }, '', 'Add a part', n >= MAX.parts),
+    btn('Add a part', () => { addPart(s, {name: 'Part ' + (n + 1), role: 0}); edited(); }, '', 'Add a part', n >= MAX.parts),
     h('h2', {}, 'Footswitches'),
     ...songSwitches(s, edited),
     h('h2', {}, 'This song'),

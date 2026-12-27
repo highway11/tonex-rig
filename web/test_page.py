@@ -116,16 +116,15 @@ def test_edit_song(page):
     saved(page)
     s = song("Are You Gonna Be My Girl")
     assert (s["bpm"], s["delay"]) == (209.5, 2) and [p["name"] for p in s["parts"]] == ["Main Sound", "Solo - cafe", "Part 3"]
-    # its buttons: tap, delay, glide, part 1, part 2, nothing. Moving and removing parts takes them along.
-    assert s["buttons"] == [2, 0, 3, 9, 4, 8, 1, 0, 1, 1, 0, 0]
-    page.get_by_label("Bottom right").select_option("Part 3")
+    # its buttons: tap, delay, glide, part 1, part 2, and now part 3. They go by the place of a part.
+    assert s["buttons"] == [2, 0, 3, 9, 4, 8, 1, 0, 1, 1, 1, 2]
     page.get_by_role("button", name="Move Part 3 up").click()
     saved(page)
     s = song("Are You Gonna Be My Girl")
-    assert s["buttons"][6:] == [1, 0, 1, 2, 1, 1] and s["parts"][1]["name"] == "Part 3"
+    assert s["buttons"][6:] == [1, 0, 1, 1, 1, 2] and s["parts"][1]["name"] == "Part 3"
     page.get_by_role("button", name="Remove Main Sound").click()
     saved(page)
-    assert song("Are You Gonna Be My Girl")["buttons"][6:] == [0, 0, 1, 1, 1, 0]
+    assert song("Are You Gonna Be My Girl")["buttons"][6:] == [1, 0, 1, 1, 0, 0]
     page.get_by_label("Top right").select_option("Beat 1 (tremolos start here)")
     saved(page)
     assert song("Are You Gonna Be My Girl")["buttons"][4:6] == [5, 0]
@@ -2752,6 +2751,7 @@ def plays(page, name, part):                                         # on the co
     page.wait_for_function("([s, p]) => !going && now.song === s && now.part === p", arg=[s["id"], part])
     want = page.evaluate("([s, p]) => partSound(song(s).parts[p])", [s["id"], part])
     page.wait_for_function("id => ed && ed.id === id && ed.hear && !sending", arg=want)
+    saved(page)
     order = dev.song_order()
     assert (order[dev.S["pos"]], dev.S["part"]) == (s["id"], part)
     assert dev.S["edit"]["id"] == want and dev.S["edit"]["hear"]
@@ -2786,6 +2786,16 @@ def test_wide_songs_beside_sounds(wide):
     song_row(page, other).click()                                    # only one song is open
     plays(page, other, 0)
     expect(page.locator(".names li.part")).to_have_count(len(song(other)["parts"]))
+    low, high = page.locator(".names li[data-song] span").nth(12).text_content(), page.locator(".names li[data-song] span").nth(4).text_content()
+    song_row(page, high).click()
+    page.wait_for_function("() => !going")
+    y = box(song_row(page, low))["y"]
+    song_row(page, low).click()                                      # it stays under the mouse as the one above it folds up
+    page.wait_for_function("() => !going")
+    rows = page.evaluate("[sideList.scrollTop, sideList.scrollHeight - sideList.clientHeight]")
+    assert abs(box(song_row(page, low))["y"] - y) < 2 or 0 in rows or rows[0] >= rows[1] - 1
+    song_row(page, other).click()
+    plays(page, other, 0)
     n = page.evaluate("playEdits")
     song_row(page, other).click()                                    # folds up, and goes on playing
     expect(page.locator(".names li.part")).to_have_count(0)
@@ -2947,3 +2957,77 @@ def test_wide_song_part_without_a_sound(wide):
     page.locator(".names li.part button").nth(1).click(button="right")
     page.locator("#menu select").select_option(label="Lead Boost")
     plays(page, name, 1)
+
+
+def test_footswitches_follow_the_parts(page):
+    fit = lambda buttons, order, tidy=False: page.evaluate("""([b, order, tidy]) => { const s = {parts: [], buttons: b.flat()};
+        const left = fitButtons(s, order, tidy); return [s.buttons ? buttonsOf(s).map(x => x.join()).join(' ') : 'standard', left]; }""", [buttons, order, tidy])
+    tap, dly, mod, rev, none, hold = [2, 0], [3, 9], [3, 7], [3, 10], [0, 0], [4, 8]
+    p = [[1, i] for i in range(6)]
+    assert fit([tap, dly, mod, p[0], none, none], [0, 1]) == ["standard", []]                       # a second part
+    assert fit([tap, dly, hold, p[0], p[1], none], [0, 1, 2]) == ["2,0 3,9 4,8 1,0 1,1 1,2", []]
+    assert fit([tap, dly, mod, p[0], rev, none], [0, 1]) == ["2,0 3,9 3,7 1,0 3,10 1,1", []]        # switch 2 has something else: the next free one
+    assert fit([tap, dly, hold, p[0], p[1], p[2]], [0, 1, 2, 3]) == ["2,0 1,3 4,8 1,0 1,1 1,2", []]
+    assert fit([rev, dly, p[3], p[0], p[1], p[2]], [0, 1, 2, 3, 4]) == ["3,10 1,3 1,4 1,0 1,1 1,2", []]
+    assert fit([tap, rev, hold, p[0], p[1], p[2]], [0, 1, 2, 3]) == ["2,0 3,10 4,8 1,0 1,1 1,2", [3]]            # all taken
+    assert fit([rev, dly, mod, p[1], p[0], none], [0, 1, 2]) == ["3,10 3,9 3,7 1,1 1,0 1,2", []]    # swapped by the player: kept with a new part
+    assert fit([rev, dly, mod, p[1], p[0], none], [1, 0], True) == ["3,10 3,9 3,7 1,0 1,1 0,0", []]              # but not when parts are moved
+    assert fit([rev, dly, mod, p[0], p[1], p[2]], [0, 2]) == ["3,10 3,9 3,7 1,0 1,1 0,0", []]       # one removed
+    assert fit([rev, dly, p[3], p[0], p[1], p[2]], [1, 2, 3]) == ["3,10 3,9 3,7 1,0 1,1 1,2", []]
+    assert fit([rev, none, none, p[0], p[1], none], [1, 0], True) == ["3,10 0,0 0,0 1,0 1,1 0,0", []]
+
+
+def drag_part(page, i, to, dy=10):                                   # part i to where part `to` is, or beyond
+    rows = page.locator(".names li.part button")
+    a, b = box(rows.nth(i)), box(rows.nth(to))
+    page.mouse.move(a["x"] + 60, a["y"] + 15)
+    page.mouse.down()
+    end = b["y"] + b["height"] / 2 + dy
+    for k in range(1, 11):
+        page.mouse.move(a["x"] + 60, a["y"] + 15 + (end - a["y"] - 15) * k / 10)
+    page.mouse.up()
+
+
+def test_wide_drag_parts(wide):
+    page = wide
+    name = two_parts()[0]
+    s = song(name)
+    s["parts"] = [{"name": n, "role": 0, "tone": tone(t)["id"]} for n, t in (("One", "Lead Boost"), ("Two", "Test Tremolo"), ("Three", "Lead Boost"))]
+    s["buttons"] = [3, 10, 3, 9, 3, 7, 1, 0, 1, 1, 1, 2]
+    dev.S["rev"] += 1
+    page.wait_for_timeout(2000)
+    songs_side(page)
+    page.evaluate("id => openPart(id, 1)", s["id"])
+    plays(page, name, 1)
+    parts = lambda: [p["name"] for p in song(name)["parts"]]
+    n = page.evaluate("playTurn")
+    expect(page.locator(".names li.part").first).to_be_in_viewport()   # though the list was at the song that played
+    drag_part(page, 1, 2)
+    expect(page.locator(".names li.part span")).to_have_text(["One", "Three", "Two"])
+    saved(page)
+    assert parts() == ["One", "Three", "Two"] == page.locator(".names li.part span").all_text_contents()
+    assert dev.S["part"] == 2 and song(name)["buttons"][6:] == [1, 0, 1, 1, 1, 2]          # switch 3 plays it now
+    plays(page, name, 2)
+    assert page.evaluate("playTurn") == n                            # and nothing was started again, nor clicked
+    expect(page.locator(".names li.part.here.on span")).to_have_text("Two")
+    expect(page.get_by_text(f"Two, {name}", exact=True)).to_be_visible()
+    drag_part(page, 0, 2, 400)                                       # far below, over other songs: the last of its own
+    expect(page.locator(".names li.part span")).to_have_text(["Three", "Two", "One"])
+    saved(page)
+    assert parts() == ["Three", "Two", "One"] and dev.S["part"] == 1
+    expect(page.locator(".names li.open + li.part span").first).to_have_text("Three")
+    drag_part(page, 2, 0, -300)                                      # and above the song: its first
+    expect(page.locator(".names li.part span")).to_have_text(["One", "Three", "Two"])
+    saved(page)
+    assert parts() == ["One", "Three", "Two"] and dev.S["part"] == 2
+    page.screenshot(path=OUT / "desk_songs_dragged.png")
+    names = page.locator(".names li[data-song] span").all_text_contents()
+    row = box(song_row(page, names[3]))                              # songs stay in alphabetical order
+    page.mouse.move(row["x"] + 60, row["y"] + 15)
+    page.mouse.down()
+    page.mouse.move(row["x"] + 60, row["y"] - 90, steps=6)
+    page.mouse.up()
+    assert page.locator(".names li[data-song] span").all_text_contents() == names
+    page.evaluate("id => { arrangeParts(song(id), [2, 0, 1]); addPart(song(id), {name: 'New', role: 0}); arrangeParts(song(id), [1, 0, 3, 2]); edited(); }", s["id"])
+    saved(page)                                                      # several changes in one save
+    assert parts() == ["One", "Two", "New", "Three"] and dev.S["part"] == 1
