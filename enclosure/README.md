@@ -40,7 +40,7 @@ PETG (not metal-filled: the WiFi has to get out), 0.2 mm layers, 4 walls, 40 % i
 
 | File in `stl-slim/` | Size (mm) | Print | Supports |
 |---|---|---|---|
-| `test_left`, `test_right`, `test_pedal` | 94 x 42, 70 x 50, 62 x 139 | **first**, 1 each | no |
+| `test_left`, `test_right`, `test_pedal` | 94 x 42, 70 x 50, 62 x 139 | optional, 1 each | no |
 | `deck_left` | 136 x 88 | 1 | only under the ledge in the screen recess, 2.5 mm high |
 | `deck_right` | 114 x 88 | 1 | no; a 32 mm bridge over the USB door |
 | `slope_left`, `slope_right` | 136 x 99, 114 x 99 | 1 each | no |
@@ -50,8 +50,8 @@ PETG (not metal-filled: the WiFi has to get out), 0.2 mm layers, 4 walls, 40 % i
 | `pedal_plate_a`, `pedal_plate_b` | 159 x 177, 84 x 156 | 1 each | no |
 | `pedal_splice` | 38 x 154 | 1 | no |
 
-The two test prints are cut out of the real parts. Try the boards, the transformers and the pedal jack in them before
-printing the big pieces. `test_pedal` is a thin card: hold it against the bottom of a pedal, its four holes should show the four corner screws. If something is off, change its size at the top of `rig-slim.scad` in [OpenSCAD](https://openscad.org) (free).
+The first two test prints are cut out of the real parts. The sizes in the model are measured by now, so they only show how accurate
+the printer is: try the boards, the transformers and the pedal jack in them. `test_pedal` is a thin card: hold it against the bottom of a pedal, its four holes should show the four corner screws. If something is off, change its size at the top of `rig-slim.scad` in [OpenSCAD](https://openscad.org) (free).
 
 ### Hardware
 
@@ -60,7 +60,7 @@ printing the big pieces. `test_pedal` is a thin card: hold it against the bottom
 | Base | 13 M3 x 8 countersunk |
 | MA400 plate and pedal plate to the box | 4 M4 x 16 thumb screws, knobs up to 16 mm |
 | Pedal plate's two halves | 8 M3 x 10 countersunk, from above through the splice |
-| Pedals to their plate | their own 8 bottom screws, or the same kind 2 mm longer, each with a 7 mm washer |
+| Pedals to their plate | 8 self-tapping screws for plastic, M3 x 8, pan head, flat end (the pedals' own are the same but 6 mm, too short), each with an M3 washer, 7 mm across |
 | Joints of the top | 12 M3 x 10 cap screws, 12 M3 nuts |
 | Transformer strap | 1 M3 x 8 |
 | Footswitch board (SparkFun SX1509) | 4 M3 x 8, straight into the plastic |
@@ -76,7 +76,7 @@ double-sided tape for the screen, a little foam for the ToneX's top and under th
 1. Press in the inserts. Push the nuts into their six-sided pockets.
 2. Bolt the two deck pieces together, then the two slope pieces, then deck to slope, **before** anything else goes in. A thin line
    of glue on the joint faces makes it one solid part. The deck to slope joint has no screw under the screen, so glue helps there.
-3. Switches, with the lugs pointing to the right, except the two at the right edge and the extra one at the right: lugs to the left.
+3. Switches, lower nut turned all the way down to the body so they hang as high as possible, with the lugs pointing to the right, except the two at the right edge and the extra one at the right: lugs to the left.
 4. Sockets in the back wall, from the left: 9 V, XLR L, XLR R, ground lift. Pedal jack in the right wall.
 5. Transformers in the pockets marked L and R, a bit of foam on each, strap on top. The leads come out of the open sides.
 6. Footswitch board on its four posts; there is 10 mm behind it for a socket strip and 14 mm in front of it for jumper plugs.
@@ -88,7 +88,7 @@ double-sided tape for the screen, a little foam for the ToneX's top and under th
 10. MA400 plate: pull the in-ear plug out of the box a little and plug it into the MA400. Lift the box's left side, slide the plate
     under it so the plug's barrel goes back into its slot, set the two left-hand feet in the plate's holes, tighten the two thumb screws.
 11. Pedals: drill the holes for the wire 25 mm from the front (heel) end and 17 mm above the underside, on both sides of pedal 1 and
-    on the left side of pedal 2. Peel off the rubber feet. The four corner screws go back in from under the plate.
+    on the left side of pedal 2. Peel off the rubber feet. The four corner screws, now 8 mm long, go in from under the plate.
     Then stick 2 mm rubber on the underside **right under each pedal**, so your weight goes straight down to the floor: one strip
     50 x 20 mm just behind the front pair of screws, one 50 x 15 mm just in front of the back pair, and one along the plate's front
     edge. None on the part that goes under the box.
