@@ -125,7 +125,8 @@ static const more_t MORE[] = {
     { FX_BOOST, 5, 0, 0, "Sags", PICK("Voltage", "Filter", "Fuzz and gate") }, { FX_BOOST, 5, 1, 77, "Collapse", NULL },
     { FX_EXT, 1, 0, 64, "Bigness", NULL }, { FX_EXT, 2, 0, 0, "Voicing", PICK("Neon", "Rockstar Hall") },
     { FX_EXT, 3, 0, 64, "Interval", NULL }, { FX_EXT, 3, 1, 0, "Degrade", NULL }, { FX_EXT, 4, 0, 0, "Pre-dly", NULL },
-    { FX_EXT, 5, 0, 0, "Chord", PICK("Fifths", "Major", "Minor", "Sus4", "Octaves", "Whole") },
+    { FX_EXT, 5, 0, 0, "Chord", PICK("Fifths", "Major", "Minor", "Sus4", "Octaves", "Whole", "Sitar") },
+    { FX_EXT, 5, 1, 0, "Key", PICK("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B") },       // the Sitar's
     { FX_EXT, 6, 0, 0, "Loop", PICK("Warm tape", "Hollow", "Chaos") },
 };
 static const char *const SYNC[] = { "Free", "1/4", "1/8 dot", "1/8", "1/8 trip", "1/2", "1/16", NULL };
@@ -133,11 +134,19 @@ static const char *const SHIMMER[] = { "+1 oct", "+5th", "Both", "-1 oct", NULL 
 static const char *const SLOPE[] = { "6 dB", "12 dB", "18 dB", "24 dB", NULL }, *const SHELF[] = { "Bell", "Shelf", NULL }, *const BANDS[] = { "10", "5", NULL };
 static const char *const PHASE[] = { "Normal", "Reversed", NULL };
 
+// The String Resonator with its chord at Sitar: another effect with other knobs. A test build of the pedal firmware has it.
+#define SITAR 6
+static const char *const SITAR_KNOBS[4] = { "Buzz", "Strings", "Tone", "Mix" };
+static const uint8_t SITAR_START[4] = { 64, 0, 64, 127 };
+static bool resonator(const orl_state_t *st, int b) { return cat_of(st, b) == FX_EXT && type_of(st, b) == 5; }
+static bool sitar(const orl_state_t *st, int b) { return resonator(st, b) && st->b[ORL_ST_EXT_P + b * 4] == SITAR; }
+
 static const more_t *more_of(const orl_state_t *st, int b, int i)
 {
     const uint8_t cat = cat_of(st, b);
     if (!cat) return NULL;
     const int type = type_of(st, b);
+    if (i == 1 && resonator(st, b) && !sitar(st, b)) return NULL;
     for (size_t k = 0; k < sizeof(MORE) / sizeof(MORE[0]); k++) {
         if (MORE[k].cat == cat && (MORE[k].type == ANY || MORE[k].type == type) && MORE[k].i == i) return &MORE[k];
     }
@@ -271,7 +280,9 @@ bool ctl_set(orl_state_t *st, int b, int field, uint8_t v)
     uint8_t *tone = st->b + ORL_ST_FX_TONE, e[32], cut[3];
     const int cat = cat_of(st, b), wet = cat == FX_REVERB ? 2 : 0;
     if (field < TWEAK_VOL) {
+        const bool was = sitar(st, b);
         st->b[ORL_ST_EXT_P + b * 4 + field - TWEAK_EXT] = v;
+        if (sitar(st, b) != was) for (int i = 0; i < 4; i++) orl_fx(st, b)[2 + i] = was ? fx_param_start(cat, 5, i) : SITAR_START[i];
         return true;
     }
     switch (field) {
@@ -372,7 +383,7 @@ int ctl_list(const orl_state_t *st, int b, bool more, ctl_t out[CTL_MAX])
     const uint8_t names = b == 3 || b == 4 ? FX_AMP : b >= 12 ? FX_CAB : cat, model = cat ? (uint8_t)type : orl_fx_c(st, b)[1];
     const bool taps = four_tap(st, b);
     for (int i = 0; i < 4; i++) {
-        const char *of = fx_param_name(names, model, i);
+        const char *of = cat && sitar(st, b) ? SITAR_KNOBS[i] : fx_param_name(names, model, i);
         if (of) add(&l, TWEAK_P0 + i, 0, of);
     }
     if (!cat) return l.n;
@@ -721,6 +732,10 @@ void ctl_text(const orl_state_t *st, int b, int field, uint8_t v, char *o, size_
     if (!has(st, b, field)) return;
     if (!cat && field < TWEAK_EXT) amp_text(b, orl_fx_c(st, b)[1], field - TWEAK_P0, v, o, n);
     if (!cat) return;
+    if (field < TWEAK_EXT && field >= TWEAK_P0 && sitar(st, b)) {
+        snprintf(o, n, "%d%%", (v * 100 + 63) / 127);
+        return;
+    }
     if (field < TWEAK_EXT) {
         param_text(cat, type_of(st, b), field - TWEAK_P0, v, o, n);
         return;

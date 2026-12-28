@@ -26,7 +26,7 @@ const kindOf = b => isAmp(b) ? b - 3 : isCab(b) ? b - 10 : -1;      // its place
 const TWIN = 11, subOf = model => model === TWIN ? 8 : model & 7, typeOf = (cat, sub) => cat === 9 && sub === 8 ? TWIN : cat << 3 | sub;
 const kindIn = model => model === TWIN ? 9 : model >> 3 & 15;         // the kind a type's number names, 0: the block's own
 const catOf = (b, model) => isAmp(b) ? 32 : isCab(b) ? 33 : kindIn(model) || OWN_CAT[b];
-const modelOf = b => EFFECTS[catOf(b, fx(b)[1])][1][isAmp(b) || isCab(b) ? fx(b)[1] : subOf(fx(b)[1])];
+const modelOf = b => sitarAt(b) ? SITAR : EFFECTS[catOf(b, fx(b)[1])][1][isAmp(b) || isCab(b) ? fx(b)[1] : subOf(fx(b)[1])];
 const hex = a => [...a].map(x => x.toString(16).padStart(2, '0')).join('');
 const unhex = s => Uint8Array.from(s.match(/../g), x => parseInt(x, 16));
 const snapshot = () => ({st: hex(tidyEqs(ed.st)), a: [...ed.a], bpm: ed.bpm, exp: [...ed.exp]});
@@ -125,7 +125,7 @@ function ampSays(cab, model, i, v) {
   if (model) return i === 2 ? dbs((v - 64) * 6 / 64) : i === 3 ? twelve(v) : percent(v);
   return i === 0 ? curveDb(v, true) : i === 1 ? v ? gainDb(v / 64) : 'Mute' : i === 2 ? percent(v) : (v <= 80 ? v * 5 / 80 : 5 + (v - 80) * 35 / 47).toFixed(2) + ' ms';
 }
-const meaning = (b, i, v) => isAmp(b) || isCab(b) ? ampSays(isCab(b), fx(b)[1], i, v) : meaningOf(catOf(b, fx(b)[1]), subOf(fx(b)[1]), i, v);
+const meaning = (b, i, v) => isAmp(b) || isCab(b) ? ampSays(isCab(b), fx(b)[1], i, v) : sitarAt(b) ? percent(v) : meaningOf(catOf(b, fx(b)[1]), subOf(fx(b)[1]), i, v);
 function meaningOf(cat, sub, i, v) {
   const t = v / 127;
   if (cat === 1) return gateSays(sub, i, v);

@@ -23,7 +23,7 @@ int orl_ext_used(int block, uint8_t model)
     case 11: return 2;                                   // the acoustic body's size, the pick attack (1.4.4)
     case 12: return m == 2 || m == 3;
     case 13: return m == 4 || m == 5 ? 2 : m == 3;       // the Voltage Sag's second: 1.4.4
-    case 15: return m == 3 ? 2 : m >= 1 && m <= 6;
+    case 15: return m == 3 || m == 5 ? 2 : m >= 1 && m <= 6;   // the String Resonator's second: the key of its Sitar
     default: return 0;
     }
 }

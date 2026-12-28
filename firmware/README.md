@@ -73,6 +73,9 @@ brings its own back.
   last change. Orange: the setting is too high. Red: the guitar overloads the pedal's input by itself, which only turning down
   before the pedal helps. Until it is set here, the pedal keeps its own; then every pedal that connects gets it. A knob on the
   pedal that is mapped to it changes it here too. It is on the web page as well (the **Input** tile of the sound editor).
+- **Sitar** (from 3.53; needs a pedal test build): the String Resonator with its chord at **Sitar** makes an electric sitar from the
+  guitar's own string. Its knobs are then Buzz, Strings (others that ring along, tuned to **Key**), Tone and Mix. Put it before the amp;
+  it is for single notes.
 - **Latency** (from 3.50; **Menu > Latency**, or **More** on the web page): how much sound the pedal works on at a time. **Low
   Latency** (12 samples) answers quickest; **High Headroom** (48) takes less CPU, so more effects fit, and is about 3 ms later. It
   needs pedal firmware with both, a test build for now (OpenRig's pull request 176); the page says so when the pedal can't. The

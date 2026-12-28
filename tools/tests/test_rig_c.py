@@ -2125,3 +2125,26 @@ console.log(ctx.run(JSON.parse(fs.readFileSync(process.argv[3], 'utf8'))));
     assert (at("1/0/0", 0), at("1/0/0", 127), at("1/2/1", 127), at("1/0/3", 0)) == ("-80 dB", "-20 dB", "Limiter", "Mute")
     assert (at("4/0/0", 0), at("4/0/0", 64), at("4/0/0", 127), at("4/0/3", 127)) == ("-12.0 dB", "0.0 dB", "+8.0 dB", "+6.0 dB")
     assert (at("32/0/0", 64), at("32/0/0", 127), at("32/0/1", 0), at("32/0/3", 80), at("33/1/0", 0), at("33/1/1", 126)) == ("0.0 dB", "+12.0 dB", "Mute", "5.00 ms", "Off", "Off")
+
+
+def test_sitar(lib):
+    """The String Resonator with its chord at Sitar: other knobs, set to the sound that was picked, and a key."""
+    ctl_lib(lib)
+    f = Fav()
+    assert lib.fav_start(ct.byref(f), 15, 5)
+    s = State()
+    lib.fav_state(ct.byref(s), ct.byref(f))
+    names = lambda: [c_.name.decode() for c_ in controls(lib, s, 0)][:6]
+    knobs = lambda: [lib.ctl_get(ct.byref(s), 0, i) for i in range(1, 5)]
+    usual = knobs()
+    assert names()[:5] == ["Decay", "Root", "Damp", "Mix", "Chord"] and "Key" not in names()
+    assert not lib.ctl_set(ct.byref(s), 0, 6, 2) and not lib.ctl_set(ct.byref(s), 0, 5, 7)
+    assert lib.ctl_set(ct.byref(s), 0, 5, 6)
+    assert names() == ["Buzz", "Strings", "Tone", "Mix", "Chord", "Key"] and knobs() == [64, 0, 64, 127]
+    assert lib.ctl_set(ct.byref(s), 0, 6, 2) and lib.ctl_set(ct.byref(s), 0, 1, 40)
+    assert lib.ctl_set(ct.byref(s), 0, 5, 6) and knobs()[0] == 40           # chosen again: the knobs stay
+    out = ct.create_string_buffer(24)
+    lib.ctl_text(ct.byref(s), 0, 2, 64, out, 24)
+    assert out.value == b"50%"
+    assert lib.tone_ok(ct.byref(s)) and lib.ctl_get(ct.byref(s), 0, 6) == 2
+    assert lib.ctl_set(ct.byref(s), 0, 5, 0) and knobs() == usual

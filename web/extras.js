@@ -86,9 +86,13 @@ const FURTHER = {
   '15/3': [['Pitch interval', 64, v => { const st = Math.round((v - 64) * 12 / 63); return (st > 0 ? '+' : '') + st + ' st'; }, 'How far the Pitch glitches jump'],
     ['Degradation', 0, v => percent(v), 'Flutter and lost bits in the repeats']],
   '15/4': [['Pre-delay', 0, v => Math.floor(v * 120 / 127) + ' ms', 'How long until the reverb starts']],
-  '15/5': [['Chord', 0, ['Fifths', 'Major', 'Minor', 'Sus4', 'Octaves', 'Whole tones'], 'What the strings are tuned to, from the root note']],
+  '15/5': [['Chord', 0, ['Fifths', 'Major', 'Minor', 'Sus4', 'Octaves', 'Whole tones', 'Sitar'], 'What the strings are tuned to, from the root note. Sitar is another effect: your own string as an electric sitar'],
+    ['Key', 0, ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'], 'What the strings that ring along with the sitar are tuned to. Heard with Strings up']],
   '15/6': [['Loop', 0, ['Warm tape', 'Inverted, hollow', 'Resonant chaos'], 'What the sound goes through on each pass']],
 };
+// The String Resonator with its chord at Sitar has other knobs (SITAR in rig_ctl.c)
+const RESONATOR = 15 << 3 | 5, SITAR = ['Electric Sitar', 'Sitar', [['Buzz', 64], ['Strings', 0], ['Tone', 64], ['Mix', 127]]];
+const isSitar = (model, ext) => model === RESONATOR && ext === 6, sitarAt = b => isSitar(fx(b)[1], ed.st[AT.ext + b * 4]);
 const HARMONIZER = 8 << 3 | 6, EXPANDER = 6 << 3 | 7;
 function further(b, model) {
   if (isAmp(b) || isCab(b)) return [];
@@ -103,16 +107,22 @@ function furtherRows(b) {
     if (!what) return null;                                  // the pedal keeps something here that has its control elsewhere
     const [name, usual, show, hover, since] = what;
     if (oneVoice && i) return null;                          // Balance and Spread: only with a second voice
+    if (model === RESONATOR && i && !sitarAt(b)) return null;
     if (!(since ? ok4 : ok || fresh || twin)) {                      // an older pedal: only what is set already
       if (!ed.st[at + i]) return null;
       (since ? lost4 : lost).push(name);
     }
-    const set = v => { ed.st[at + i] = v; };
+    const set = v => {
+      const was = sitarAt(b);
+      ed.st[at + i] = v;
+      if (sitarAt(b) !== was) fx(b).set((was ? EFFECTS[15][1][5] : SITAR)[2].map(p => p[1]), 2);
+    };
     const row = Array.isArray(show) ? choice(name, show.map((t, v) => [v, t, hover]), ed.st[at + i], v => change(() => set(v))) : slider(name, ed.st[at + i] || usual, show, set);
     if (hover) row.title = hover;
     return usual ? from1(row) : row;
   });
   if (model === HARMONIZER && !oneVoice) rows.push(h('p', {}, 'Voice 2 needs pedal firmware that has it (a test build for now). Any other plays voice 1 alone.'));
+  if (sitarAt(b)) rows.push(h('p', {}, 'Sitar needs pedal firmware that has it (a test build for now). Any other plays the strings in fifths.'));
   const flag = (bit, name, hover) => {
     if (!ok && !(ed.st[AT.fxx] & bit)) return;
     if (!ok) lost.push(name);

@@ -534,3 +534,14 @@ The messages are the same. `pedal-1.4.20-modes.orb` is from before it: don't use
 
 **On the rig, 2026-12-26** (`-modes2.orb`, controller 3.50): works, and switches between the modes. High Headroom: 83% on Solo and it sounds good (the
 48-sample build of 1.4.19, `-48c.orb`: 81 to 82%). Low Latency whines on Solo, as the 12-sample builds of 1.4.19 did.
+
+## A sitar from the guitar's own string (2026-12-28)
+
+Branch `sitar-mode` (local, on `rc5-modes`): String Resonator voicing 6, `fw/sitar.h`. The prototype is `tools/match/sitar.c`, fitted to the sitar of a
+1974 record and picked by ear. `firmware/updates/pedal-1.4.20-sitar.orb`, reports 1.4.20; controller 3.53 names its knobs. Not on the pedal yet: its CPU
+cost is not known.
+
+- The record's buzz is a peak near harmonic 12 of whatever note is played, again near 24, with dips between: an echo of 1/12 of the cycle.
+- A distorted pulse per cycle has the same harmonics and sounds like a fuzz. A delay that the string's own swing moves (a sitar's flat bridge) doesn't,
+  up to about 13 samples of it; at three times that it starts to.
+- The pedal's tuner takes about 100 ms for a new note. The sitar searches by itself every 5 ms and has it in about 20.

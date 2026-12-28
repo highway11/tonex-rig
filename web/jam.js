@@ -74,10 +74,11 @@ function switchTile(b, [n, col, row, place]) {
 
 // The controls of a favourite a pedal can move: not a time that follows the tempo, or that a 4-tap has in its timeline
 // Numbered as the controller has them: 0-3, then its further settings (not a choice), 8 = its output level
-const controlsOf = f => [...EFFECTS[kindIn(f.m)][1][subOf(f.m)][2].map((p, i) => [i, p[0]]).filter(([i, name]) => name && !(i === 0 && (f.div || f.m === (9 << 3 | 6)))),
+const sitarFav = f => isSitar(f.m, f.ext?.[0]);
+const controlsOf = f => [...(sitarFav(f) ? SITAR : EFFECTS[kindIn(f.m)][1][subOf(f.m)])[2].map((p, i) => [i, p[0]]).filter(([i, name]) => name && !(i === 0 && (f.div || f.m === (9 << 3 | 6)))),
   ...further(0, f.m).map((x, i) => [4 + i, x && !Array.isArray(x[2]) && x[0]]).filter(x => x[1]), [8, 'Output level']];
 const controlNow = (f, i) => i < 4 ? f.p[i] : i < 8 ? f.ext?.[i - 4] || further(0, f.m)[i - 4]?.[1] : f.vol || 64;
-const controlText = (f, i, v) => i < 4 ? meaningOf(kindIn(f.m), subOf(f.m), i, v) : i === 8 ? outDb(v || 1) : (([, usual, show]) => show(v || (usual ? 1 : 0)))(further(0, f.m)[i - 4] || [, , percent]);
+const controlText = (f, i, v) => i < 4 ? sitarFav(f) ? percent(v) : meaningOf(kindIn(f.m), subOf(f.m), i, v) : i === 8 ? outDb(v || 1) : (([, usual, show]) => show(v || (usual ? 1 : 0)))(further(0, f.m)[i - 4] || [, , percent]);
 function pedalCard(b, n) {
   const e = b.exp[n], [job, id, i, lo, hi] = e, f = job === JEXP.fav && favOf(id), on = id => b.sw.some(s => s[0] === SW.fav && s[1] === id), P = 'Pedal ' + 'AB'[n];
   const favs = lib.favs.filter(x => x === f || (on(x.id) && controlsOf(x).length));

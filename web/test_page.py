@@ -1675,6 +1675,30 @@ def test_twin_echo(wide):
     expect(page.get_by_label("Type", exact=True).locator("option")).to_have_count(3)
 
 
+def test_sitar(wide):
+    page = wide
+    dev.S["pedal"] = "1.4.20"
+    pick(page, "Lead Boost")
+    tile(page, 8).locator(".face").click()
+    page.get_by_label("Kind of effect").select_option("15")
+    page.get_by_label("Type", exact=True).select_option(str(15 << 3 | 5))
+    chord = page.get_by_role("group", name="Chord", exact=True)
+    expect(page.get_by_role("group", name="Key", exact=True)).to_have_count(0)
+    chord.get_by_role("button", name="Sitar").click()
+    expect(page.get_by_role("slider", name="Buzz")).to_have_value("64")
+    expect(page.get_by_role("slider", name="Strings")).to_have_value("0")
+    expect(page.locator(".slide", has=page.get_by_role("slider", name="Strings")).locator(".small")).to_have_text("0%")
+    expect(page.get_by_text("Sitar needs pedal firmware that has it")).to_be_visible()
+    page.get_by_role("group", name="Key", exact=True).get_by_role("button", name="D", exact=True).click()
+    slide(page, "Buzz", 80)
+    st = heard(page)
+    assert list(st[18 + 48:24 + 48]) == [1, 15 << 3 | 5, 80, 0, 64, 127] and list(st[711 + 32:715 + 32]) == [6, 2, 0, 0]
+    page.screenshot(path=OUT / "wide_sitar.png")
+    chord.get_by_role("button", name="Fifths").click()
+    expect(page.get_by_role("slider", name="Decay")).to_have_value("80")
+    expect(page.get_by_role("slider", name="Buzz")).to_have_count(0)
+
+
 def test_harmonizer_second_voice(wide):
     page = wide
     dev.S["pedal"] = "1.4.12"
