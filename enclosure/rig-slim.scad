@@ -14,7 +14,8 @@ part = "assembly";   // deck_left, deck_right, slope_left, slope_right, base_lef
 /* [Parts, measured unless noted] */
 switch_hole   = 12.5;            // footswitch thread 12 mm
 switch_depth  = 20;              // below the panel, wires included
-switch_body   = [13, 25, 8];     // from the hole: to the round end, to the end of the lugs, half its width (from a photo)
+switch_body   = [13, 25, 8];     // room for it, from the hole: to the end without lugs (the switch itself 10.4), to past the lugs
+                                 // (19.5, the rest is for the wires), half its width (6.5)
 tonex         = [94, 38, 33];    // body: length, width, height
 tonex_win     = [92, 35];        // opening over it, a little smaller than the body
 tonex_jack    = [57, 14];        // its guitar jack: from the knob end, above its underside
@@ -35,7 +36,7 @@ insert_hole   = 4.0;             // M3 heat-set insert
 /* [Boards under the slope: middle x, middle yb] */
 sx_pos   = [102, 130];  sx_board  = [35.56, 25.4];  sx_holes = [30.734, 20.574];   // SX1509 (SparkFun's board file)
 sx_lift  = 10;                   // room behind it for a socket strip and wires
-ads_pos  = [200, 126];  ads_board = [28, 17];  ads_holes = 22.5;  ads_edge = 2.5;  // ADS1115 "V280" (scaled off a photo)
+ads_pos  = [200, 126];  ads_board = [28.5, 18];  ads_holes = 22.3;  ads_edge = 2.7;  // ADS1115 "V280" (measured)
 ads_lift = 5;
 trafo    = [15, 15, 12];  trafo_x = [41, 67];  trafo_yb = 134;                     // 2 x Neutrik NTE10/3 (14 x 15 x 12)
 m3_self  = 2.8;  m2_self = 1.7;  // M3 and M2 screws straight into the plastic
@@ -85,8 +86,8 @@ mon_w  = mon_plug[0] + 1;                      // width of the slot
 ped = [62, 139, 61];  ped_gap = [30, 40];  // box to pedal 1, pedal 1 to pedal 2
 ped_yb = D - 10 - ped[1];                      // back edge of the pedals; their front edge is 10 mm behind the box's
 ped_hole = 25;                                 // the wire's hole, from the pedal's front end: in line with the box's jack
-ped_screws = [[18.5,131.7], [21.6,9.5]];       // the pedal's own bottom screws: from its middle, from its front end (from photos)
-ped_bump = [0, 92.5, 30, 25];                  // the raised square on its underside: middle, middle from the front end, size
+ped_screws = [[19,131], [21.5,8]];             // the pedal's bottom screws: from its middle, from its front end (measured)
+ped_bump = [0, 92.5, 30, 25];                  // the raised square on its underside, 3 high: middle, middle from the front end, size
 knobs = [[68, 20], [146, 9]];                  // M4 thumb screws into the box's right wall: yb, z. The front one is low, the pedal
                                                // cable passes over it
 ped_wire = [D-10-ped_hole, 17];                // the wire's hole in the pedals: yb, z
@@ -274,7 +275,7 @@ module trafo_strap() {                         // M3 x 8 in the middle, a bit of
 
 module rbox(x0, x1, yb0, yb1, z0, z1, q=4) at(x0, yb1, z0) linear_extrude(z1-z0) offset(r=q) offset(delta=-q) square([x1-x0, yb1-yb0]);
 module pedal_holes(x) {                        // the pedal's own bottom screws go up through the plate, washers in the recesses
-  for (s=ped_screws, i=[-1,1]) at(x+ped[0]/2+i*s[0], ped_yb+ped[1]-s[1], -9) { cylinder(d=5, h=20); cylinder(d=9, h=7.2); }
+  for (s=ped_screws, i=[-1,1]) at(x+ped[0]/2+i*s[0], ped_yb+ped[1]-s[1], -9) { cylinder(d=5, h=20); cylinder(d=9, h=7.5); }
   rbox(x+ped[0]/2+ped_bump[0]-ped_bump[2]/2, x+ped[0]/2+ped_bump[0]+ped_bump[2]/2,
        ped_yb+ped[1]-ped_bump[1]-ped_bump[3]/2, ped_yb+ped[1]-ped_bump[1]+ped_bump[3]/2, -9, 9);
 }
