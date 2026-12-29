@@ -57,7 +57,7 @@ the printer is: try the boards, the transformers and the pedal jack in them. `te
 | Pedal plate to the box | 2 M4 x 16 thumb screws, knobs up to 16 mm |
 | Pedal plate's two halves | 8 M3 x 10 countersunk, from above through the splice |
 | Pedals to their plate | 8 self-tapping screws for plastic, M3 x 8, pan head, flat end (the pedals' own are the same but 6 mm, too short), each with an M3 washer, 7 mm across |
-| Joints of the top | 12 M3 x 10 cap screws, 12 M3 nuts |
+| Joints of the top | 12 M3 x 10, cap or Phillips pan head, 12 plain M3 nuts |
 | Transformer strap | 1 M3 x 8 |
 | Footswitch board (SparkFun SX1509) | 4 M3 x 8, straight into the plastic |
 | Expression pedal board (ADS1115, blue "V280") | 2 M2 x 6, straight into the plastic |
@@ -73,6 +73,8 @@ double-sided tape for the screen, a little foam for the ToneX's top and under th
 
 1. Press in the inserts. Push the nuts into their six-sided pockets.
 2. Bolt the two deck pieces together, then the two slope pieces, then deck to slope, **before** anything else goes in.
+   The heads go opposite the nut pockets: on the right in the two left-right joints, and on the deck side in the deck to slope joint,
+   except the one at the far right, which goes in from the slope side. A straight screwdriver or bit reaches all of them.
    First try all the parts in it dry. Then roughen the joint faces and put a thin layer of slow two-part epoxy on them: it makes the
    top one solid part. The deck to slope joint has no screw under the screen, so it matters most there. Don't glue anything else.
 3. Switches, lower nut turned all the way down to the body so they hang as high as possible, with the lugs pointing to the right, except the two at the right edge and the extra one at the right: lugs to the left.
