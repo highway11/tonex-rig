@@ -99,7 +99,8 @@ function sz(s) = Hb - s*sin(a);
 function ss(yb) = (yb - kb)/cos(a);            // yb to the distance along the slope
 function under(yb, t) = Hb - (yb > kb ? (yb-kb)*tan(a) : 0) - t/(yb > kb ? cos(a) : 1);   // t below the top
 lr_bolts   = [[9, 15], [22, zl-fd/2], [70, zl-fd/2], [120, under(120, lid+fd/2)], [165, under(165, lid+fd/2)], [D-9, 15]];
-bend_bolts = [[8, 15], [18, zl-fd/2], [103, zl-fd/2], [148, zl-fd/2], [208, zl-fd/2], [W-8, 15]];
+bend_bolts = [[8, 15, 1], [18, zl-fd/2, 1], [103, zl-fd/2, 1], [148, zl-fd/2, 1], [208, zl-fd/2, 1], [W-9, 15, 0]];   // 1 = head on
+                                               // the deck side, where a straight screwdriver reaches it; the last has a post there
 $fn = 48;  e = 0.01;
 
 module at(x, yb, z=0) translate([x, D-yb, z]) children();
@@ -221,14 +222,14 @@ module shell() difference() {
   at(W-9, trrs[0], trrs[1]) rotate([0,90,0]) cylinder(d=trrs_hole, h=10);
   at(W-1.5, trrs[0], trrs[1]) rotate([0,90,0]) cylinder(d=14, h=3);
   for (k=knobs) at(W-9, k[0], k[1]) rotate([0,90,0]) cylinder(d=m4_insert, h=10);
-  // joint bolts, M3 x 10 cap screws: heads on the right and on the slope side, nuts in pockets on the other
+  // joint bolts, M3 x 10 cap or pan head: left-right heads on the right; bend heads as listed; nuts in pockets opposite
   for (q=lr_bolts) {
     at(seam-fl-1, q[0], q[1]) rotate([0,90,0]) cylinder(d=3.4, h=2*fl+2);
     at(seam-fl-.5, q[0], q[1]) rotate([0,90,0]) nut();
   }
   for (q=bend_bolts) {
     at(q[0], kb-fl-1, q[1]) rotate([90,0,0]) cylinder(d=3.4, h=2*fl+2);
-    at(q[0], kb-fl-.5, q[1]) rotate([90,0,0]) nut();
+    at(q[0], q[2] ? kb+fl-2.5 : kb-fl-.5, q[1]) rotate([90,0,0]) nut();
   }
 }
 
