@@ -60,8 +60,8 @@ tl  = zl - base - tonex[2] - 1;                // what the ToneX stands on; the 
 jx  = tx0 + tonex_jack[0];  jz = base + tl + tonex_jack[1];
 new_sw = [[158, 54, 1], [230, 54, -1]];        // the two extra switches: x, yb, which way the lugs point
 lug = [1, 1, 1, -1];                           // the same for the four columns
-xlr = [[33, 18.5], [60, 18.5]];
-dc = [13, 11.5];  lift = [82, 16];
+xlr = [[35, 18.5], [68, 18.5]];                // 7 mm between their 26 mm wide plates
+dc = [13, 11.5];  lift = [91, 16];
 usb = [12.5, 44, 8, 40];                       // ToneX USB door in the right wall: yb from, to, z from, to
 trrs = [D-62, (Hb-(D-62-kb)*tan(a))/2];        // pedal jack in the right wall: 62 from the front, halfway up the wall there. Its
                                                // right-angle plug points to the front, so the cable needs one easy bend into pedal 1
@@ -100,7 +100,7 @@ function ss(yb) = (yb - kb)/cos(a);            // yb to the distance along the s
 function under(yb, t) = Hb - (yb > kb ? (yb-kb)*tan(a) : 0) - t/(yb > kb ? cos(a) : 1);   // t below the top
 lr_bolts   = [[9, 15], [22, zl-fd/2], [70, zl-fd/2], [120, under(120, lid+fd/2)], [165, under(165, lid+fd/2)], [D-9, 15]];
 bend_bolts = [[8, 15, 1], [18, zl-fd/2, 1], [103, zl-fd/2, 1], [148, zl-fd/2, 1], [208, zl-fd/2, 1], [W-9, 15, 0]];   // 1 = head on
-                                               // the deck side, where a straight screwdriver reaches it; the last has a post there
+                                               // the deck side, where a hex key has room; the last has a post there
 $fn = 48;  e = 0.01;
 
 module at(x, yb, z=0) translate([x, D-yb, z]) children();
@@ -222,7 +222,7 @@ module shell() difference() {
   at(W-9, trrs[0], trrs[1]) rotate([0,90,0]) cylinder(d=trrs_hole, h=10);
   at(W-1.5, trrs[0], trrs[1]) rotate([0,90,0]) cylinder(d=14, h=3);
   for (k=knobs) at(W-9, k[0], k[1]) rotate([0,90,0]) cylinder(d=m4_insert, h=10);
-  // joint bolts, M3 x 10 cap or pan head: left-right heads on the right; bend heads as listed; nuts in pockets opposite
+  // joint bolts, M3 x 10 socket cap: left-right heads on the right; bend heads as listed; nuts in pockets opposite
   for (q=lr_bolts) {
     at(seam-fl-1, q[0], q[1]) rotate([0,90,0]) cylinder(d=3.4, h=2*fl+2);
     at(seam-fl-.5, q[0], q[1]) rotate([0,90,0]) nut();
