@@ -3058,3 +3058,40 @@ def test_wide_drag_parts(wide):
     page.evaluate("id => { arrangeParts(song(id), [2, 0, 1]); addPart(song(id), {name: 'New', role: 0}); arrangeParts(song(id), [1, 0, 3, 2]); edited(); }", s["id"])
     saved(page)                                                      # several changes in one save
     assert parts() == ["One", "Two", "New", "Three"] and dev.S["part"] == 1
+
+
+def test_wide_column_width(wide):
+    page = wide
+    wide_is = lambda: page.evaluate("Math.round(document.querySelector('aside').getBoundingClientRect().width)")
+    edge = page.get_by_role("separator", name="Width of the list")
+
+    def drag(by):
+        b = edge.bounding_box()
+        page.mouse.move(b["x"] + 6, 500)
+        page.mouse.down()
+        page.mouse.move(b["x"] + 6 + by, 500, steps=5)
+        page.mouse.up()
+
+    songs_side(page)
+    song_row(page, two_parts()[0]).click()
+    page.wait_for_function("() => !going")
+    assert page.locator(".names").bounding_box()["x"] == 0 and wide_is() == 270
+    drag(150)
+    assert wide_is() == 420 and not page.evaluate("paused")
+    page.get_by_role("button", name="Amp presets", exact=True).click()   # the same for each list
+    assert wide_is() == 420
+    songs_side(page)
+    page.reload()                                                    # and kept
+    page.get_by_role("button", name="Sounds", exact=True).first.click()
+    assert wide_is() == 420
+    drag(2000)                                                       # it leaves room for the sound
+    assert wide_is() == round(2048 * .38)
+    drag(-10)                                                        # and follows at once from there
+    assert wide_is() == round(2048 * .38) - 10
+    drag(-2000)
+    assert wide_is() == 260
+    edge.focus()
+    page.keyboard.press("ArrowRight")
+    assert wide_is() == 280
+    edge.dblclick()
+    assert wide_is() == 270 and page.evaluate("localStorage.getItem('sidewidth')") is None

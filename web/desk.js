@@ -166,6 +166,43 @@ function side() {
       : h('div', {className: 'cols'}, h('span', {}, sideAmps ? 'Amp preset' : 'Sound'), !sideAmps && h('span', {}, 'Parts')), sideList, btn('Files and all sounds', () => show({tab: 'sounds'})));
 }
 
+// ---- the left column's width, kept in this browser. The page's style has its limits
+
+const sideWidth = px => { if (px) document.documentElement.style.setProperty('--side', px + 'px'); else document.documentElement.style.removeProperty('--side'); };
+sideWidth(parseInt(localStorage.getItem('sidewidth')));
+function leftColumn() {
+  const box = side(), width = () => Math.round(box.getBoundingClientRect().width);
+  const keep = px => {
+    sideWidth(px);
+    if (px) localStorage.setItem('sidewidth', width()); else localStorage.removeItem('sidewidth');
+    if (px) sideWidth(width());              // not what was asked beyond the limits
+  };
+  box.append(h('div', {className: 'edge', role: 'separator', tabIndex: 0, title: 'Drag for the width, double-click for the usual one', 'aria-label': 'Width of the list', 'aria-orientation': 'vertical',
+    ondblclick: () => keep(0),
+    onkeydown: e => {
+      if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+      e.preventDefault();
+      keep(width() + (e.key === 'ArrowLeft' ? -20 : 20));
+    },
+    onpointerdown: e => {
+      if (e.button) return;
+      e.preventDefault();
+      const edge = e.currentTarget, from = width(), at = e.clientX;
+      let moved = false;
+      paused = true;                         // the page isn't drawn again meanwhile
+      edge.setPointerCapture(e.pointerId);
+      edge.classList.add('drag');
+      edge.onpointermove = m => { if (m.clientX !== at) moved = true; if (moved) sideWidth(Math.max(1, from + m.clientX - at)); };
+      edge.onlostpointercapture = () => {
+        edge.onpointermove = edge.onlostpointercapture = null;
+        edge.classList.remove('drag');
+        paused = false;
+        if (moved) keep(width());
+      };
+    }}));
+  return box;
+}
+
 let stepTimer;
 addEventListener('keydown', e => {           // up and down: the next sound
   if (!desk() || paused || covered || menu || e.ctrlKey || e.altKey || e.metaKey || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;

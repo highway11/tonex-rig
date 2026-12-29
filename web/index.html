@@ -51,11 +51,14 @@ progress{width:100%;height:14px;margin-top:20px}
 @media (min-width:1100px) and (hover:hover) and (pointer:fine){
 header{display:flex;align-items:center}nav{margin:0}nav button{padding:13px 22px}#now{flex:1;max-width:none;justify-content:flex-end;gap:24px}
 }
-.desk main{max-width:none;display:grid;grid-template-columns:270px minmax(0,1fr);gap:24px;padding:14px 20px 20px}
-.desk aside{position:sticky;top:64px;height:calc(100vh - 84px);display:flex;flex-direction:column;gap:10px}
+.desk main{max-width:none;display:grid;grid-template-columns:clamp(260px,var(--side,270px),38vw) minmax(0,1fr);gap:24px;padding:14px 20px 20px 0}
+.desk aside{position:sticky;top:64px;height:calc(100vh - 84px);display:flex;flex-direction:column;gap:10px}.desk aside>:not(.names){margin-left:8px}.desk aside>input{width:calc(100% - 8px)}
+/* the line beside the left column: drag it for the column's width */
+.desk aside>.edge{position:absolute;top:0;bottom:0;right:-18px;width:13px;margin:0;cursor:col-resize;touch-action:none}.edge::before{content:'';position:absolute;inset:0 6px;background:var(--line)}
+.edge:hover::before,.edge:focus-visible::before,.edge.drag::before{inset:0 5px;background:var(--fx)}.edge:focus{outline:none}
 .desk .page{max-width:832px}
-.names{list-style:none;margin:0;padding:2px;overflow-y:auto;flex:1}
-.names button{width:100%;min-height:36px;padding:6px 10px;margin-bottom:2px;display:flex;align-items:center;gap:8px;text-align:left;background:none;border-color:transparent}
+.names{list-style:none;margin:0;padding:2px 0;overflow-y:auto;flex:1}
+.names button{width:100%;min-height:36px;padding:6px 10px 6px 14px;border-radius:0 8px 8px 0;margin-bottom:2px;display:flex;align-items:center;gap:8px;text-align:left;background:none;border-color:transparent}
 .names li.drag{opacity:.6;outline:2px dashed var(--text);border-radius:8px}.desk section .title .del{min-height:34px;padding:2px 12px;font-size:14px}
 .names span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .names button:hover{background:var(--card)}.names .here button{background:#20344a;border-color:var(--fx)}.names .on button{box-shadow:inset 4px 0 var(--play)}
@@ -68,11 +71,11 @@ header{display:flex;align-items:center}nav{margin:0}nav button{padding:13px 22px
 .songs>.part{margin-left:22px;border:0;background:#262e38}.songs>.part button{font-size:15px;min-height:32px;padding:4px 10px 4px 14px;color:#cdd5de}
 .songs>.part:has(+[data-song]){margin-bottom:10px}.songs>.part button:hover{background:#323c48}
 .songs>.part.here button{background:none;border-color:var(--fx)}.songs>.part.on button{background:#1d66a8;border-color:#1d66a8;color:#fff;font-weight:600;box-shadow:none}.songs>.part.on small:not(.warn){color:#dbe9f7}
-.songs .part small{flex:0 1 auto;max-width:58%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.names small.warn{color:var(--warn)}.songs>.part.on small.warn{color:#ffd08a}
+.songs .part span{flex:0 0 auto;max-width:75%}.songs .part small{flex:1 1 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.names small.warn{color:var(--warn)}.songs>.part.on small.warn{color:#ffd08a}
 #menu{position:fixed;z-index:4;width:330px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow-y:auto;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;box-shadow:0 8px 30px #000c}
 #menu.broad{width:560px}#menu h2{margin:0 0 6px;color:var(--text);overflow-wrap:anywhere}#menu .item{display:block;width:100%;min-height:38px;padding:7px 10px;text-align:left;background:none;border-color:transparent}
 #menu .item:hover:not(:disabled){background:#2c343e}#menu input,#menu select{background-color:var(--bg)}#menu label{margin:8px 0}#menu .small{white-space:normal}#menu hr{border:0;border-top:1px solid var(--line);margin:6px 0}
-.cols{display:flex;justify-content:space-between;padding:0 13px;font-size:13px;color:var(--soft);margin-bottom:-6px}
+.cols{display:flex;justify-content:space-between;padding:0 11px 0 7px;font-size:13px;color:var(--soft);margin-bottom:-6px}
 .desk section>.row:first-child{margin-top:0}.desk section button{min-height:38px;padding:7px 14px}
 .tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0 14px}.tools .grow{flex:none}.tools #heard{flex:1;min-width:200px}
 .paths select{width:auto;min-height:38px;padding:6px 10px}
@@ -101,7 +104,7 @@ header{display:flex;align-items:center}nav{margin:0}nav button{padding:13px 22px
   background-image:linear-gradient(90deg,transparent calc(50% - 1px),#787c88 calc(50% - 1px) calc(50% + 1px),transparent calc(50% + 1px)),repeating-linear-gradient(90deg,transparent 0 calc(12.5% - 1px),#464a54 calc(12.5% - 1px) 12.5%)}
 .gmeter i{position:absolute;top:1px;bottom:1px;left:50%;width:0;border-radius:2px;background:#e0a040;transition:left .1s linear,width .1s linear}.gmeter.up i{background:#3fbf6a}
 .num.down{color:#e0a040}.num.up{color:#5fcf80}
-.pedals label{margin:0;white-space:nowrap}.pedals select{width:auto}.pedals>.small{white-space:normal;min-width:0}.tempo{margin:0;flex-wrap:wrap}.tempo input{width:92px;flex:none}.tempo>span:first-child,.tempo button{white-space:nowrap}.title{margin:0}.title input{max-width:340px;font-size:20px;font-weight:700;padding:4px 10px;min-height:38px}.desk section .title .icon{min-height:34px;min-width:34px;padding:2px;background:none;border-color:transparent;color:var(--soft);font-size:18px}
+.desk .paths{flex-wrap:wrap}.desk .paths>select,.desk .paths>button{width:auto;flex:none}.pedals label{margin:0;white-space:nowrap}.pedals select{width:auto}.pedals>.small{white-space:normal;min-width:0}.tempo{margin:0;flex-wrap:wrap}.tempo input{width:92px;flex:none}.tempo>span:first-child,.tempo button{white-space:nowrap}.title{margin:0}.title input{max-width:340px;font-size:20px;font-weight:700;padding:4px 10px;min-height:38px}.desk section .title .icon{min-height:34px;min-width:34px;padding:2px;background:none;border-color:transparent;color:var(--soft);font-size:18px}
 .desk section .title .icon:hover{color:var(--text);border-color:var(--line)}
 .node.drag{opacity:.6;outline:2px dashed var(--text)}
 .panel{border:1px solid var(--hue);border-radius:10px;background:var(--card);padding:10px 16px 16px;margin-top:20px}
@@ -1013,7 +1016,7 @@ function render() {
   else if (editing()) v = sounds ? viewDesk() : viewEditor();
   else if (view.tab === 'import' && chosen) v = viewImport();
   else v = view.tab === 'sets' ? viewSets() : view.tab === 'sounds' || view.tab === 'import' ? viewSounds() : viewMore();
-  main.replaceChildren(...sounds ? [side(), h('section', {className: editing() ? '' : 'page'}, v)] : v.filter(Boolean));
+  main.replaceChildren(...sounds ? [leftColumn(), h('section', {className: editing() ? '' : 'page'}, v)] : v.filter(Boolean));
   if (sounds) { sideList.scrollTop = y2; if (sideSongs && !stays) seeSong(); drawMeters(); }
   else closeMenu();
   tempoNow();

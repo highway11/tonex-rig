@@ -110,7 +110,8 @@ On a wide window with a mouse, **Sounds** can list the songs on the left (from 3
 browser remembers it). A click on a song plays it on the controller and the pedal and shows its parts, a click on a part
 plays that one, and its sound opens beside it. Up and down go to the next part. Unsaved changes are heard there too. A right
 click on a song has new parts, the footswitches, tempo and delay time, duplicate and delete; on a part its name, sound,
-place and tails. From 3.52 a part can be dragged to another place in its song.
+place and tails. From 3.52 a part can be dragged to another place in its song. From 3.55 the line beside the list can be
+dragged to make it wider (a double-click takes it back); the browser remembers the width.
 
 From 3.52 the footswitches go by the order of a song's parts: the first three parts are on the front row from left to
 right, a fourth and more on the row behind it, in place of Mod 2, the Delay and last the tap tempo. Adding, moving and

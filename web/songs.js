@@ -110,7 +110,7 @@ function songSide(top) {
   dragParts(sideList);
   fillSide();
   return h('aside', {}, top, box, h('div', {className: 'cols'}, h('span', {}, 'Song'), h('span', {}, 'BPM')), sideList,
-    h('div', {className: 'small'}, 'Drag a part to move it. Right-click a song or part for more.'), btn('New song', e => full() || openMenu(e, 0, undefined, 'song')));
+    btn('New song', e => full() || openMenu(e, 0, undefined, 'song')));
 }
 
 // ---- the menu. It is drawn again after each change, and closes on a click beside it or Escape
