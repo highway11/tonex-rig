@@ -14,12 +14,11 @@ and played as a cardboard prototype. **The printed version is checked on the com
 - **ToneX One:** right at the back edge. Take the nut and washer off its guitar jack; the jack slides up a slot in the back
   wall from below, and the nut goes back on outside. A tongue on the base fills the slot. USB is behind a door on the right.
 - **Screen:** drops in from above, flush, stuck to a ledge with thin double-sided tape. Push it out from below.
-- **In-ear mixer (Behringer MA400):** stays Velcroed to its own plate, which bolts to the left wall with two thumb screws.
-  The in-ear cable's right-angle 1/4" plug comes straight out of a slot in the left wall into the MA400's monitor input. It slides
-  in and out, and 2 mm up and further down, to line up.
+- **In-ear mixer (Behringer MA400):** stands on its own rubber feet beside the box, held to the left wall with Dual Lock or strong
+  Velcro. The in-ear cable's right-angle 1/4" plug comes out of a round 15 mm hole in the left wall straight into its monitor input.
 - **Pedal plate:** two Sonicake Vexpress pedals on a plate that bolts to the box with two thumb screws, 30 mm from the box and
-  40 mm apart, front edge 10 mm behind the box's. The pedals' own bottom screws hold them to it. The whole rig then lifts as one piece, about 56 cm wide with the MA400. Each side comes off
-  with two thumb screws and its cable.
+  40 mm apart, front edge 10 mm behind the box's. The pedals' own bottom screws hold them to it. The whole rig then lifts as one piece, about 56 cm wide with the MA400:
+  hold it by the box and the pedal end, not by the MA400.
 
 ![As one unit](slim-unit.png)
 
@@ -44,7 +43,6 @@ PETG (not metal-filled: the WiFi has to get out), 0.2 mm layers, 4 walls, 40 % i
 | `slope_left`, `slope_right` | 136 x 99, 114 x 99 | 1 each | no |
 | `base_left`, `base_right` | 120 x 181, 130 x 181 | 1 each | no |
 | `usb_door`, `trafo_strap` | small | 1 each | no |
-| `ma400_plate` | 154 x 173 | 1 | no |
 | `pedal_plate_a`, `pedal_plate_b` | 159 x 177, 84 x 156 | 1 each | no |
 | `pedal_splice` | 38 x 154 | 1 | no |
 
@@ -56,7 +54,7 @@ the printer is: try the boards, the transformers and the pedal jack in them. `te
 | What | Screws |
 |---|---|
 | Base | 13 M3 x 8 countersunk |
-| MA400 plate and pedal plate to the box | 4 M4 x 16 thumb screws, knobs up to 16 mm |
+| Pedal plate to the box | 2 M4 x 16 thumb screws, knobs up to 16 mm |
 | Pedal plate's two halves | 8 M3 x 10 countersunk, from above through the splice |
 | Pedals to their plate | 8 self-tapping screws for plastic, M3 x 8, pan head, flat end (the pedals' own are the same but 6 mm, too short), each with an M3 washer, 7 mm across |
 | Joints of the top | 12 M3 x 10 cap screws, 12 M3 nuts |
@@ -65,26 +63,33 @@ the printer is: try the boards, the transformers and the pedal jack in them. `te
 | Expression pedal board (ADS1115, blue "V280") | 2 M2 x 6, straight into the plastic |
 | XLR sockets | 4 M3 with nuts |
 
-Also: 22 M3 heat-set inserts (4.0 mm holes: 13 base, 1 strap, 8 pedal plate), 4 M4 heat-set inserts, 6 mm long (5.6 mm holes,
-left and right walls), Velcro for the MA400, 2 mm stick-on rubber for under both plates, 6 stick-on rubber feet 5 mm high and up to 16 mm wide, thin
+Also: 22 M3 heat-set inserts (4.0 mm holes: 13 base, 1 strap, 8 pedal plate), 2 M4 heat-set inserts, 6 mm long (5.6 mm holes,
+right wall), Dual Lock or strong Velcro for the MA400's right end, 2 mm stick-on rubber for under the pedal plate, 10 stick-on rubber
+feet 5 mm high and up to 16 mm wide (6 for the box, 4 for the MA400; if yours are higher, the rubber under the pedal plate must be
+3 mm thinner than the feet), thin
 double-sided tape for the screen, a little foam for the ToneX's top and under the transformer strap, small cable ties.
 
 ### Order
 
 1. Press in the inserts. Push the nuts into their six-sided pockets.
-2. Bolt the two deck pieces together, then the two slope pieces, then deck to slope, **before** anything else goes in. A thin line
-   of glue on the joint faces makes it one solid part. The deck to slope joint has no screw under the screen, so glue helps there.
+2. Bolt the two deck pieces together, then the two slope pieces, then deck to slope, **before** anything else goes in.
+   First try all the parts in it dry. Then roughen the joint faces and put a thin layer of slow two-part epoxy on them: it makes the
+   top one solid part. The deck to slope joint has no screw under the screen, so it matters most there. Don't glue anything else.
 3. Switches, lower nut turned all the way down to the body so they hang as high as possible, with the lugs pointing to the right, except the two at the right edge and the extra one at the right: lugs to the left.
 4. Sockets in the back wall, from the left: 9 V, XLR L, XLR R, ground lift. Pedal jack in the right wall.
+   The XLR sockets and the pedal jack go in from outside, so they can't be soldered to the rest beforehand: pull their wires out through
+   the empty hole, solder them out there, away from the plastic, then push the socket in.
 5. Transformers in the pockets marked L and R, a bit of foam on each, strap on top. The leads come out of the open sides.
 6. Footswitch board on its four posts; there is 10 mm behind it for a socket strip and 14 mm in front of it for jumper plugs.
    Pedal board: screws at its two holes, pins toward the back of the box.
 7. Screen from above, green terminals toward the player.
 8. ToneX up from below with a strip of foam on its top, then washer and nut outside.
-9. Tie the ToneX output cable and the in-ear cable to the anchors beside the transformers, then lay the in-ear plug's barrel
-   in the slot in the left wall, with about 6 cm of loose cable inside, and close the base.
-10. MA400 plate: pull the in-ear plug out of the box a little and plug it into the MA400. Lift the box's left side, slide the plate
-    under it so the plug's barrel goes back into its slot, set the two left-hand feet in the plate's holes, tighten the two thumb screws.
+9. Tie the ToneX output cable and the in-ear cable to the anchors beside the transformers, then close the base. The in-ear
+   cable goes in through its hole from outside, before its inner end is soldered: the plug doesn't fit through. Leave about 4 cm of
+   loose cable inside, so the plug can slide.
+10. MA400: put four rubber feet under it, the same height as the box's, so its input sits level with the hole. Stick Dual Lock on its
+    right end and on the box's left wall, 50 to 108 mm from the front edge and as tall as fits. Pull the in-ear plug out a little, plug
+    it in, then press the MA400 against the wall while the plug's barrel slides back into the hole.
 11. Pedals: drill the holes for the wire 25 mm from the front (heel) end and 17 mm above the underside, on both sides of pedal 1 and
     on the left side of pedal 2. Peel off the rubber feet. The four corner screws, now 8 mm long, go in from under the plate.
     Then stick 2 mm rubber on the underside **right under each pedal**, so your weight goes straight down to the floor: one strip
@@ -96,5 +101,6 @@ double-sided tape for the screen, a little foam for the ToneX's top and under th
 
 ### Wiring
 
-For the DI, the ground lift and the in-ear feed, open `wiring.html` in a browser. It was drawn for an earlier box: the separate guitar
-input jack and the grommet in it are gone, and the expression pedals aren't in it yet.
+Open `wiring.html` in a browser. It has one diagram for the sound (DI, ground lift and in-ear feed) and one for the expression
+pedals, each with a solder list and meter tests. The pedals need four 1k and two 1M resistors: with two pedals, both the 3.3 V and
+the ground lead go through two 1k side by side.

@@ -7,9 +7,9 @@
 // x = from the left side, yb = from the BACK edge, z = up from the underside of the base. All sizes in mm.
 // Render one part:  openscad -D part="\"deck_left\"" -o deck_left.stl rig-slim.scad
 
-part = "assembly";   // deck_left, deck_right, slope_left, slope_right, base_left, base_right, usb_door, trafo_strap,
-                     // ma400_plate, pedal_plate_a, pedal_plate_b,
-                     // pedal_splice, test_left, test_right, test_pedal, assembly, exploded, inside, parts, shell, base
+// What to show. unit = the whole rig with pedals and MA400; assembly = the box alone; inside = the box from below with its
+// boards and wiring; exploded = the top pieces apart. The rest are the parts to print, each as it lies on the printer.
+part = "unit"; // [unit, assembly, inside, exploded, deck_left, deck_right, slope_left, slope_right, base_left, base_right, usb_door, trafo_strap, pedal_plate_a, pedal_plate_b, pedal_splice, test_left, test_right, test_pedal]
 
 /* [Parts, measured unless noted] */
 switch_hole   = 12.5;            // footswitch thread 12 mm
@@ -29,7 +29,6 @@ lift_hole     = 6.4;             // ground lift toggle
 xlr_hole      = 24;  xlr_screws = [19, 24];   // Neutrik D size
 mon_plug = [13, 17];             // in-ear cable's right-angle 1/4" plug, plugged in: barrel, and from the MA400's face to the
                                  // middle of the barrel (its jack stands out about 3 of that)
-mon_play = 2;                    // the barrel can sit this much higher in its slot (and lower, down to the base)
 trrs_hole     = 9.6;             // expression pedals: Tensility 54-00082, wall 1.0-4.8, 11 mm flange, nut inside
 insert_hole   = 4.0;             // M3 heat-set insert
 
@@ -73,14 +72,13 @@ stubs = [[104,7,0], [7,32.5,1]];             // short ones under the screen, hel
 screws = concat(posts, [for (s=stubs) [s[0], s[1]]]);
 feet  = [[16,20], [230,20], [16,164], [230,164], [88,160], [165,160]];             // stick-on, 5 mm high
 
-/* [MA400 on its own plate, bolted to the box's left wall like the pedals] */
-foot = 5;                                      // the box's rubber feet; both plates are 3 mm and reach under the box
-ma = [104, 58, 33];  ma_back = D - 50 - ma[1]; // its front face is 50 mm behind the front edge, room for the phones plug
-ma_knobs = [[32.5, 20, 8], [151, 20, 9]];        // M4 thumb screws: yb, z, depth of the hole. Behind and in front of the MA400
+/* [MA400: on its own rubber feet beside the box, held to the left wall with Dual Lock or Velcro] */
+foot = 5;                                      // rubber feet, the same under the box and the MA400; the pedal plate is 3 mm and reaches under the box
+ma = [104, 58, 33];  ma_gap = 3;               // the Dual Lock between them
+ma_back = D - 50 - ma[1];                      // its front face is 50 mm behind the front edge, room for the phones plug
 ma_in = [11, 16];                              // its monitor input: from the edge beside the box, above its underside
-mon_yb = ma_back - mon_plug[1];  // the plug's barrel comes straight out of the box here
-mon_z  = ma_in[1] + .5;                        // the Velcro lifts the MA400 a little
-mon_w  = mon_plug[0] + 1;                      // width of the slot
+mon_yb = ma_back - mon_plug[1];  mon_z = ma_in[1];   // the plug's barrel comes straight out of the box here
+mon_hole = mon_plug[0] + 2;                    // 1 mm of play all around
 
 /* [Expression pedals: 2 x Sonicake Vexpress on a plate that bolts to the box, so it all lifts as one] */
 ped = [62, 139, 61];  ped_gap = [30, 40];  // box to pedal 1, pedal 1 to pedal 2
@@ -147,7 +145,6 @@ module shell_solid() {
         for (p=posts) at(p[0], p[1], base) cylinder(d=9, h=Hb);
         box(W-wall-9, W-wall+e, knobs[0][0]-7, knobs[0][0]+7, 13, Hb);               // for the pedal plate's thumb screws
         box(W-wall-9, W-wall+e, knobs[1][0]-6.5, knobs[1][0]+7, base, Hb);
-        box(wall-e, wall+9, ma_knobs[1][0]-6.5, ma_knobs[1][0]+7, 13, Hb);          // and for the MA400's
         intersection() {                       // joint flanges, inside the walls and the top
           difference() { core(lid-e, wall-e); core(lid+fd, wall+fd); }
           union() { translate([seam-fl, -1, -1]) cube([2*fl, D+2, Hb+2]); box(-1, W+1, kb-fl, kb+fl, -1, Hb+1); }
@@ -160,7 +157,6 @@ module shell_solid() {
     at(s[0], s[1], base) cylinder(d=9, h=13);
     if (s[2]) box(wall-1, wall, s[1]-4.5, s[1]+4.5, base, 26); else box(s[0]-4.5, s[0]+4.5, wall-1, wall, base, 26);
   }
-  hull() { box(wall-e, 12, ma_knobs[0][0]-6.5, ma_knobs[0][0]+6.5, 13, 27); box(wall-e, wall+.5, ma_knobs[0][0]-6.5, ma_knobs[0][0]+6.5, 13, 36); }   // the MA400's back screw, under the screen's board
   box(W-wall-1.5, W-wall+e, trrs[0]-7.4, trrs[0]+7.4, trrs[1]-9, trrs[1]+9);           // thicker behind the sunk pedal jack
 }
 
@@ -219,13 +215,11 @@ module shell() difference() {
   for (q=xlr) { back_hole(q[0], q[1], xlr_hole);
     for (s=[-1,1]) at(q[0] + s*xlr_screws[0]/2, -1, q[1] - s*xlr_screws[1]/2) rotate([90,0,0]) cylinder(d=3.3, h=wall+2); }
   back_hole(lift[0], lift[1], lift_hole);
-  // left: a slot for the in-ear plug's barrel, open down to the base so the MA400's plate can go under the feet with the plug in. Right: ToneX USB door and the expression pedals' jack, sunk 1.5 mm
-  hull() for (z=[mon_z-mon_play, mon_z+mon_play]) at(-1, mon_yb, z) rotate([0,90,0]) cylinder(d=mon_w, h=wall+2);
-  box(-1, wall+1, mon_yb-mon_w/2, mon_yb+mon_w/2, -1, mon_z);
+  // left: the in-ear plug's barrel. Right: ToneX USB door and the expression pedals' jack, sunk 1.5 mm
+  at(-1, mon_yb, mon_z) rotate([0,90,0]) cylinder(d=mon_hole, h=wall+2);
   box(W-wall-1, W+1, usb[0], usb[1], usb[2], usb[3]);
   at(W-9, trrs[0], trrs[1]) rotate([0,90,0]) cylinder(d=trrs_hole, h=10);
   at(W-1.5, trrs[0], trrs[1]) rotate([0,90,0]) cylinder(d=14, h=3);
-  for (k=ma_knobs) at(-1, k[0], k[1]) rotate([0,90,0]) cylinder(d=m4_insert, h=k[2]+1);
   for (k=knobs) at(W-9, k[0], k[1]) rotate([0,90,0]) cylinder(d=m4_insert, h=10);
   // joint bolts, M3 x 10 cap screws: heads on the right and on the slope side, nuts in pockets on the other
   for (q=lr_bolts) {
@@ -302,24 +296,6 @@ module pedal_plate() {                         // underside 2 mm above the floor
     for (x=[p1, p2]) pedal_holes(x);
   }
 }
-module ma_plate() {                            // the MA400 stays on it, on Velcro; thumb screws hold it to the box
-  y0 = ma_back - 3.4;  y1 = ma_back + ma[1] + 3.4;  x0 = -ma[0] - 3.4;
-  difference() {
-    union() {
-      rbox(-12, 47, 4, D-4, -3, 0);                                                // goes under the box, around its two left feet
-      rbox(-26, 0, 17.5, 170, -3, 0);  rbox(x0, 0, y0, y1, -3, 0);
-      for (y=[y0, y1-3]) rbox(x0, -.4, y, y+3, -3, 4, 1.4);                        // low lips, under its sockets
-      rbox(x0, x0+2.6, y0, y1, -3, 6, 1.2);
-      box(-9.4, -.4, 17.5, 41.5, -1, 27.5);                                            // back screw
-      for (y=[17.5, 21.5]) hull() { box(-9.4, -9, y, y+2.6, -1, 24); box(-22, -9, y, y+2.6, -1, 0); }
-      box(-9.4, -.4, 144.5, 168, -1, 27.5);                                        // front screw
-      for (y=[160.5, 165]) hull() { box(-9.4, -9, y, y+3, -1, 24); box(-22, -9, y, y+3, -1, 0); }
-    }
-    for (f=feet) if (f[0] < 40) at(f[0], f[1], -9) cylinder(d=18.5, h=20);
-    for (k=ma_knobs) at(-20, k[0], k[1]) rotate([0,90,0]) cylinder(d=4.6, h=25);
-    box(-92, -17, ma_back+10, ma_back+48, -1.5, 5);                                // the Velcro sits in here
-  }
-}
 splice_screws = [for (x=[pj-11, pj+11], y=[34, 80, 126, 170]) [x, y]];
 module pedal_splice() difference() {           // joins the halves; 8 x M3 x 10 countersunk from above
   rbox(p1+ped[0]+1, p2-1, ped_yb-6, D-.5, deck2, deck2+splice, 3);
@@ -345,7 +321,6 @@ if (part=="base_left")   bhalf(true);
 if (part=="base_right")  translate([-base_seam,0,0]) bhalf(false);
 if (part=="usb_door")    usb_door();
 if (part=="trafo_strap") trafo_strap();
-if (part=="ma400_plate")   translate([ma[0]+3.4, 0, 3]) ma_plate();
 if (part=="pedal_plate_a") translate([-203, 0, 3]) pedal_half(true);
 if (part=="pedal_plate_b") translate([-pj, 0, 3]) pedal_half(false);
 if (part=="pedal_splice")  translate([-p1-ped[0], 0, -deck2]) pedal_splice();
@@ -353,7 +328,6 @@ if (part=="pedals_plate")  { pedal_half(true); pedal_half(false); }
 if (part=="splice_in_place") pedal_splice();
 if (part=="shell")       shell();
 if (part=="base")        base_plate();
-if (part=="ma_in_place") ma_plate();
 // small test prints: the transformers and the switch board, and the pedal board with the pedal jack's piece of wall
 if (part=="test_left")  slope_bed() intersection() { shell(); box(28, 122, 113, 153, base, Hb); }
 if (part=="test_right") translate([-180,0,0]) slope_bed() intersection() { shell(); box(180, W+1, 113, 157, base, Hb); }
@@ -362,14 +336,13 @@ if (part=="test_pedal") translate([-p1, ped_yb+ped[1]-D, 0]) difference() { rbox
 
 module strap_in_place() hang([(trafo_x[0]+trafo_x[1])/2, trafo_yb], trafo[2]+3.2) trafo_strap();
 module assembly() { color("#46525d") shell(); color("#8a949c") base_plate(); color("#c4521f") strap_in_place(); }
-if (part=="assembly") { assembly(); color("#c4521f") ma_plate(); }
+if (part=="assembly") assembly();
 if (part=="exploded") {
   color("#4f6475") translate([-14, 22, 30]) piece(true, true);
   color("#6f8aa0") translate([ 14, 22, 30]) piece(false, true);
   color("#6f8aa0") translate([-14, -16, 18]) piece(true, false);
   color("#4f6475") translate([ 14, -16, 18]) piece(false, false);
   color("#c9c2b4") translate([0, 0, -26]) base_plate();
-  color("#c4521f") translate([-40, 0, -26]) ma_plate();
 }
 
 // stand-ins for the real parts, to look at and to check that everything clears
@@ -415,19 +388,20 @@ module p_trrs_plug() color("#101214") {        // right-angle plug pointing to t
   p_wire(concat([[W+8.6, trrs[0]+17, trrs[1]]], [for (u=[0:15:90]) [W+17.6-9*cos(u), trrs[0]+18+9*sin(u), trrs[1]]],
     [[W+20, ped_wire[0], trrs[1]], [p1-2.1, ped_wire[0], ped_wire[1]]]), 3.8);
   p_wire([[p1+ped[0]+2.1, ped_wire[0], ped_wire[1]], [p2-2.1, ped_wire[0], ped_wire[1]]], 3.8); }
-module p_ma() { color("#b9bec2") at(-ma[0]-.5, ma_back+ma[1], .02) cube(ma);
+module p_ma() { color("#b9bec2") at(-ma[0]-ma_gap, ma_back+ma[1], .02) cube(ma);
+  color("#17191b") box(-ma_gap+.05, -.05, ma_back+5, ma_back+ma[1]-5, 3, 30);                                  // Dual Lock
+  color("#0c0d0e") for (x=[-12,-94], y=[ma_back+10, ma_back+48]) at(x, y, -foot) cylinder(d1=14, d2=16, h=foot);
   color("#3a3d40") for (x=[-37.5,-18.5]) at(x, ma_back+40, ma[2]) cylinder(d=14, h=15); }
 module p_ma_plugs() { color("#2b2b2b") { at(-79, ma_back+ma[1]+.1, 15) rotate([90,0,0]) cylinder(d=13, h=28);      // phones
   }
-  color("#c79f3a") at(-.5-ma_in[0], ma_back-.1, mon_z) { rotate([-90,0,0]) cylinder(d=13, h=mon_plug[1]);
+  color("#c79f3a") at(-ma_gap-ma_in[0], ma_back-.1, mon_z) { rotate([-90,0,0]) cylinder(d=13, h=mon_plug[1]);
     translate([-8, mon_plug[1]-7.5, -7.5]) cube([16, 15, 15]); }
-  color("#17191b") at(-4, mon_yb, mon_z) rotate([0,90,0]) cylinder(d=mon_plug[0], h=30);                          // its barrel, through the wall
+  color("#17191b") at(-8, mon_yb, mon_z) rotate([0,90,0]) cylinder(d=mon_plug[0], h=30);                          // its barrel, through the wall
 }
-module p_ma_knobs() color("#c4521f") for (k=ma_knobs) at(-9.5, k[0], k[1]) rotate([0,-90,0]) cylinder(d=16, h=10);
 module p_feet() color("#0c0d0e") for (f=feet) at(f[0], f[1], -foot) cylinder(d1=14, d2=16, h=foot-.02);
 if (part=="pedal_parts") { p_pedal(p1); p_pedal(p2); p_knobs(); p_trrs_plug(); p_feet(); }
 if (part=="ma_plug") p_ma_plugs();
-if (part=="ma_parts") { p_ma(); p_ma_plugs(); p_ma_knobs(); }
+if (part=="ma_parts") { p_ma(); p_ma_plugs(); }
 if (part=="cable") p_cable();
 if (part=="tonex") p_tonex();
 if (part=="inside") { color("#8fa3b3") shell(); p_screen(); p_switches(); p_tonex(); p_plug(); p_sockets(); p_boards(); p_cable(); color("#c4521f") strap_in_place(); }
@@ -441,6 +415,6 @@ if (part=="look") { color("#55636f") shell(); color("#2b333a") base_plate(); p_s
   color("#d5dade") at(jx, skin, jz) rotate([-90,0,0]) difference() { cylinder(d=13, h=2.5, $fn=6); translate([0,0,-1]) cylinder(d=6.5, h=9); } }
 module look() { color("#55636f") shell(); color("#2b333a") base_plate(); p_screen(); p_tonex(); color("#c4521f") box(W, W+2, usb[0]-2, usb[1]+2, usb[2]-2, usb[3]);
   for (i=[0:3], s=[s0, s0+rows]) on_slope(sx[i], s) bushing();  for (n=new_sw) at(n[0], n[1], Hb) bushing(); p_feet(); }
-if (part=="unit") { look(); color("#2b333a") { ma_plate(); pedal_half(true); pedal_half(false); } color("#46525d") pedal_splice();
+if (part=="unit") { look(); color("#2b333a") { pedal_half(true); pedal_half(false); } color("#46525d") pedal_splice();
   p_pedal(p1); p_pedal(p2); p_knobs(); p_trrs_plug();
-  p_ma(); p_ma_plugs(); p_ma_knobs(); }
+  p_ma(); p_ma_plugs(); }
