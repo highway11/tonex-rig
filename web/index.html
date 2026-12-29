@@ -61,8 +61,14 @@ header{display:flex;align-items:center}nav{margin:0}nav button{padding:13px 22px
 .names button:hover{background:var(--card)}.names .here button{background:#20344a;border-color:var(--fx)}.names .on button{box-shadow:inset 4px 0 var(--play)}
 .names i{display:none;width:9px;height:9px;border-radius:50%;background:var(--warn);flex:none}.names .changed i{display:block}.names small{font-size:14px;color:var(--soft);min-width:22px;text-align:right}
 .desk aside .small{white-space:normal}.desk aside .seg button{flex:1 1 auto;padding:6px 8px;white-space:nowrap}
-.names .part button{padding-left:26px}.names .part small{flex:0 1 auto;max-width:58%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.names small.warn{color:var(--warn)}
-.names .open button{font-weight:700}
+/* the songs beside the sounds: a line between songs, the open one large and green, its parts smaller in a lighter box, the one that plays blue */
+.songs>li{border-bottom:1px solid var(--line)}.songs>li button{margin:0;border-radius:0;font-size:17px}.songs>li button:focus-visible{outline-offset:-2px}
+.songs .on button,.songs .open button{box-shadow:none}.songs li.on:not(.part) button{box-shadow:inset 4px 0 var(--play)}
+.songs .open button{font-size:20px;font-weight:700;min-height:44px;background:#222a33}.songs .open.on button{background:#17402a}
+.songs>.part{margin-left:22px;border:0;background:#262e38}.songs>.part button{font-size:15px;min-height:32px;padding:4px 10px 4px 14px;color:#cdd5de}
+.songs>.part:has(+[data-song]){margin-bottom:10px}.songs>.part button:hover{background:#323c48}
+.songs>.part.here button{background:none;border-color:var(--fx)}.songs>.part.on button{background:#1d66a8;border-color:#1d66a8;color:#fff;font-weight:600;box-shadow:none}.songs>.part.on small:not(.warn){color:#dbe9f7}
+.songs .part small{flex:0 1 auto;max-width:58%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.names small.warn{color:var(--warn)}.songs>.part.on small.warn{color:#ffd08a}
 #menu{position:fixed;z-index:4;width:330px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow-y:auto;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;box-shadow:0 8px 30px #000c}
 #menu.broad{width:560px}#menu h2{margin:0 0 6px;color:var(--text);overflow-wrap:anywhere}#menu .item{display:block;width:100%;min-height:38px;padding:7px 10px;text-align:left;background:none;border-color:transparent}
 #menu .item:hover:not(:disabled){background:#2c343e}#menu input,#menu select{background-color:var(--bg)}#menu label{margin:8px 0}#menu .small{white-space:normal}#menu hr{border:0;border-top:1px solid var(--line);margin:6px 0}

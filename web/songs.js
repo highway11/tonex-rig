@@ -106,7 +106,7 @@ function seeSong() {
 }
 function songSide(top) {
   const box = h('input', {type: 'search', placeholder: `Search ${lib.songs.length} songs`, value: songSeek, 'aria-label': 'Search songs', oninput: () => { songSeek = box.value; fillSide(); }});
-  sideList = h('ul', {className: 'names'});
+  sideList = h('ul', {className: 'names songs'});
   dragParts(sideList);
   fillSide();
   return h('aside', {}, top, box, h('div', {className: 'cols'}, h('span', {}, 'Song'), h('span', {}, 'BPM')), sideList,

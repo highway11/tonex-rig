@@ -2804,6 +2804,9 @@ def test_wide_songs_beside_sounds(wide):
     expect(page.locator(".names li.part.here.on span")).to_have_text(second)
     expect(page.locator("nav [aria-current=page]")).to_have_text("Sounds")
     expect(page.locator("#now")).to_contain_text(f"Playing: {first}, {second}")
+    look = lambda row: row.evaluate("e => { const c = getComputedStyle(e); return [c.backgroundColor, parseFloat(c.fontSize), c.boxShadow]; }")
+    s, p, idle = (look(page.locator(".names " + x + " button").first) for x in ("li.open", "li.part.on", "li.part:not(.on)"))
+    assert len({s[0], p[0], idle[0]}) == 3 and s[1] > p[1] and p[2] == "none"        # the song and its part are told apart
     page.screenshot(path=OUT / "desk_songs.png")
     page.keyboard.press("ArrowUp")
     plays(page, first, 0)
