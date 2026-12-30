@@ -5,8 +5,6 @@
 
 #include "openrig/tempo.h"
 
-const char *const TONE_DIV_NAME[TONE_DIVS] = { "As set in the sound", "1/4", "Dotted 1/8", "1/8", "1/8 triplet", "1/2", "1/16" };
-
 static uint8_t tempo_kind(uint8_t cat, uint8_t model)
 {
     return cat == FX_EXT && (model & 7) == 3 ? TEMPO_KIND_LOFI_DELAY : cat == FX_DELAY ? TEMPO_KIND_DELAY : cat == FX_MOD1 && (model & 7) < 5 ? TEMPO_KIND_MOD
@@ -52,12 +50,7 @@ static uint8_t division(const orl_state_t *st, int b, const tone_tempo_t *tempo)
     const uint8_t model = orl_fx_c(st, b)[1];
     uint8_t kind = tempo_kind(tone_category(b, model), model), d = tempo_div_valid(st->b[ORL_ST_TEMPO_DIV + b]);
     if (kind == TEMPO_KIND_NONE) return TEMPO_FREE;
-    if (kind == TEMPO_KIND_DELAY || kind == TEMPO_KIND_LOFI_DELAY) {
-        // A 4-tap on the tempo has a note for each tap, and they are shares of this time: the song's own would move them all
-        const bool taps = kind == TEMPO_KIND_DELAY && (model & 7) == 6 && d != TEMPO_FREE;
-        if (tempo->delay_div && !taps) return tempo_div_valid(tempo->delay_div);
-        if (d == TEMPO_FREE && tempo->tapped) return TEMPO_QUARTER;
-    }
+    if ((kind == TEMPO_KIND_DELAY || kind == TEMPO_KIND_LOFI_DELAY) && d == TEMPO_FREE && tempo->tapped) return TEMPO_QUARTER;
     return d;
 }
 

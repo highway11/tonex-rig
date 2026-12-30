@@ -203,8 +203,8 @@ static uint16_t bpm_now(void) { return own_tempo() ? s_edit.t.bpm_x10 : s_bpm; }
 
 static tone_tempo_t tempo_of(const song_t *s, int part, bool current)
 {
-    if (current && part == s_part && own_tempo()) return (tone_tempo_t){ s_edit.t.bpm_x10, s->delay_div, false, s_clocked };
-    return (tone_tempo_t){ current ? s_bpm : s->bpm_x10, s->delay_div, current && s_tapped, s_clocked };
+    if (current && part == s_part && own_tempo()) return (tone_tempo_t){ s_edit.t.bpm_x10, false, s_clocked };
+    return (tone_tempo_t){ current ? s_bpm : s->bpm_x10, current && s_tapped, s_clocked };
 }
 
 static uint16_t switched(const song_t *s)        // effect categories on this song's buttons, as bits
@@ -974,7 +974,7 @@ static uint16_t jam_build(const tone_t *t, jam_in_t in[ORL_BLOCKS], orl_state_t 
     *eq = master_eq_flat(m) ? -1 : tone_master_eq(st, m, 0, s_eq_own);
     *free = jam_free(st, *eq);
     const uint16_t lost = jam_fill(st, *free, in, fav, n);
-    const tone_tempo_t tempo = { s_bpm, 0, s_tapped, s_clocked };
+    const tone_tempo_t tempo = { s_bpm, s_tapped, s_clocked };
     tone_tempo(st, &tempo);
     tone_fx_fit(st, s_new_fx);
     tone_wide_fit(st, s_wide);
@@ -1436,7 +1436,7 @@ void stage_chain(stage_chain_t *o)
             *f = (stage_fx_t){ .block = b, .model = fx[1], .on = fx[0], .tempo = tone_follows_tempo(&st, b, &tempo) };
             memcpy(f->p, fx + 2, 4);
             block_name(t, f);
-            f->song = f->tempo && (!st.b[ORL_ST_TEMPO_DIV + b] || ((f->cat == FX_DELAY || f->cat == FX_EXT) && s->delay_div));
+            f->song = f->tempo && !st.b[ORL_ST_TEMPO_DIV + b];
         }
     }
     const song_t *u = lib_song(s_tw_song);
@@ -1990,7 +1990,7 @@ static void jam_sound(const tone_t *t, orl_state_t *st, tone_move_t move[EXP_MOV
     static EXT_RAM_BSS_ATTR orl_state_t heard;                            // only used locked: this comes from deep in the keyboard's events
     const fav_t *fav[JAM_SWITCHES];
     const int n = jam_favs(fav);
-    const tone_tempo_t tempo = { s_bpm, 0, s_tapped, s_clocked };
+    const tone_tempo_t tempo = { s_bpm, s_tapped, s_clocked };
     jam_in_t in[ORL_BLOCKS];
     int eq, n_moves = 0;                                 // two amps for each pedal at the most
     uint16_t free;

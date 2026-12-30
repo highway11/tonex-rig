@@ -109,13 +109,12 @@ def test_edit_song(page):
     open_song(page, "Are You Gonna Be My Girl")
     page.screenshot(path=OUT / "song.png", full_page=True)
     page.get_by_label("Tempo").fill("209.5")
-    expect(page.get_by_label("Delay time").locator("option")).to_have_count(7)    # 1/16 too since 3.9
-    page.get_by_label("Delay time").select_option("Dotted 1/8")
+    expect(page.get_by_label("Delay time")).to_have_count(0)       # each delay has its own, in the sound
     page.get_by_label("Name of the part").nth(1).fill("Solo – café")
     page.get_by_role("button", name="Add a part").click()          # right from the field: the click must count
     saved(page)
     s = song("Are You Gonna Be My Girl")
-    assert (s["bpm"], s["delay"]) == (209.5, 2) and [p["name"] for p in s["parts"]] == ["Main Sound", "Solo - cafe", "Part 3"]
+    assert s["bpm"] == 209.5 and [p["name"] for p in s["parts"]] == ["Main Sound", "Solo - cafe", "Part 3"]
     # its buttons: tap, delay, glide, part 1, part 2, and now part 3. They go by the place of a part.
     assert s["buttons"] == [2, 0, 3, 9, 4, 8, 1, 0, 1, 1, 1, 2]
     page.get_by_role("button", name="Move Part 3 up").click()
@@ -131,6 +130,8 @@ def test_edit_song(page):
     page.get_by_role("button", name="Standard layout").click()
     saved(page)
     assert "buttons" not in song("Are You Gonna Be My Girl")
+    for place in ("Top left", "Top middle", "Top right"):          # the parts and nothing else
+        expect(page.get_by_label(place)).to_have_value("0,0")
     page.get_by_label("Sound of Part 3", exact=True).select_option("Lead Boost")
     saved(page)
     s = song("Are You Gonna Be My Girl")
@@ -195,7 +196,7 @@ def test_changed_on_the_controller(page):
     song("Jolene")["bpm"] = 98
     dev.S["rev"] += 1
     page.get_by_label("Tempo").fill("150")
-    page.get_by_label("Delay time").focus()
+    page.get_by_label("Name of the song").focus()
     expect(page.get_by_text("also changed on the controller")).to_be_visible()
     assert song("Jolene")["bpm"] == 98                             # not overwritten
     expect(page.get_by_label("Tempo")).to_have_value("98")
@@ -3011,9 +3012,17 @@ def test_wide_song_menu(wide):
     plays(page, name, 1)
     menu = page.locator("#menu")
     song_row(page, name).click(button="right")
+    expect(menu.get_by_label("Name of the song")).to_have_value(name)                # all of the song in one panel
+    expect(menu.get_by_label(re.compile("^Name of part"))).to_have_count(n)
+    expect(menu.get_by_label("Tempo (BPM)")).to_have_value(f"{song(name)['bpm']:g}")
+    expect(menu.get_by_label("Delay time")).to_have_count(0)
+    side, panel = box(page.locator(".names")), box(menu)
+    assert panel["x"] >= side["x"] + side["width"] and panel["y"] + panel["height"] <= 1100          # beside the list
     page.screenshot(path=OUT / "desk_song_menu.png")
-    menu.get_by_role("button", name="Footswitches...").click()
-    page.screenshot(path=OUT / "desk_song_switches.png")
+    middle = lambda x: box(x)["x"] + box(x)["width"] / 2
+    assert abs(middle(menu.get_by_text("Cut tails", exact=True)) - middle(menu.locator(".part input[type=checkbox]").first)) < 3
+    tempo, tap = box(menu.get_by_label("Tempo (BPM)")), box(menu.get_by_role("button", name="Tap", exact=True))
+    assert abs(tempo["y"] + tempo["height"] - tap["y"] - tap["height"]) < 2
     menu.get_by_label("Top left").select_option("5,0")               # Beat 1, with its setting
     expect(menu.get_by_label("Tremolos start after Beat 1 (ms)")).to_be_visible()
     menu.get_by_label("Top right").select_option("0,0")
@@ -3024,42 +3033,58 @@ def test_wide_song_menu(wide):
     expect(menu).to_have_count(0)
 
     song_row(page, name).click(button="right")
-    menu.get_by_role("button", name="New part...").click()
-    page.screenshot(path=OUT / "desk_song_part.png")
     was = page.evaluate("ed.id")
-    menu.get_by_label("Name").fill("Outro é")
-    menu.get_by_role("button", name="Add and play").click()
+    menu.get_by_role("button", name="Add a part").click()
     plays(page, name, n)
+    expect(menu.get_by_label(f"Name of part {n + 1}")).to_be_focused()               # its name can be typed at once
+    page.keyboard.type("Outro é")
+    page.screenshot(path=OUT / "desk_song_part.png")
+    menu.get_by_label(f"Cut tails when switching to Part {n + 1}").check()           # the click that ends the typing counts
+    expect(menu.get_by_label("Top right").locator(f"option[value='1,{n}']")).to_have_text("Outro e")
+    menu.get_by_role("button", name="Done").click()
+    saved(page)
+    plays(page, name, n)
+    assert song(name)["parts"][-1]["cut"]
     s = song(name)
     assert s["parts"][-1]["name"] == "Outro e" and s["parts"][-1]["tone"] == was
     assert [1, n] in [s["buttons"][i:i + 2] for i in range(0, 12, 2)]                # on a button that did nothing
 
     part_row(page, "Outro e").click(button="right")
     page.screenshot(path=OUT / "desk_part_menu.png")
-    menu.get_by_label("Name of the part").fill("End")
+    expect(menu.locator(".part.here input").first).to_have_value("Outro e")          # the same panel, at that part
+    expect(menu.get_by_label("Name of the song")).to_have_value(name)
+    menu.get_by_label(f"Name of part {n + 1}").fill("End")
     page.get_by_label("Search songs").click()                        # beside it: closed, and what was typed is kept
     expect(menu).to_have_count(0)
     expect(part_row(page, "End")).to_be_visible()
     saved(page)
     assert song(name)["parts"][-1]["name"] == "End"
     part_row(page, "End").click(button="right")
-    menu.get_by_label("Name of the part").fill("Not this")
+    menu.get_by_label(f"Name of part {n + 1}").fill("Not this")
     page.keyboard.press("Escape")
     expect(menu).to_have_count(0)
     page.wait_for_timeout(700)
     assert song(name)["parts"][-1]["name"] == "End"
 
     part_row(page, "End").click(button="right")
-    menu.get_by_label("Sound of End").select_option(label="Lead Boost")
+    menu.get_by_label(f"Sound of part {n + 1}").select_option(label="Lead Boost")
     page.wait_for_function("id => ed.id === id", arg=tone("Lead Boost")["id"])
     plays(page, name, n)
-    menu.get_by_role("button", name="Move up").click()
+    menu.get_by_role("button", name=f"Move part {n + 1} up").click()
     page.wait_for_function("i => song(now.song).parts[i].name === 'End'", arg=n - 1)
     plays(page, name, n - 1)                                         # it still plays, at its new place
-    menu.get_by_role("button", name="Remove").click()
+    expect(menu.locator(".part.here input").first).to_have_value("End")
+    menu.get_by_role("button", name=f"Remove part {n}", exact=True).click()
     page.wait_for_function("([id, n]) => song(id).parts.length === n", arg=[song(name)["id"], n])
     plays(page, name, n - 1)
     assert "End" not in [p["name"] for p in song(name)["parts"]]
+    expect(menu.get_by_label(re.compile("^Name of part"))).to_have_count(n)          # the panel stays open
+    menu.get_by_role("button", name="Standard layout").click()
+    expect(menu.get_by_label("Top left")).to_have_value("0,0")
+    page.keyboard.press("Escape")
+    expect(menu).to_have_count(0)
+    saved(page)
+    assert "buttons" not in song(name)
 
 
 def test_wide_new_song_beside_sounds(wide):
@@ -3077,12 +3102,10 @@ def test_wide_new_song_beside_sounds(wide):
     assert s["bpm"] == 98.5 and s["parts"][0]["tone"] == tone("Lead Boost")["id"] and len(dev.S["lib"]["songs"]) == n + 1
     expect(song_row(page, "Zebra")).to_be_in_viewport()
     song_row(page, "Zebra").click(button="right")
-    menu.get_by_role("button", name="Tempo and delay time...").click()
     menu.get_by_label("Tempo (BPM)").fill("101")
-    menu.get_by_label("Delay time").select_option("2")
     menu.get_by_role("button", name="Done").click()
     saved(page)
-    assert (song("Zebra")["bpm"], song("Zebra")["delay"]) == (101, 2)
+    assert song("Zebra")["bpm"] == 101
     song_row(page, "Zebra").click(button="right")
     menu.get_by_role("button", name="Duplicate").click()
     page.wait_for_function("() => song(now.song)?.name === 'Zebra (copy)' && !going")
@@ -3109,7 +3132,7 @@ def test_wide_song_part_without_a_sound(wide):
     expect(page.get_by_text("has no sound yet")).to_be_visible()
     assert dev.S["part"] == 1 and not dev.S["edit"]["hear"]
     page.locator(".names li.part button").nth(1).click(button="right")
-    page.locator("#menu select").select_option(label="Lead Boost")
+    page.get_by_label("Sound of part 2").select_option(label="Lead Boost")
     plays(page, name, 1)
 
 
@@ -3118,16 +3141,18 @@ def test_footswitches_follow_the_parts(page):
         const left = fitButtons(s, order, tidy); return [s.buttons ? buttonsOf(s).map(x => x.join()).join(' ') : 'standard', left]; }""", [buttons, order, tidy])
     tap, dly, mod, rev, none, hold = [2, 0], [3, 9], [3, 7], [3, 10], [0, 0], [4, 8]
     p = [[1, i] for i in range(6)]
-    assert fit([tap, dly, mod, p[0], none, none], [0, 1]) == ["standard", []]                       # a second part
+    assert fit([none, none, none, p[0], none, none], [0, 1]) == ["standard", []]                    # a second part
+    assert fit([tap, dly, mod, p[0], none, none], [0, 1]) == ["2,0 3,9 3,7 1,0 1,1 0,0", []]        # what else is there was chosen
     assert fit([tap, dly, hold, p[0], p[1], none], [0, 1, 2]) == ["2,0 3,9 4,8 1,0 1,1 1,2", []]
     assert fit([tap, dly, mod, p[0], rev, none], [0, 1]) == ["2,0 3,9 3,7 1,0 3,10 1,1", []]        # switch 2 has something else: the next free one
-    assert fit([tap, dly, hold, p[0], p[1], p[2]], [0, 1, 2, 3]) == ["2,0 1,3 4,8 1,0 1,1 1,2", []]
-    assert fit([rev, dly, p[3], p[0], p[1], p[2]], [0, 1, 2, 3, 4]) == ["3,10 1,3 1,4 1,0 1,1 1,2", []]
+    assert fit([tap, none, hold, p[0], p[1], p[2]], [0, 1, 2, 3]) == ["2,0 1,3 4,8 1,0 1,1 1,2", []]
+    assert fit([rev, none, p[3], p[0], p[1], p[2]], [0, 1, 2, 3, 4]) == ["3,10 1,3 1,4 1,0 1,1 1,2", []]
+    assert fit([tap, dly, hold, p[0], p[1], p[2]], [0, 1, 2, 3]) == ["2,0 3,9 4,8 1,0 1,1 1,2", [3]]             # nor for a part
     assert fit([tap, rev, hold, p[0], p[1], p[2]], [0, 1, 2, 3]) == ["2,0 3,10 4,8 1,0 1,1 1,2", [3]]            # all taken
     assert fit([rev, dly, mod, p[1], p[0], none], [0, 1, 2]) == ["3,10 3,9 3,7 1,1 1,0 1,2", []]    # swapped by the player: kept with a new part
     assert fit([rev, dly, mod, p[1], p[0], none], [1, 0], True) == ["3,10 3,9 3,7 1,0 1,1 0,0", []]              # but not when parts are moved
     assert fit([rev, dly, mod, p[0], p[1], p[2]], [0, 2]) == ["3,10 3,9 3,7 1,0 1,1 0,0", []]       # one removed
-    assert fit([rev, dly, p[3], p[0], p[1], p[2]], [1, 2, 3]) == ["3,10 3,9 3,7 1,0 1,1 1,2", []]
+    assert fit([rev, dly, p[3], p[0], p[1], p[2]], [1, 2, 3]) == ["3,10 3,9 0,0 1,0 1,1 1,2", []]
     assert fit([rev, none, none, p[0], p[1], none], [1, 0], True) == ["3,10 0,0 0,0 1,0 1,1 0,0", []]
 
 

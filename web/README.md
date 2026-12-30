@@ -40,8 +40,9 @@ How it works:
   the right-click. A block that gets another type takes along the controls that type has by the same name (`tidyMoves`).
 - The songs beside the sounds (`songs.js`, since 3.51): a click sends `POST /api/play`, then opens the part's sound with
   `from: {song, part, side: true}`, heard as any open sound. One click at a time, and only the last one counts (`openPart`).
-  The menu is
-  outside `main`: `load` draws it again too (`drawMenu`). It shares `songSwitches`, `songTempo` and `soundChoice` with the song's page.
+  A right click
+  opens one panel with all of the song (`songPanel`, since 3.58). It is outside `main`: `load` draws it again too (`drawMenu`). It shares
+  `songSwitches`, `songTempo`, `soundChoice` and `cutChoice` with the song's page.
 - Parts are on a song's buttons in their order (`fitButtons`), except where the player chose something else. When they are
   dragged, removed or added, the save says so: `&moved=<song>.<old places in the new order>`, like `12.201` (9 = a new part,
   several songs with commas). The part that plays then goes on at its new place, without a change of sound.
@@ -86,7 +87,7 @@ How it works:
 - The 4-tap timeline snaps a dragged tap to note values (Alt places it between them). A tap is a note of the
   song's tempo or a fixed number of milliseconds. The pedal keeps the first as a share of the block's Time, so the page
   looks after Time itself (`writeUnit` in `extras.js`): a 1/4, or a 1/2 when a tap is longer than that. There is no Time
-  control for a 4-tap, and a song's own delay time doesn't move its taps (`division` in `rig_tone.c`).
+  control for a 4-tap.
 - A sound opened by itself: the tempo field is the sound's own BPM (`bpm` in `/api/edit`, 0 = none, `bpm_x10` in
   `tone_t`), changed and saved like its settings, and heard while it is edited (`own`). Without one it plays at the
   song's. Songs and parts never use it. `/api/now` then gives `tempo` as "sound".

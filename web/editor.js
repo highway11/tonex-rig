@@ -286,19 +286,18 @@ function typePicker(b) {
 
 function settings(b) {
   const cat = catOf(b, fx(b)[1]), sync = ed.st[AT.div + b], out = [typePicker(b)].flat();
-  const echo = !isAmp(b) && !isCab(b) && (cat === 9 || isLofi(fx(b)[1])), timed = echo || (cat === 6 && !widens(fx(b)[1])) || cat === 7, s = song(now.song);
-  const bySong = echo && s && s.delay, tapped = fourTap(b);             // a 4-tap's times are in its timeline
+  const echo = !isAmp(b) && !isCab(b) && (cat === 9 || isLofi(fx(b)[1])), timed = echo || (cat === 6 && !widens(fx(b)[1])) || cat === 7;
+  const tapped = fourTap(b);             // a 4-tap's times are in its timeline
   if (isAmp(b) || isCab(b)) out.push(h('div', {className: 'row'}, btn(isAmp(b) ? 'Load a capture (.nam)' : 'Load a cab recording (.wav)', () => loadInto(b))));
   if (isAmp(b) && !ed.amp) out.push(ampRow());
   if (empty(b)) return out;
   if (timed && !tapped) {
     out.push(h('label', {}, echo ? 'Delay time' : 'Speed', select(SYNC.map((t, i) => opt(i, i ? t + ' of the song\'s tempo' : t)), sync,
       v => change(() => { ed.st[AT.div + b] = +v; }), echo ? 'Delay time' : 'Speed')));
-    if (bySong) out.push(h('p', {}, `"${s.name}" sets its own delay time: ${DIVS[s.delay]}.`));
   }
   out.push(...eqTop(b));
   modelOf(b)[2].forEach(([name], i) => {
-    if (name && !(i === 0 && timed && (sync || bySong || tapped))) out.push(movable(slider(name, fx(b)[2 + i], v => meaning(b, i, v), v => { fx(b)[2 + i] = v; }), b, 1 + i));
+    if (name && !(i === 0 && timed && (sync || tapped))) out.push(movable(slider(name, fx(b)[2 + i], v => meaning(b, i, v), v => { fx(b)[2 + i] = v; }), b, 1 + i));
   });
   out.push(...extras(b));
   if (isCab(b) && fx(b)[1]) out.push(h('p', {}, 'Its microphones are edited in OpenRig for now.'));

@@ -72,7 +72,7 @@ The songs and sounds shown are examples.
   change, effect on/off, effect while held, tap tempo.
 - Setlists with break screens that show the next song.
 - The current, next and previous songs are preloaded into the pedal's 16 slots, so changes are instant.
-- Delays follow the song's tempo. Tap tempo is on a switch.
+- Delays follow the song's tempo, each with its own note value. Tap tempo can be on a switch.
 - Tremolos that stay with the band, with pedal firmware that has the beat clock (1.4.7 and later): they run at
   exactly the song's tempo, and a **Beat 1** button starts them on the press,
   or a little later: 50 ms unless you change it (tap Edit, then the Beat 1 button, or the song's page in the browser; 0 to 150 ms, for all songs). More

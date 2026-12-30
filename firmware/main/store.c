@@ -536,7 +536,6 @@ static bool parse_song(const cJSON *j, song_t *s)
     const cJSON *bpm = cJSON_GetObjectItemCaseSensitive(j, "bpm"), *i;
     s->bpm_x10 = cJSON_IsNumber(bpm) && bpm->valuedouble >= 20 && bpm->valuedouble <= 400
                ? (uint16_t)(bpm->valuedouble * 10 + 0.5) : 1200;
-    s->delay_div = num(j, "delay", TONE_DIVS - 1);
     cJSON_ArrayForEach(i, cJSON_GetObjectItemCaseSensitive(j, "parts")) {
         if (s->parts == SONG_PARTS) break;
         part_t *p = &s->part[s->parts++];
@@ -718,7 +717,6 @@ char *store_songs_json(void)
         cJSON_AddNumberToObject(o, "id", s->id);
         cJSON_AddStringToObject(o, "name", s->name);
         cJSON_AddNumberToObject(o, "bpm", s->bpm_x10 / 10.0);
-        if (s->delay_div) cJSON_AddNumberToObject(o, "delay", s->delay_div);
         cJSON *ps = cJSON_AddArrayToObject(o, "parts");
         for (int k = 0; k < s->parts; k++) {
             cJSON *p = cJSON_CreateObject();

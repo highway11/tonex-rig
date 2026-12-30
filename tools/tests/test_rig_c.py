@@ -54,7 +54,7 @@ class Master(ct.Structure):
 
 
 class Tempo(ct.Structure):
-    _fields_ = [("bpm_x10", ct.c_uint16), ("delay_div", U8), ("tapped", ct.c_bool), ("clock", ct.c_bool)]
+    _fields_ = [("bpm_x10", ct.c_uint16), ("tapped", ct.c_bool), ("clock", ct.c_bool)]
 
 
 class Win(ct.Structure):
@@ -263,9 +263,11 @@ def test_tempo(lib, presets):
     t = Tone(1, b"x", State((U8 * STATE)(*body(st))))
     out = State()
 
-    def p0(bpm, div=0, tapped=False):
+    def p0(bpm, div=None, tapped=False):     # div: the delay's own note value
+        if div is not None:
+            t.st.b[252 + 7] = div
         ct.memmove(ct.byref(out), ct.byref(t.st), 275)
-        lib.tone_tempo(ct.byref(out), ct.byref(Tempo(int(bpm * 10), div, tapped)))
+        lib.tone_tempo(ct.byref(out), ct.byref(Tempo(int(bpm * 10), tapped)))
         return out.b[18 + 7 * 6 + 2]
 
     own = st.block(7)[2]
@@ -279,17 +281,13 @@ def test_tempo(lib, presets):
     # a division saved in the tone follows the song, and the pedal's own sync goes off
     t.st.b[252 + 7] = 3
     assert abs(delay_ms(3, p0(120)) - 250) < 10
-    assert p0(120, 0, True) == p0(120) and bytes(out.b[252:266]) == bytes(14)
-    # a 4-tap on the tempo keeps its notes whatever delay time the song has; one set by hand follows the song's
-    t.st.b[18 + 7 * 6 + 1] = 9 << 3 | 6
-    t.st.b[252 + 7] = 1
-    for div in range(7):
-        assert p0(120, div) == p0(120) and abs(delay_ms(6, p0(120, div)) - 500) < 10
-    t.st.b[252 + 7] = 0
-    assert p0(120) == own and abs(delay_ms(6, p0(120, 3)) - 250) < 10
-    t.st.b[18 + 7 * 6 + 1] = st.block(7)[1]
-    t.st.b[252 + 7] = 3
-    p0(120, 0, True)
+    assert p0(120, None, True) == p0(120) and bytes(out.b[252:266]) == bytes(14)
+    # two delays in one sound each keep their own note
+    was = list(t.st.b[18 + 8 * 6:18 + 9 * 6])
+    t.st.b[18 + 8 * 6 + 1], t.st.b[252 + 8] = 9 << 3 | 3, 2
+    assert abs(delay_ms(3, p0(120, 1)) - 500) < 14 and abs(delay_ms(3, out.b[18 + 8 * 6 + 2]) - 375) < 14
+    t.st.b[18 + 8 * 6:18 + 9 * 6], t.st.b[252 + 8] = was, 0
+    p0(120, 3, True)
     # nothing but Time and the divisions changes
     diff = [i for i in range(275) if out.b[i] != t.st.b[i]]
     assert set(diff) <= {18 + 7 * 6 + 2, 252 + 7}
@@ -645,11 +643,11 @@ def test_default_buttons(lib):
         out = (Btn * 6)()
         lib.song_default_buttons(n, out)
         return [(b.type, b.arg) for b in out]
-    P, tap, delay, mod2 = (lambda k: (1, k)), (2, 0), (3, 9), (3, 7)
-    assert layout(1) == [tap, delay, mod2, P(0), (0, 0), (0, 0)]
-    assert layout(3) == [tap, delay, mod2, P(0), P(1), P(2)]
-    assert layout(4) == [tap, delay, P(3), P(0), P(1), P(2)]
-    assert layout(5) == [tap, P(3), P(4), P(0), P(1), P(2)]
+    P, no = (lambda k: (1, k)), (0, 0)       # the parts and nothing else
+    assert layout(1) == [no, no, no, P(0), no, no]
+    assert layout(3) == [no, no, no, P(0), P(1), P(2)]
+    assert layout(4) == [no, no, P(3), P(0), P(1), P(2)]
+    assert layout(5) == [no, P(3), P(4), P(0), P(1), P(2)]
     assert layout(6) == [P(3), P(4), P(5), P(0), P(1), P(2)]
 
 
@@ -1258,7 +1256,7 @@ def test_wideners(lib, presets):
     x.b[252:266] = [3] * 14                                                                     # only the chorus has a speed
     x.b[697:711] = [80] * 14
     was = bytes(x)
-    lib.tone_tempo(ct.byref(x), ct.byref(Tempo(1200, 0, False, True)))
+    lib.tone_tempo(ct.byref(x), ct.byref(Tempo(1200, False, True)))
     assert list(x.b[252:266]) == [3] + [0] * 13 and x.b[20] != 85 and all(x.b[20 + b * 6] == 85 for b in HOLDS[1:5])
     here, gone = State.from_buffer_copy(x), State.from_buffer_copy(x)
     lib.tone_wide_fit(ct.byref(here), True), lib.tone_wide_fit(ct.byref(gone), False)
@@ -1299,7 +1297,7 @@ def test_new_effects_follow_the_tempo(lib, presets):
     s = State.from_buffer_copy(lib_body(presets[0][0]))
     s.b[18 + 6:18 + 12], s.b[18 + 66:18 + 72] = [1, 15 << 3 | 3, 9, 0, 0, 0], [1, 7 << 3 | 6, 9, 0, 0, 0]
     s.b[252 + 1], s.b[252 + 11] = 1, 3
-    t = Tempo(1200, 0, False)
+    t = Tempo(1200, False)
     x = State.from_buffer_copy(s)
     lib.tone_tempo(ct.byref(x), ct.byref(t))
     assert abs(20 + 1480 * (x.b[18 + 8] / 127) ** 2 - 500) < 12                # a quarter at 120 BPM
@@ -1309,7 +1307,7 @@ def test_new_effects_follow_the_tempo(lib, presets):
     y = State.from_buffer_copy(x)
     lib.tone_tempo(ct.byref(y), ct.byref(t))
     assert y.b[18 + 8] == 9                                   # set by hand
-    lib.tone_tempo(ct.byref(x), ct.byref(Tempo(1200, 0, True)))
+    lib.tone_tempo(ct.byref(x), ct.byref(Tempo(1200, True)))
     assert abs(20 + 1480 * (x.b[18 + 8] / 127) ** 2 - 500) < 12                # but a tapped tempo moves it, as the delays
 
 
@@ -1319,8 +1317,8 @@ def test_the_beat_clock_gets_the_division(lib, presets):
     s.b[18 + 6:18 + 12], s.b[18 + 66:18 + 72] = [1, 9 << 3 | 1, 9, 0, 0, 0], [1, 7 << 3 | 3, 9, 0, 0, 0]
     s.b[252 + 1], s.b[252 + 11] = 1, 3                        # a delay in quarters, a tremolo in eighths
     old, new = State.from_buffer_copy(s), State.from_buffer_copy(s)
-    lib.tone_tempo(ct.byref(old), ct.byref(Tempo(1130, 0, False, False)))
-    lib.tone_tempo(ct.byref(new), ct.byref(Tempo(1130, 0, False, True)))
+    lib.tone_tempo(ct.byref(old), ct.byref(Tempo(1130, False, False)))
+    lib.tone_tempo(ct.byref(new), ct.byref(Tempo(1130, False, True)))
     assert old.b[18 + 68] == new.b[18 + 68] == 44 and not any(old.b[252:266])
     assert list(new.b[252:266]) == [0] * 11 + [3, 0, 0]       # delays stay the controller's
     t = Tone(1, b"x", s)
@@ -1411,7 +1409,7 @@ def test_twin_echo(lib, presets):
     lib.orl_eq_tidy(ct.byref(x))
     assert list(x.b[at:at + 4]) == [0, 90, 40, 3]
     x.b[252 + 7] = 2                                          # dotted eighths at 120: 375 ms
-    lib.tone_tempo(ct.byref(x), ct.byref(Tempo(1200, 0, False)))
+    lib.tone_tempo(ct.byref(x), ct.byref(Tempo(1200, False)))
     n = x.b[18 + 44] / 127
     assert abs(20 + 1980 * (.2 * n + .8 * n * n) - 375) < 10
 

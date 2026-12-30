@@ -65,7 +65,7 @@ class Master(ct.Structure):
 
 
 class Tempo(ct.Structure):
-    _fields_ = [("bpm_x10", ct.c_uint16), ("delay_div", U8), ("tapped", ct.c_bool), ("clock", ct.c_bool)]
+    _fields_ = [("bpm_x10", ct.c_uint16), ("tapped", ct.c_bool), ("clock", ct.c_bool)]
 
 
 class Tweak(ct.Structure):
@@ -194,16 +194,15 @@ def switched(lib, song):                                 # effect categories the
 def resolve(lib, tone, song=None, part=None):
     """The state the controller sends the pedal (firmware 1.4.x, beat clock), in the library's layout."""
     st = State.from_buffer_copy(tone["st"])
-    bpm, div, keep = tone["bpm_x10"] or 1200, 0, 0
+    bpm, keep = tone["bpm_x10"] or 1200, 0
     if song is not None:
         tw = part.get("tweaks") or []
         tweaks = (Tweak * max(1, len(tw) // 4))(*[Tweak(*tw[i:i + 4]) for i in range(0, len(tw) - 3, 4)])
         lib.tone_tweak(ct.byref(st), tweaks, len(tw) // 4)
         b = song.get("bpm")
         bpm = int(b * 10 + 0.5) if isinstance(b, (int, float)) and 20 <= b <= 400 else 1200
-        div = song.get("delay", 0) if 0 <= song.get("delay", 0) <= 6 else 0
         keep = switched(lib, song)
-    lib.tone_tempo(ct.byref(st), ct.byref(Tempo(bpm, div, False, True)))
+    lib.tone_tempo(ct.byref(st), ct.byref(Tempo(bpm, False, True)))
     lib.tone_fx_fit(ct.byref(st), True)
     lib.tone_taps_fit(ct.byref(st), True)
     lib.tone_eq_fit(ct.byref(st), EQ_OWN_BANDS)

@@ -41,7 +41,6 @@ typedef struct {
     uint16_t id;                 // 1..
     char     name[SONG_NAME_MAX];
     uint16_t bpm_x10;
-    uint8_t  delay_div;          // rig_tone.h
     uint8_t  parts;
     part_t   part[SONG_PARTS];
     bool     own_buttons;        // else song_default_buttons
@@ -54,8 +53,7 @@ typedef struct {
     uint16_t song[SET_SONGS_MAX];  // song ids; 0 = break
 } setlist_t;
 
-// Parts on the bottom row; tap, delay and Mod 2 on top. Parts 4-6 take the top row from the right,
-// so tap tempo is the last to go.
+// The parts and nothing else: 1-3 on the bottom row, 4-6 on the top row, against its right end.
 void song_default_buttons(int parts, btn_t out[SONG_BUTTONS]);
 void song_buttons(const song_t *s, btn_t out[SONG_BUTTONS]);
 role_t role_guess(const char *name);   // which role a tone's name suggests

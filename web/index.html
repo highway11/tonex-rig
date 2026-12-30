@@ -73,8 +73,14 @@ header{display:flex;align-items:center}nav{margin:0}nav button{padding:13px 22px
 .songs>.part.here button{background:none;border-color:var(--fx)}.songs>.part.on button{background:#1d66a8;border-color:#1d66a8;color:#fff;font-weight:600;box-shadow:none}.songs>.part.on small:not(.warn){color:#dbe9f7}
 .songs .part span{flex:0 0 auto;max-width:75%}.songs .part small{flex:1 1 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.names small.warn{color:var(--warn)}.songs>.part.on small.warn{color:#ffd08a}
 #menu,#pop{position:fixed;z-index:4;width:330px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow-y:auto;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;box-shadow:0 8px 30px #000c}
-#menu.broad{width:560px}#pop input{background-color:var(--bg)}#menu h2,#pop h2{margin:0 0 6px;color:var(--text);overflow-wrap:anywhere}#menu .item{display:block;width:100%;min-height:38px;padding:7px 10px;text-align:left;background:none;border-color:transparent}
-#menu .item:hover:not(:disabled){background:#2c343e}#menu input,#menu select{background-color:var(--bg)}#menu label{margin:8px 0}#menu .small{white-space:normal}#menu hr{border:0;border-top:1px solid var(--line);margin:6px 0}
+#menu.broad{width:780px;padding:14px 18px}#menu:focus{outline:none}#pop input{background-color:var(--bg)}#menu h2,#pop h2{margin:0 0 6px;color:var(--text);overflow-wrap:anywhere}
+#menu input,#menu select{background-color:var(--bg)}#menu label{margin:8px 0}#menu .small{white-space:normal}
+/* all of a song: its name and tempo, a row for each part, the footswitches */
+#menu .low label,#menu .top>label{margin:0}.broad>.top{align-items:end;margin:0}.broad>.top .row{flex:none;width:200px;margin:0}.broad>h2:not(:first-child){margin:16px 0 4px}
+.broad .part{display:grid;grid-template-columns:20px minmax(0,1fr) minmax(0,1.3fr) 60px 140px;gap:8px;align-items:center;padding:4px 8px;margin:0 -8px;border-radius:8px}.broad .part.here{background:#20344a}
+.broad .part.head{font-size:13px;color:var(--soft);padding-bottom:0}.broad .part>.num,.broad .part.head>:nth-child(4){text-align:center}.broad .part .row{margin:0;gap:4px}.broad .part>.row.own{grid-column:2/-1}
+.broad .part .check{justify-content:center;margin:0}.broad .part .check span{display:none}.broad .part button,.broad .part input:not([type=checkbox]),.broad .part select{min-height:38px;padding:6px 10px}
+.broad>.foot{border-top:1px solid var(--line);margin:16px 0 0;padding-top:12px}
 .cols{display:flex;justify-content:space-between;padding:0 11px 0 7px;font-size:13px;color:var(--soft);margin-bottom:-6px}
 .desk section>.row:first-child{margin-top:0}.desk section button{min-height:38px;padding:7px 14px}
 .tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0 14px}.tools .grow{flex:none}.tools #heard{flex:1;min-width:200px}
@@ -178,7 +184,6 @@ button.badge{min-height:0!important;padding:0 7px!important;border-radius:9px;bo
 <script>
 'use strict';
 const ROLES = ['Clean', 'Drive', 'Lead', 'Ambient'];
-const DIVS = ['As set in the sound', '1/4', 'Dotted 1/8', '1/8', '1/8 triplet', '1/2', '1/16'];
 const FX = [[9, 'Delay'], [10, 'Reverb'], [6, 'Mod 1'], [7, 'Mod 2'], [3, 'Drive'], [13, 'Boost / Fuzz'], [8, 'Pitch'], [5, 'Filter'],
   [2, 'Compressor'], [4, 'EQ'], [12, 'Audio Freeze'], [14, 'Feedbacker'], [15, 'Extended FX']];
 const MAX = {songs: 200, sets: 30, inSet: 80, parts: 6, name: 47, part: 23};
@@ -415,8 +420,8 @@ function soundName(p) {
   return t ? t.name : 'no sound yet';
 }
 
-function standard(n) {                       // the controller's own layout, see rig_song.c
-  const b = [[TAP, 0], [TOGGLE, 9], [TOGGLE, 7], [0, 0], [0, 0], [0, 0]];
+function standard(n) {                       // the parts and nothing else, as the controller does it: see rig_song.c
+  const b = [0, 1, 2, 3, 4, 5].map(() => [NONE, 0]);
   for (let p = 0; p < n && p < 3; p++) b[3 + p] = [PART, p];
   for (let p = 3; p < n; p++) b[6 - n + p - 3] = [PART, p];
   return b;
@@ -424,7 +429,7 @@ function standard(n) {                       // the controller's own layout, see
 const buttonsOf = s => s.buttons ? [0, 1, 2, 3, 4, 5].map(i => [s.buttons[2 * i], s.buttons[2 * i + 1]]) : standard(s.parts.length);
 
 // The parts are on the switches in their order, as in the standard layout, except where the player chose something else:
-// that stays, and the part goes to a switch that does nothing, or has the Delay or Mod 2 of the standard layout.
+// that stays, and the part goes to a switch that does nothing.
 // `order` as in arrangeParts. inOrder: also a part the player put on another switch goes to its place again.
 // Returns the parts that found no switch.
 const usual = (i, t, a) => t === NONE || [0, 1, 2, 3, 4, 5, 6].some(n => standard(n)[i].join() === [t, a].join());
@@ -437,7 +442,7 @@ function fitButtons(s, order, inOrder) {
   was.forEach(([t, a], i) => { b[i] ||= t !== PART ? [t, a] : place(a) >= 0 && !has(place(a)) ? [PART, place(a)] : std[i][0] === PART ? [NONE, 0] : std[i]; });
   for (let p = 0; p < order.length; p++) {
     if (has(p)) continue;
-    const i = [3, 4, 5, 0, 1, 2].find(i => b[i][0] === NONE) ?? [2, 1].find(i => b[i][0] !== PART && usual(i, ...b[i]));
+    const i = [3, 4, 5, 0, 1, 2].find(i => b[i][0] === NONE);
     if (i === undefined) left.push(p); else b[i] = [PART, p];
   }
   if (b.join() === std.join()) delete s.buttons; else s.buttons = b.flat();
@@ -525,14 +530,13 @@ function viewLate() {
   h('p', {className: 'small'}, 'The same in every song. Heard from the next bar.')];
 }
 
-function songTempo(s, done) {                 // its tempo and its delay's note
+function songTempo(s, done) {
   const bpm = h('input', {type: 'number', min: 20, max: 400, step: 0.1, value: s.bpm, inputMode: 'decimal', onchange: () => {
     const v = Math.round(+bpm.value * 10) / 10;
     if (v >= 20 && v <= 400) { s.bpm = v; done(false); } else { bpm.value = s.bpm; toast('A tempo is between 20 and 400 BPM'); }
   }});
   const tap = btn('Tap', tapper(v => { bpm.value = v; bpm.dispatchEvent(new Event('change')); }));
-  return h('div', {className: 'row low'}, h('label', {className: 'grow'}, 'Tempo (BPM)', bpm), tap,
-    h('label', {className: 'grow'}, 'Delay time', select(DIVS.map((d, i) => opt(i, d)), s.delay || 0, v => { s.delay = +v; done(false); })));
+  return h('div', {className: 'row low'}, h('label', {className: 'grow'}, 'Tempo (BPM)', bpm), tap);
 }
 function songSwitches(s, done) {              // what its six footswitches do
   const jobs = () => [opt('0,0', 'Nothing'), h('optgroup', {label: 'Part'}, s.parts.map((p, i) => opt(`${PART},${i}`, p.name))), opt(`${TAP},0`, 'Tap tempo'), opt(`${ONE},0`, 'Beat 1 (tremolos start here)'),

@@ -407,18 +407,6 @@ static void open_jobs(lv_event_t *e)
     stage_unlock();
 }
 
-static void on_div(lv_event_t *e)
-{
-    stage_lock();
-    song_t *s = stage_song();
-    if (s) {
-        s->delay_div = DATA(e);
-        stage_edited();
-    }
-    stage_unlock();
-    ui_close();
-}
-
 static void on_keep_bpm(lv_event_t *e)
 {
     stage_lock();
@@ -494,11 +482,6 @@ static void open_button(int box)
             ui_heading(t);
             ui_item(LV_SYMBOL_RIGHT "  Later (+10 ms)", false, on_late, 10);
             ui_item(LV_SYMBOL_LEFT "  Earlier (-10 ms)", false, on_late, -10);
-        }
-        if (now.type == BTN_TAP || ((now.type == BTN_TOGGLE || now.type == BTN_HOLD) && now.arg == FX_DELAY)) {
-            snprintf(t, sizeof(t), "Delay time in this song (%d BPM)", (v.bpm_x10 + 5) / 10);
-            ui_heading(t);
-            for (int d = 0; d < TONE_DIVS; d++) ui_item(TONE_DIV_NAME[d], d == s->delay_div, on_div, d);
         }
     }
     stage_unlock();

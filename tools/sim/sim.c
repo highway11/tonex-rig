@@ -797,7 +797,7 @@ static void check_sound(const char *where)
             for (int k = 0; k < s->parts; k++) {
                 if (!strcmp(s->part[k].name, v.box[i].label)) tone_tweak(&want, s->part[k].tweak, s->part[k].tweaks);
             }
-            tone_tempo(&want, &(tone_tempo_t){ v.bpm_x10, s->delay_div, v.tapped, s_beat_fw });
+            tone_tempo(&want, &(tone_tempo_t){ v.bpm_x10, v.tapped, s_beat_fw });
             uint16_t keep = 0;
             btn_t bt[6];
             song_buttons(s, bt);
@@ -884,7 +884,7 @@ static orl_state_t played(const tone_t *t)      // the sound being edited, as th
 {
     orl_state_t want = t->st;
     const song_t *s = stage_song();
-    tone_tempo(&want, &(tone_tempo_t){ s_at ? s_at : s->bpm_x10, s->delay_div, s_at_tapped, s_beat_fw });
+    tone_tempo(&want, &(tone_tempo_t){ s_at ? s_at : s->bpm_x10, s_at_tapped, s_beat_fw });
     uint16_t keep = 0;
     btn_t bt[6];
     song_buttons(s, bt);
@@ -2068,7 +2068,6 @@ static void in_a_song(uint16_t id, const orl_state_t *was, const uint8_t *v16, i
     const tone_t *t = lib_tone(id);
     for (int i = 0; i < s->parts; i++) s->part[i].tone = id, s->part[i].tweaks = 0;
     s->bpm_x10 = t->bpm_x10;
-    s->delay_div = 0;
     stage_unlock();
     stage_tempo(0);
     stage_edited(); run(3000);
@@ -2736,7 +2735,7 @@ static void own_tempos(void)
     int sel = s_selects;
     CHECK(edit_send(t.id, &t, true) == ESP_OK, "at its own"); run(300);
     check_edit("at its own tempo", &t);
-    CHECK(s->delay_div || orl_fx(&s_live, 7)[2] != time, "the delay follows it");
+    CHECK(orl_fx(&s_live, 7)[2] != time, "the delay follows it");
     CHECK(s_selects == sel, "no restart");
     stage_view(&v);
     CHECK(v.bpm_x10 == 905 && !v.tapped, "shown: %d", v.bpm_x10);
@@ -3121,6 +3120,19 @@ static int playing_part(void)
     return part;
 }
 
+static void tap_delay_mod2(void)         // on the top row of the song that is on: the standard layout has only parts
+{
+    stage_lock();
+    song_t *s = stage_song();
+    song_buttons(s, s->button);
+    CHECK(!s->own_buttons && !s->button[0].type && !s->button[1].type && !s->button[2].type, "only parts by itself");
+    memcpy(s->button, (btn_t[]){ { BTN_TAP }, { BTN_TOGGLE, FX_DELAY }, { BTN_TOGGLE, FX_MOD2 } }, 3 * sizeof(btn_t));
+    s->own_buttons = true;
+    stage_edited();
+    stage_unlock();
+    run(300);
+}
+
 static int s_part_box(int part)          // the button of a part of the song that is on
 {
     btn_t b[SONG_BUTTONS];
@@ -3178,7 +3190,7 @@ int main(int argc, char **argv)
         CHECK(lib.tones == 8 && lib.songs == 52 && lib.sets == 1, "library: %d %d %d", lib.tones, lib.songs, lib.sets);
         s = NULL;
         for (int i = 0; i < lib.songs; i++) if (!strcmp(lib.song[i].name, "Can't Stop This Feeling")) s = &lib.song[i];
-        CHECK(s && s->delay_div == 2 && s->own_buttons && s->button[2].type == BTN_HOLD, "edits kept");
+        CHECK(s && s->own_buttons && s->button[2].type == BTN_HOLD, "edits kept");
         s = NULL;
         for (int i = 0; i < lib.songs; i++) if (!strcmp(lib.song[i].name, "Are You Gonna Be My Girl")) s = &lib.song[i];
         CHECK(s && s->part[1].tweaks == 0 && s->bpm_x10 == 1400, "edits from the page kept");
@@ -3294,9 +3306,13 @@ int main(int argc, char **argv)
     printf("   %d parts played, %d had to wait, longest %d ms, %d presets loaded\n", parts, waits, worst, s_writes);
     CHECK(waits == 0, "parts had to wait");
 
-    printf("== the same setlist with every song's delay at its own tempo\n");
+    printf("== the same setlist with every sound's delays on the song's tempo\n");
+    static uint8_t divs[MAX_TONES][ORL_BLOCKS];
     stage_lock();
-    for (int i = 0; i < lib.songs; i++) lib.song[i].delay_div = 1 + i % 5;
+    for (int i = 0; i < lib.tones; i++) {
+        memcpy(divs[i], lib.tone[i].st.b + ORL_ST_TEMPO_DIV, ORL_BLOCKS);
+        for (int b = 0; b < ORL_BLOCKS; b++) if (tone_category(b, orl_fx(&lib.tone[i].st, b)[1]) == FX_DELAY) lib.tone[i].st.b[ORL_ST_TEMPO_DIV + b] = 1 + i % 5;
+    }
     stage_unlock();
     stage_goto(0, 0);
     run(2500);
@@ -3328,7 +3344,7 @@ int main(int argc, char **argv)
     printf("   jump to a song far from this one: %d ms\n", (int)((esp_timer_get_time() - jump) / 1000));
     check_sound("after a jump");
     stage_lock();
-    for (int i = 0; i < lib.songs; i++) lib.song[i].delay_div = 0;
+    for (int i = 0; i < lib.tones; i++) memcpy(lib.tone[i].st.b + ORL_ST_TEMPO_DIV, divs[i], ORL_BLOCKS);
     stage_unlock();
 
     printf("== fast scrolling and random presses\n");
@@ -3348,6 +3364,7 @@ int main(int argc, char **argv)
     }
 
     printf("== effects, hold, tap tempo\n");
+    tap_delay_mod2();
     int off = orl_fx(&s_live, 7)[0];
     press(1);
     CHECK(orl_fx(&s_live, 7)[0] == !off, "delay toggles");
@@ -3389,11 +3406,14 @@ int main(int argc, char **argv)
     run(1500);
     touch(730, 440); shot("08_edit_mode");
     touch(400, 170); shot("09_delay_button");          // DELAY button
-    tap_on("Dotted 1/8"); run(1500);
+    CHECK(!find_text(ui_open(), "Delay time"), "no delay time for a whole song");
+    tap_on("Change what this button does"); tap_on("Standard layout"); run(300);
     stage_lock();
-    CHECK(stage_song()->delay_div == 2, "delay follows the song, got %d", stage_song()->delay_div);
+    CHECK(!stage_song()->own_buttons, "the standard layout again");
     stage_unlock();
-    check_sound("delay at the song's tempo");
+    stage_view(&v);
+    for (int i = 0; i < 3; i++) CHECK(v.box[i].type == BTN_NONE, "button %d does something", i);
+    shot("09b_only_parts");
     touch(130, 320); shot("10_part_button");
     tap_on("Sound:"); shot("11_choose_sound");
     tap_on("Lead Boost"); run(1500);
@@ -3801,8 +3821,8 @@ int main(int argc, char **argv)
     check_sound("after replugging");
     int errors = sim_errors;
     stage_lock();
-    for (int i = 0; i < lib.song[20].parts; i++) lib.song[20].part[i].tweak[0] = (tweak_t){ 12, 0, TWEAK_P0, 9 }, lib.song[20].part[i].tweaks = 1;
-    lib.song[20].bpm_x10 = 1410, lib.song[20].delay_div = 5;      // a sound that isn't loaded yet
+    for (int i = 0; i < lib.song[20].parts; i++) lib.song[20].part[i].tweak[0] = (tweak_t){ 12, 1, TWEAK_P0, 9 }, lib.song[20].part[i].tweaks = 1;
+    lib.song[20].bpm_x10 = 1410;                                  // a sound that isn't loaded yet
     stage_unlock();
     s_fail_next = 1;
     stage_goto(-1, 20); run(2500);
