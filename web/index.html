@@ -73,13 +73,11 @@ header{display:flex;align-items:center}nav{margin:0}nav button{padding:13px 22px
 .songs>.part.here button{background:none;border-color:var(--fx)}.songs>.part.on button{background:#1d66a8;border-color:#1d66a8;color:#fff;font-weight:600;box-shadow:none}.songs>.part.on small:not(.warn){color:#dbe9f7}
 .songs .part span{flex:0 0 auto;max-width:75%}.songs .part small{flex:1 1 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.names small.warn{color:var(--warn)}.songs>.part.on small.warn{color:#ffd08a}
 #menu,#pop{position:fixed;z-index:4;width:330px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow-y:auto;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;box-shadow:0 8px 30px #000c}
-#menu.broad{width:780px;padding:14px 18px}#menu:focus{outline:none}#pop input{background-color:var(--bg)}#menu h2,#pop h2{margin:0 0 6px;color:var(--text);overflow-wrap:anywhere}
-#menu input,#menu select{background-color:var(--bg)}#menu label{margin:8px 0}#menu .small{white-space:normal}
-/* all of a song: its name and tempo, a row for each part, the footswitches */
-#menu .low label,#menu .top>label{margin:0}.broad>.top{align-items:end;margin:0}.broad>.top .row{flex:none;width:200px;margin:0}.broad>h2:not(:first-child){margin:16px 0 4px}
-.broad .part{display:grid;grid-template-columns:20px minmax(0,1fr) minmax(0,1.3fr) 60px 140px;gap:8px;align-items:center;padding:4px 8px;margin:0 -8px;border-radius:8px}.broad .part.here{background:#20344a}
-.broad .part.head{font-size:13px;color:var(--soft);padding-bottom:0}.broad .part>.num,.broad .part.head>:nth-child(4){text-align:center}.broad .part .row{margin:0;gap:4px}.broad .part>.row.own{grid-column:2/-1}
-.broad .part .check{justify-content:center;margin:0}.broad .part .check span{display:none}.broad .part button,.broad .part input:not([type=checkbox]),.broad .part select{min-height:38px;padding:6px 10px}
+#menu.broad{width:620px;padding:14px 18px}#menu:focus{outline:none}#pop input{background-color:var(--bg)}#menu h2,#pop h2{margin:0 0 6px;color:var(--text);overflow-wrap:anywhere}
+#menu .item{display:block;width:100%;min-height:38px;padding:7px 10px;text-align:left;background:none;border-color:transparent}
+#menu .item:hover:not(:disabled){background:#2c343e}#menu input,#menu select{background-color:var(--bg)}#menu label{margin:8px 0}#menu .small{white-space:normal}#menu hr{border:0;border-top:1px solid var(--line);margin:6px 0}
+/* a song: its name and tempo, the footswitches */
+#menu .low label,#menu .top>label{margin:0}.broad>.top{align-items:end;margin:0}.broad>.top .row{flex:none;width:200px;margin:0}#menu.broad>h2{margin:18px 0 4px}
 .broad>.foot{border-top:1px solid var(--line);margin:16px 0 0;padding-top:12px}
 .cols{display:flex;justify-content:space-between;padding:0 11px 0 7px;font-size:13px;color:var(--soft);margin-bottom:-6px}
 .desk section>.row:first-child{margin-top:0}.desk section button{min-height:38px;padding:7px 14px}

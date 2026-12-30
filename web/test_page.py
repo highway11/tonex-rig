@@ -3012,15 +3012,15 @@ def test_wide_song_menu(wide):
     plays(page, name, 1)
     menu = page.locator("#menu")
     song_row(page, name).click(button="right")
-    expect(menu.get_by_label("Name of the song")).to_have_value(name)                # all of the song in one panel
-    expect(menu.get_by_label(re.compile("^Name of part"))).to_have_count(n)
+    expect(menu.get_by_label("Name of the song")).to_have_value(name)                # the song in one panel, its parts are in the list
+    expect(menu.get_by_label(re.compile("^(Name|Sound) of"))).to_have_count(1)
     expect(menu.get_by_label("Tempo (BPM)")).to_have_value(f"{song(name)['bpm']:g}")
     expect(menu.get_by_label("Delay time")).to_have_count(0)
     side, panel = box(page.locator(".names")), box(menu)
     assert panel["x"] >= side["x"] + side["width"] and panel["y"] + panel["height"] <= 1100          # beside the list
     page.screenshot(path=OUT / "desk_song_menu.png")
-    middle = lambda x: box(x)["x"] + box(x)["width"] / 2
-    assert abs(middle(menu.get_by_text("Cut tails", exact=True)) - middle(menu.locator(".part input[type=checkbox]").first)) < 3
+    foot = [box(menu.get_by_role("button", name=b, exact=True)) for b in ("Add a part", "Duplicate", "Open the song's page", "Delete", "Done")]
+    assert len({(b["y"], b["height"]) for b in foot}) == 1 and foot[-1]["x"] + foot[-1]["width"] <= panel["x"] + panel["width"] - 18
     tempo, tap = box(menu.get_by_label("Tempo (BPM)")), box(menu.get_by_role("button", name="Tap", exact=True))
     assert abs(tempo["y"] + tempo["height"] - tap["y"] - tap["height"]) < 2
     menu.get_by_label("Top left").select_option("5,0")               # Beat 1, with its setting
@@ -3036,12 +3036,12 @@ def test_wide_song_menu(wide):
     was = page.evaluate("ed.id")
     menu.get_by_role("button", name="Add a part").click()
     plays(page, name, n)
-    expect(menu.get_by_label(f"Name of part {n + 1}")).to_be_focused()               # its name can be typed at once
+    expect(menu.get_by_label("Name of the part")).to_be_focused()    # its small menu, and its name can be typed at once
     page.keyboard.type("Outro é")
     page.screenshot(path=OUT / "desk_song_part.png")
     menu.get_by_label(f"Cut tails when switching to Part {n + 1}").check()           # the click that ends the typing counts
-    expect(menu.get_by_label("Top right").locator(f"option[value='1,{n}']")).to_have_text("Outro e")
-    menu.get_by_role("button", name="Done").click()
+    page.keyboard.press("Escape")
+    expect(menu).to_have_count(0)
     saved(page)
     plays(page, name, n)
     assert song(name)["parts"][-1]["cut"]
@@ -3051,34 +3051,35 @@ def test_wide_song_menu(wide):
 
     part_row(page, "Outro e").click(button="right")
     page.screenshot(path=OUT / "desk_part_menu.png")
-    expect(menu.locator(".part.here input").first).to_have_value("Outro e")          # the same panel, at that part
-    expect(menu.get_by_label("Name of the song")).to_have_value(name)
-    menu.get_by_label(f"Name of part {n + 1}").fill("End")
+    expect(menu.get_by_label("Name of the song")).to_have_count(0)   # small: only the part
+    assert box(menu)["width"] < 340
+    menu.get_by_label("Name of the part").fill("End")
     page.get_by_label("Search songs").click()                        # beside it: closed, and what was typed is kept
     expect(menu).to_have_count(0)
     expect(part_row(page, "End")).to_be_visible()
     saved(page)
     assert song(name)["parts"][-1]["name"] == "End"
     part_row(page, "End").click(button="right")
-    menu.get_by_label(f"Name of part {n + 1}").fill("Not this")
+    menu.get_by_label("Name of the part").fill("Not this")
     page.keyboard.press("Escape")
     expect(menu).to_have_count(0)
     page.wait_for_timeout(700)
     assert song(name)["parts"][-1]["name"] == "End"
 
     part_row(page, "End").click(button="right")
-    menu.get_by_label(f"Sound of part {n + 1}").select_option(label="Lead Boost")
+    menu.get_by_label("Sound of End").select_option(label="Lead Boost")
     page.wait_for_function("id => ed.id === id", arg=tone("Lead Boost")["id"])
     plays(page, name, n)
-    menu.get_by_role("button", name=f"Move part {n + 1} up").click()
+    menu.get_by_role("button", name="Move up").click()
     page.wait_for_function("i => song(now.song).parts[i].name === 'End'", arg=n - 1)
     plays(page, name, n - 1)                                         # it still plays, at its new place
-    expect(menu.locator(".part.here input").first).to_have_value("End")
-    menu.get_by_role("button", name=f"Remove part {n}", exact=True).click()
+    expect(menu.get_by_label("Name of the part")).to_have_value("End")
+    menu.get_by_role("button", name="Remove").click()
     page.wait_for_function("([id, n]) => song(id).parts.length === n", arg=[song(name)["id"], n])
     plays(page, name, n - 1)
     assert "End" not in [p["name"] for p in song(name)["parts"]]
-    expect(menu.get_by_label(re.compile("^Name of part"))).to_have_count(n)          # the panel stays open
+    expect(menu).to_have_count(0)
+    song_row(page, name).click(button="right")
     menu.get_by_role("button", name="Standard layout").click()
     expect(menu.get_by_label("Top left")).to_have_value("0,0")
     page.keyboard.press("Escape")
@@ -3132,7 +3133,7 @@ def test_wide_song_part_without_a_sound(wide):
     expect(page.get_by_text("has no sound yet")).to_be_visible()
     assert dev.S["part"] == 1 and not dev.S["edit"]["hear"]
     page.locator(".names li.part button").nth(1).click(button="right")
-    page.get_by_label("Sound of part 2").select_option(label="Lead Boost")
+    page.locator("#menu select").select_option(label="Lead Boost")
     plays(page, name, 1)
 
 

@@ -41,7 +41,8 @@ How it works:
 - The songs beside the sounds (`songs.js`, since 3.51): a click sends `POST /api/play`, then opens the part's sound with
   `from: {song, part, side: true}`, heard as any open sound. One click at a time, and only the last one counts (`openPart`).
   A right click
-  opens one panel with all of the song (`songPanel`, since 3.58). It is outside `main`: `load` draws it again too (`drawMenu`). It shares
+  on a song opens a panel with its name, tempo and footswitches (`songPanel`, since 3.58), on a part a small menu with its name and
+  sound (`partMenu`). They are outside `main`: `load` draws them again too (`drawMenu`). They share
   `songSwitches`, `songTempo`, `soundChoice` and `cutChoice` with the song's page.
 - Parts are on a song's buttons in their order (`fitButtons`), except where the player chose something else. When they are
   dragged, removed or added, the save says so: `&moved=<song>.<old places in the new order>`, like `12.201` (9 = a new part,

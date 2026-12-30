@@ -1,6 +1,7 @@
 // The songs in the left column of the Sounds page (desk.js), for a wide window with a mouse. A click on a song
 // plays it and shows its parts under it, a click on a part plays that one; either opens the part's sound. A right
-// click opens a panel with all of that song, as its own page has it (index.html, which has the shared pieces).
+// click on a song opens a panel with its tempo and footswitches, on a part a small menu with its sound. What they
+// share with the song's own page is in index.html.
 'use strict';
 let sideSongs = localStorage.getItem('side') === 'songs';       // the list shows the songs. Else the sounds or amp presets
 let openSong;                                // whose parts show. undefined: the one that plays, 0: none
@@ -113,9 +114,9 @@ function songSide(top) {
     btn('New song', e => full() || openMenu(e, 0)));
 }
 
-// ---- the panel of a song, or the form for a new one. It closes on a click beside it or Escape
+// ---- the panel of a song, the menu of a part, or the form for a new song. It closes on a click beside it or Escape
 
-let menu = null, menuAt = null;              // menuAt: {song, part, x, y}. song 0: a new one; part: the one that was clicked
+let menu = null, menuAt = null;              // menuAt: {song, part, x, y}. song 0: a new one; part: its menu, else the song's panel
 function closeMenu(focus) {
   if (!menu) return;
   if (!focus && menu.contains(document.activeElement)) document.activeElement.blur();         // keeps what was typed
@@ -130,27 +131,30 @@ function openMenu(e, id, part) {
   closeMenu();
   const r = e.currentTarget.getBoundingClientRect(), mouse = e.clientX || e.clientY;
   // a song's panel is beside the list, where its changes show too
-  menuAt = {song: id, part, x: id ? sideList.getBoundingClientRect().right + 8 : mouse ? e.clientX : r.left + 40, y: mouse ? e.clientY : r.bottom};
+  menuAt = {song: id, part, x: id && part === undefined ? sideList.getBoundingClientRect().right + 8 : mouse ? e.clientX : r.left + 40, y: mouse ? e.clientY : r.bottom};
   menu = h('div', {id: 'menu', role: 'dialog', tabIndex: -1, onkeydown: k => {
-    if (k.key === 'Escape') { k.stopPropagation(); closeMenu(true); }
+    if (k.key === 'Escape') { k.stopPropagation(); return closeMenu(true); }
+    const l = [...menu.querySelectorAll('.item:not(:disabled)')], i = l.indexOf(document.activeElement);
+    if (i < 0 || !['ArrowUp', 'ArrowDown'].includes(k.key)) return;
+    k.preventDefault();
+    l[(i + (k.key === 'ArrowUp' ? l.length - 1 : 1)) % l.length].focus();
   }});
   document.body.append(menu);
   drawMenu();
-  (id ? menu : menu?.querySelector('input'))?.focus();
-  menu?.querySelector('.part.here')?.scrollIntoView({block: 'nearest'});
+  (!id ? menu?.querySelector('input') : part === undefined ? menu : menu?.querySelector('.item:not(:disabled)'))?.focus();
 }
 addEventListener('pointerdown', e => { if (menu && !menu.contains(e.target)) closeMenu(); }, true);
 addEventListener('resize', () => closeMenu());
 function drawMenu() {
   if (!menu) return;
-  const {song: id} = menuAt, s = song(id);
-  if ((id && !s) || !desk()) return closeMenu();
+  const {song: id, part} = menuAt, s = song(id), p = s?.parts[part];
+  if ((id && !s) || (part !== undefined && !p) || !desk()) return closeMenu();
   if (menu.querySelector('form')) return;    // half filled in
   const controls = () => [...menu.querySelectorAll('button,input,select')], was = controls(), y = menu.scrollTop;
   const at = was.indexOf(document.activeElement), label = was[at]?.getAttribute('aria-label');
-  menu.className = s ? 'broad' : '';
-  menu.setAttribute('aria-label', s ? s.name : 'New song');
-  menu.replaceChildren(...(s ? songPanel(s) : newSong()).flat().filter(Boolean));
+  menu.className = s && !p ? 'broad' : '';
+  menu.setAttribute('aria-label', p ? `${p.name}, ${s.name}` : s ? s.name : 'New song');
+  menu.replaceChildren(...(p ? partMenu(s, p, part) : s ? songPanel(s) : newSong()).flat().filter(Boolean));
   const again = controls().length === was.length ? controls()[at] : label && controls().find(c => c.getAttribute('aria-label') === label);
   if (at >= 0) again?.focus({preventScroll: true});
   if (at >= 0 && !menu.contains(document.activeElement)) menu.focus({preventScroll: true});         // else Escape goes elsewhere
@@ -158,6 +162,7 @@ function drawMenu() {
   menu.style.top = Math.max(8, Math.min(menuAt.y, innerHeight - menu.offsetHeight - 8)) + 'px';
   menu.scrollTop = y;
 }
+const item = (text, f, cls = '', off = false) => btn(text, f, 'item ' + cls, text, off);
 const nameField = (label, value, max) => h('label', {}, label, h('input', {value, maxLength: max, autocomplete: 'off', 'aria-label': label, onfocus: e => e.target.select()}));
 const typed = (label, instead) => plain(label.querySelector('input').value).trim() || instead;
 
@@ -186,15 +191,10 @@ function dragParts(list) {                   // within their song
 }
 
 function songPanel(s) {
-  const n = s.parts.length;
   return [
     h('div', {className: 'row top'}, h('label', {className: 'grow'}, 'Song', text(s.name, MAX.name, 'Name of the song', v => { s.name = v; songTyped(); })), songTempo(s, songTyped)),
-    h('h2', {}, 'Parts'),
-    h('div', {className: 'part head'}, h('span'), h('span', {}, 'Name'), h('span', {}, 'Sound'), h('span', {title: 'Cut the delay and reverb tails when switching here'}, 'Cut tails')),
-    ...s.parts.map((p, i) => partLine(s, p, i)),
-    h('div', {className: 'row'}, btn('Add a part', () => newPart(s), '', 'Add a part', n >= MAX.parts)),
     h('h2', {}, 'Footswitches'), h('p', {className: 'small'}, 'As they are on the floor'), ...songSwitches(s, songEdited),
-    h('div', {className: 'row foot'},
+    h('div', {className: 'row foot'}, btn('Add a part', () => newPart(s), '', 'Add a part', s.parts.length >= MAX.parts),
       btn('Duplicate', () => { if (full()) return; const c = copyOf(s); lib.songs.push(c); closeMenu(); edited(false); openPart(c.id, 0); }),
       btn('Open the song\'s page', () => { closeMenu(); show({tab: 'songs', id: s.id}); }),
       btn('Delete', () => {
@@ -206,40 +206,33 @@ function songPanel(s) {
       }, 'del'),
       h('span', {className: 'grow'}), btn('Done', () => closeMenu(true), 'go'))];
 }
-function partLine(s, p, i) {
-  const n = s.parts.length, order = s.parts.map((_, k) => k), nr = i + 1;
+function partMenu(s, p, i) {
+  const n = s.parts.length, order = s.parts.map((_, k) => k);
   const move = d => { const o = [...order]; [o[i], o[i + d]] = [o[i + d], o[i]]; menuAt.part = i + d; reorder(s.id, o); };
-  const name = text(p.name, MAX.part, `Name of part ${nr}`, v => {
-    p.name = v;
-    for (const o of menu?.querySelectorAll(`.grid option[value="${PART},${i}"]`) || []) o.textContent = v;
-    songTyped();
-  });
-  const sound = soundChoice(p, async () => {                      // heard at once where it plays, or was open
-    const again = (now.song === s.id && !now.jam && now.part === i) || here().join() === [s.id, i].join();
-    if (ed?.from?.song === s.id && ed.from.part === i) ed.from = undefined;            // the open one isn't this part's any more
-    songEdited();
-    if (again) await openPart(s.id, i);
-  });
-  sound.setAttribute('aria-label', `Sound of part ${nr}`);
-  return h('div', {className: 'part' + (menuAt.part === i ? ' here' : '')}, h('span', {className: 'num'}, String(nr)), name, sound, cutChoice(p, songTyped),
-    h('div', {className: 'row'}, btn('↑', () => move(-1), 'icon', `Move part ${nr} up`, i === 0), btn('↓', () => move(1), 'icon', `Move part ${nr} down`, i === n - 1),
-      btn('✕', () => {
-        if (!confirm(`Remove "${p.name}"?`)) return;
-        menuAt.part = undefined;
-        reorder(s.id, order.filter(k => k !== i));
-      }, 'icon del', `Remove part ${nr}`, n === 1)),
-    p.tweaks && h('div', {className: 'row own'}, h('span', {className: 'small grow'}, 'Has settings of its own'), btn('Drop them', () => { delete p.tweaks; songEdited(); }, '', `Drop part ${nr}'s own settings`)));
+  return [text(p.name, MAX.part, 'Name of the part', v => { p.name = v; songTyped(); }),
+    h('label', {}, 'Sound', soundChoice(p, async () => {          // heard at once where it plays, or was open
+      const again = (now.song === s.id && !now.jam && now.part === i) || here().join() === [s.id, i].join();
+      if (ed?.from?.song === s.id && ed.from.part === i) ed.from = undefined;            // the open one isn't this part's any more
+      songEdited();
+      if (again) await openPart(s.id, i);
+    })),
+    p.tweaks && h('div', {className: 'row'}, h('span', {className: 'small grow'}, 'Has settings of its own'), btn('Drop them', () => { delete p.tweaks; songEdited(); })),
+    cutChoice(p, songTyped), h('hr'),
+    item('Move up', () => move(-1), '', i === 0), item('Move down', () => move(1), '', i === n - 1),
+    item('Remove', () => { if (confirm(`Remove "${p.name}"?`)) { closeMenu(); reorder(s.id, order.filter(k => k !== i)); } }, 'del', n === 1)];
 }
-function newPart(s) {                        // plays at once, and waits for its name
-  const i = s.parts.length, p = firstSound();
+function newPart(s) {                        // plays at once, with its menu open for a name and another sound
+  const i = s.parts.length, p = firstSound(), {x, y} = menuAt;
   p.name = 'Part ' + (i + 1);
   addPart(s, p);
-  menuAt.part = i;
-  songEdited(false);
-  const name = menu.querySelector('.part.here input');
+  closeMenu();
+  edited(false);
+  openPart(s.id, i);                         // the list shows it from here on
+  const row = sideList.querySelector(`[data-at="${s.id}/${i}"] button`), r = row?.getBoundingClientRect();
+  openMenu({currentTarget: row || sideList, clientX: r ? r.right + 8 : x, clientY: r ? r.top : y}, s.id, i);
+  const name = menu.querySelector('input');
   name.focus();
   name.select();
-  openPart(s.id, i);
 }
 
 // The sound that is open is proposed: often a new part starts as a variation of it

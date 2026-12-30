@@ -120,8 +120,8 @@ version that doesn't run properly, or can't get its WiFi working, is replaced by
 On a wide window with a mouse, **Sounds** can list the songs on the left (from 3.51; **Songs** above the list, and the
 browser remembers it). A click on a song plays it on the controller and the pedal and shows its parts, a click on a part
 plays that one, and its sound opens beside it. Up and down go to the next part. Unsaved changes are heard there too. A right
-click on a song or a part opens a panel with all of that song (one panel from 3.58): its name and tempo, every part with its
-name, sound, place and tails, new parts, the footswitches, duplicate and delete. From 3.52 a part can be dragged to another place in its song. From 3.55 the line beside the list can be
+click on a song opens a panel with its name, tempo and footswitches, new parts, duplicate and delete (one panel from 3.58); on a
+part a small menu with its name, sound, place and tails. From 3.52 a part can be dragged to another place in its song. From 3.55 the line beside the list can be
 dragged to make it wider (a double-click takes it back); the browser remembers the width.
 
 From 3.52 the footswitches go by the order of a song's parts: the first three parts are on the front row from left to
