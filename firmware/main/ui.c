@@ -14,6 +14,8 @@ extern const lv_img_dsc_t FX_ICON[17];           // fx_icons.c
 
 #define LONG_US 600000
 #define TITLE_W 600
+#define BOX_W   252
+#define BOX_H   140
 
 static lv_obj_t *s_note, *s_pos, *s_title, *s_bpm, *s_beat, *s_next, *s_box[SONG_BUTTONS], *s_label[SONG_BUTTONS],
     *s_sub[SONG_BUTTONS], *s_edit_btn, *s_edit_label, *s_menu_label, *s_panel, *s_list;
@@ -668,6 +670,7 @@ static void refresh(lv_timer_t *timer)
     jam_refresh(&v);
     jam_edit_refresh(&v);
     const char *learn = foot_learning();
+    exp_refresh(s_box, !s_edit && !learn);       // to change a square it has to be seen
     const bool sw = board_switches_ok();
     static net_state_t old_net;
     net_info_t net;
@@ -728,7 +731,7 @@ void ui_build(void)
 
     for (int i = 0; i < SONG_BUTTONS; i++) {
         lv_obj_t *b = s_box[i] = lv_obj_create(scr);
-        lv_obj_set_size(b, 252, 140);
+        lv_obj_set_size(b, BOX_W, BOX_H);
         lv_obj_set_pos(b, 12 + (i % 3) * 262, 100 + (i / 3) * 150);
         lv_obj_set_style_border_width(b, 0, 0);
         lv_obj_set_style_border_color(b, lv_color_hex(C_WAIT), 0);
@@ -741,6 +744,7 @@ void ui_build(void)
         s_sub[i] = ui_label(b, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_BOTTOM_LEFT, 0, 0, 226);
         lv_obj_set_height(s_sub[i], 24);
     }
+    exp_build(scr, BOX_W, BOX_H);
 
     ui_button(scr, LV_SYMBOL_LIST "  Menu", LV_ALIGN_BOTTOM_LEFT, 12, -10, on_menu, 0, &s_menu_label);
     s_next = ui_label(scr, &lv_font_montserrat_28, C_SOFT, LV_ALIGN_BOTTOM_MID, 0, -24, 500);

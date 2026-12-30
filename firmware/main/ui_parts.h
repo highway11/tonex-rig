@@ -57,6 +57,10 @@ void page_wifi(void);
 void page_pedals(void);                          // a test: what the expression pedals send
 void pages_refresh(const stage_view_t *v);       // every screen refresh
 
+// ui_exp.c: what the expression pedals move and where they are, over a square of the stage view that does nothing
+void exp_build(lv_obj_t *parent, int w, int h);
+void exp_refresh(lv_obj_t *const box[SONG_BUTTONS], bool show);  // every screen refresh
+
 // ui_jam.c: the screen in Jam mode, over the stage view and under the panels
 void jam_build_view(lv_event_cb_t on_menu);
 void jam_refresh(const stage_view_t *v);         // every screen refresh

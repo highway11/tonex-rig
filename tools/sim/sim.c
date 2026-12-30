@@ -1766,6 +1766,83 @@ static void moves_in_a_sound(void)       // any slider of any block, several on 
     check_sound("after the moves");
 }
 
+static bool on_screen(const char *text) { return find_text(lv_scr_act(), text) != NULL; }
+static void pedal_square(void)           // the stage view: what the pedals move, in a square that does nothing
+{
+    printf("== the pedals' square\n");
+    enum { TWIN = ORL_MODEL_TWIN, CLOUD = 10 << 3 | 6 };
+    stage_exp_t v;
+    stage_goto(0, 4); run(3000);
+    press(3); run(1500);
+    song_t *s = stage_song();
+    const song_t was = *s;
+    const tone_t *lt = lib_tone(s->part[0].tone);
+    if (!lt) lt = lib_tone(lib.role[s->part[0].role]);
+    tone_t t = *lt;
+    stage_exp_view(&v);
+    CHECK(v.box == -1 && !v.rows[0] && !v.rows[1], "no pedals, no square: %d", v.box);
+    for (int b = 5; b < 12; b++) memcpy(orl_fx(&t.st, b), (uint8_t[]){ 0, FX_EQ << 3, 64, 64, 64, 64 }, 6);
+    memcpy(orl_fx(&t.st, 5), (uint8_t[]){ 1, TWIN, 52, 58, 38, 40 }, 6);
+    memcpy(orl_fx(&t.st, 6), (uint8_t[]){ 1, CLOUD, 75, 127, 13, 127 }, 6);
+    t.st.b[ORL_ST_TEMPO_DIV + 5] = 0;
+    s_mv = true;
+    stage_lock();
+    s->own_buttons = true;
+    memcpy(s->button, (btn_t[]){ { BTN_TAP }, { BTN_TOGGLE, FX_DELAY }, { BTN_TOGGLE, FX_MOD2 }, { BTN_PART, 0 }, { BTN_PART, 1 }, { BTN_NONE } }, sizeof(s->button));
+    stage_unlock();
+    t.move[0] = (tone_move_t){ 2, 6, CLOUD, TWEAK_P0 + 2, 0, 37 };
+    both_at(1600, 60);
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "one"); run(1500);
+    stage_exp_view(&v);
+    CHECK(v.box == 5 && !v.rows[0] && v.rows[1] == 1 && !strcmp(v.row[1][0].block, "Cloud") && !strcmp(v.row[1][0].name, "Mix") && !strcmp(v.row[1][0].range, "0-29%"),
+          "%d: %s %s %s", v.box, v.row[1][0].block, v.row[1][0].name, v.row[1][0].range);
+    CHECK(on_screen("Cloud Mix") && on_screen("0-29%"), "on the screen"); shot("36_square_one");
+    t.move[1] = (tone_move_t){ 1, 5, TWIN, TWEAK_P0 + 2, 38, 48 };
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "one each"); run(300); shot("36b_square_two");
+    CHECK(on_screen("30-38%") && on_screen("0-29%"), "one each");
+    t.move[2] = (tone_move_t){ 2, 5, TWIN, TWEAK_P0 + 1, 25, 108 };
+    stage_pedals((const uint16_t[]){ 2700, 700 }); run(60);
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "three"); run(300); shot("36c_square_three");
+    stage_exp_view(&v);
+    CHECK(v.at[0] > 105 && v.at[1] < 30 && v.at[1] >= 0 && on_screen("20-85%"), "where they are: %d %d", v.at[0], v.at[1]);
+    for (int i = 0; i < 4; i++) t.move[3 + i] = (tone_move_t){ 1, i < 2 ? 6 : 5, i < 2 ? CLOUD : TWIN, (uint8_t)(TWEAK_P0 + (i == 2 ? 3 : i)), 20, 100 };
+    t.move[7] = (tone_move_t){ 2, 3, orl_fx(&t.st, 3)[1], TWEAK_P0, 30, 90 };
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "many"); run(300); shot("36d_square_many");
+    CHECK(on_screen("more"), "too many for it");
+    for (int i = 0; i < 7; i++) stage_pedals((const uint16_t[]){ 2700, 0 }), run(10);
+    run(100); shot("36e_square_unplugged");
+    stage_exp_view(&v);
+    CHECK(v.at[1] == -1 && v.at[0] >= 0, "B unplugged");
+    memset(&t.move[1], 0, sizeof(t.move) - sizeof(t.move[0]));
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "one again"); run(300);
+
+    touch(730, 440);                                             // Edit: the squares as they are
+    CHECK(!on_screen("Cloud Mix"), "not while editing"); touch(730, 440);
+    CHECK(on_screen("Cloud Mix"), "and back");
+    stage_lock(); s->button[5] = (btn_t){ BTN_PART, 0 }; stage_unlock(); run(60);
+    stage_exp_view(&v);
+    CHECK(v.box == 2, "Mod 2, which this sound doesn't have: %d", v.box); shot("36f_square_mod2");
+    memcpy(orl_fx(&t.st, 7), (uint8_t[]){ 0, FX_MOD2 << 3, 64, 64, 64, 64 }, 6);
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "with Mod 2, off"); run(1500);
+    stage_exp_view(&v);
+    CHECK(v.box == -1 && v.rows[1] == 1 && !on_screen("Cloud Mix"), "every square does something: %d", v.box);
+    stage_lock(); s->button[0] = (btn_t){ BTN_NONE }; stage_unlock(); run(60);
+    stage_exp_view(&v);
+    CHECK(v.box == 0, "one set to do nothing: %d", v.box);
+    stage_jam(0); run(2500);
+    stage_exp_view(&v);
+    CHECK(v.box == -1, "not in Jam mode");
+    stage_jam(-1); run(1500);
+
+    stage_lock(); *s = was; stage_edited(); stage_unlock();
+    stage_pedals(NULL);
+    s_mv = false;
+    stage_edit_end(); run(4000);
+    stage_exp_view(&v);
+    CHECK(v.box == -1 && !v.rows[1], "gone");
+    check_sound("after the pedals' square");
+}
+
 static int at_order(int b) { for (int i = 0; i < 14; i++) if (s_live.b[ORL_ST_ORDER + i] == b) return i; return -1; }
 static const fav_t *jam_fav(const char *name) { for (int i = 0; i < lib.favs; i++) if (!strcmp(lib.fav[i].name, name)) return &lib.fav[i]; return NULL; }
 static int jam_block(const char *name)   // where the pedal has this favourite, -1 = nowhere
@@ -3181,6 +3258,7 @@ int main(int argc, char **argv)
         own_tempos();
         pedals_in_a_sound();
         moves_in_a_sound();
+        pedal_square();
         new_effects();
         wideners();
         return finish();

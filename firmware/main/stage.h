@@ -21,8 +21,18 @@ typedef struct {
     stage_box_t box[SONG_BUTTONS];
 } stage_view_t;
 
+// What the expression pedals move in the sound that plays, for a square that does nothing
+#define EXP_ROWS 4
+typedef struct {
+    int8_t  box;                 // the square; -1 = no pedal moves anything, or every square does something
+    int8_t  at[EXP_PEDALS];      // 0-127, -1 = no pedal there
+    uint8_t rows[EXP_PEDALS];    // how many controls each moves: the first EXP_ROWS are in row
+    struct { char block[24], name[20], range[28]; } row[EXP_PEDALS][EXP_ROWS];           // "Twin Echo", "Mix", "30-38%"
+} stage_exp_t;
+
 esp_err_t stage_start(void);     // after store_start and orl_session_init
 void stage_view(stage_view_t *out);
+void stage_exp_view(stage_exp_t *out);
 
 void stage_button(int box, bool down);
 void stage_pedals(const uint16_t *mv);          // the expression pedals' readings; NULL = none

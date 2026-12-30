@@ -78,6 +78,8 @@ static uint64_t s_live_base;             // what of it can't be changed while it
 static uint8_t s_exp[EXP_PEDALS];        // what the expression pedals move in it
 static tone_move_t s_move[EXP_MOVES];    // and besides that, as far as this pedal firmware can
 static int s_exp_at[EXP_PEDALS] = { -1, -1 };      // and where they are (exp_position)
+static EXT_RAM_BSS_ATTR stage_exp_t s_exp_say;     // the same in words (exp_say)
+static uint16_t s_exp_kinds;             // and the effects that sound has, on or off: a bit for each category
 static bool s_held[SONG_BUTTONS];
 
 // Tweaks not kept yet, for one part of one song
@@ -454,12 +456,65 @@ static bool move_plays(const tone_t *t, const tone_move_t *m)      // here, on t
     return true;
 }
 
-static void exp_use(const tone_t *t)     // the sound that plays from here on
+static void exp_block(const tone_t *t, int b, char *o, size_t n) // what a block is called, with a number if there are more like it
+{
+    static const uint8_t EMPTY[6] = { 0, FX_EQ << 3, 64, 64, 64, 64 };           // web/presets.js: isBlank
+    o[0] = 0;
+    if (b == TWEAK_MIX) return;
+    if (b == 3 || b == 4 || b >= 12) {
+        snprintf(o, n, "%s %d", b < 12 ? "Amp" : "Cab", b < 12 ? b - 2 : b - 11);
+        return;
+    }
+    const uint8_t model = orl_fx_c(&t->st, b)[1];
+    int alike = 0, which = 0;
+    for (int i = 0; i < ORL_BLOCKS; i++) {
+        const int k = t->st.b[ORL_ST_ORDER + i];
+        if (k >= 12 || k == 3 || k == 4 || orl_fx_c(&t->st, k)[1] != model || !memcmp(orl_fx_c(&t->st, k), EMPTY, sizeof(EMPTY))) continue;
+        alike++;
+        if (k == b) which = alike;
+    }
+    const char *name = fx_model_name(tone_category(b, model), orl_sub(model));
+    if (alike > 1 && which) snprintf(o, n, "%.20s %u", name, which % 16u);
+    else snprintf(o, n, "%s", name);
+}
+
+static int effect(const orl_state_t *st, uint8_t cat, bool *on, uint8_t *model);
+static void exp_say(const tone_t *t, const orl_state_t *st)
+{
+    stage_exp_t *o = &s_exp_say;
+    memset(o, 0, sizeof(*o));
+    for (int p = 0; p < EXP_PEDALS; p++) {
+        bool wah = false;
+        for (int b = 0; b < ORL_BLOCKS; b++) wah |= tone_category(b, orl_fx_c(&t->st, b)[1]) == FX_FILTER && orl_sub(orl_fx_c(&t->st, b)[1]) == 2;
+        if (!s_exp[p] || (s_exp[p] == EXP_WAH && !wah)) continue;
+        o->rows[p] = 1;
+        strcpy(o->row[p][0].name, s_exp[p] == EXP_WAH ? "Wah" : "Volume");
+        strcpy(o->row[p][0].range, "0-100%");
+    }
+    for (int i = 0; i < EXP_MOVES; i++) {
+        const tone_move_t *m = &s_move[i];
+        if (!m->pedal) continue;
+        const int p = m->pedal - 1, k = o->rows[p]++;
+        if (k >= EXP_ROWS) continue;
+        exp_block(t, m->block, o->row[p][k].block, sizeof(o->row[p][k].block));
+        ctl_name(&t->st, m->block, m->field, o->row[p][k].name, sizeof(o->row[p][k].name));
+        ctl_range(&t->st, m->block, m->field, m->lo, m->hi, o->row[p][k].range, sizeof(o->row[p][k].range));
+    }
+    s_exp_kinds = 0;
+    for (int cat = 1; cat < 16; cat++) {
+        bool on;
+        uint8_t model;
+        if (effect(st, (uint8_t)cat, &on, &model)) s_exp_kinds |= (uint16_t)(1u << cat);
+    }
+}
+
+static void exp_use(const tone_t *t, const orl_state_t *st)      // the sound that plays from here on, and what the song makes of it
 {
     exp_watch();
     memcpy(s_exp, t->exp, sizeof(s_exp));
     memset(s_move, 0, sizeof(s_move));
     for (int i = 0; i < EXP_MOVES; i++) if (move_plays(t, &t->move[i])) s_move[i] = t->move[i];
+    exp_say(t, st);
 }
 
 void stage_pedals(const uint16_t *mv)
@@ -551,7 +606,7 @@ static void play(int part)
     static EXT_RAM_BSS_ATTR orl_state_t st;               // locked, and big for the stack
     const tone_t *t = resolve(s, part, true, &st);
     if (!t) return;
-    exp_use(t);
+    exp_use(t, &st);
     uint64_t key = tone_key(t, &st);
     int slot = win_find(s_slot, key);
     if (slot < 0) slot = win_find_base(s_slot, tone_base(t, &st));       // the rest can be changed live
@@ -588,7 +643,7 @@ static void update_live(void)
     tell_tempo();
     const tone_t *t = resolve(s, s_part, true, &st);
     if (!t) return;
-    exp_use(t);
+    exp_use(t, &st);
     if (tone_base(t, &st) == s_live_base) sync_live(&st);
     else play(s_part);                   // other captures, or the chain itself changed
 }
@@ -948,6 +1003,7 @@ static void jam_sync(const tone_t *t)    // these are the amps that sound
     memcpy(s_jam.exp, b->exp, sizeof(s_jam.exp));
     for (int i = 0; i < EXP_PEDALS; i++) s_exp[i] = b->exp[i].job < EXP_JOBS ? b->exp[i].job : EXP_NOTHING;
     memset(s_move, 0, sizeof(s_move));
+    memset(&s_exp_say, 0, sizeof(s_exp_say));            // Jam mode has its own screen
     exp_watch();
     sync_chain(&st);
     jam_measure();
@@ -2741,6 +2797,33 @@ void stage_view(stage_view_t *v)
         note = buf;
     }
     snprintf(v->note, sizeof(v->note), "%s", note);
+    unlock();
+}
+
+static int exp_box(void)                 // a square that nothing is lost in: the last one, or else another that does nothing
+{
+    static const uint8_t TRY[SONG_BUTTONS] = { 5, 2, 1, 0, 4, 3 };
+    const song_t *s = stage_song();
+    if (!s || s_jam.on || !(s_exp_say.rows[0] || s_exp_say.rows[1])) return -1;
+    btn_t b[SONG_BUTTONS];
+    song_buttons(s, b);
+    for (int i = 0; i < SONG_BUTTONS; i++) {
+        const btn_t k = b[TRY[i]];
+        if (k.type == BTN_NONE || (k.type == BTN_PART && k.arg >= s->parts)) return TRY[i];
+    }
+    for (int i = 0; i < SONG_BUTTONS; i++) {             // an effect that this sound doesn't have
+        const btn_t k = b[TRY[i]];
+        if ((k.type == BTN_TOGGLE || k.type == BTN_HOLD) && !(k.arg < 16 && s_exp_kinds >> k.arg & 1)) return TRY[i];
+    }
+    return -1;
+}
+
+void stage_exp_view(stage_exp_t *o)
+{
+    lock();
+    *o = s_exp_say;
+    o->box = (int8_t)exp_box();
+    for (int i = 0; i < EXP_PEDALS; i++) o->at[i] = (int8_t)s_exp_at[i];
     unlock();
 }
 

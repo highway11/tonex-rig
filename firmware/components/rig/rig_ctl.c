@@ -790,6 +790,16 @@ void ctl_text(const orl_state_t *st, int b, int field, uint8_t v, char *o, size_
         if (what == 3) pan(v, o, n);
         else if (what == 4 && !v) snprintf(o, n, "Off");
         else if (what == 4) db(20 * log10f(v / 127.0f * (unit_of(st, b)[1] & 2 ? 2.0f : 0.6f)), o, n);
+    } else if (orl_is_dyneq(st, b)) {                    // web/dyneq.js: DYN_ROWS
+        switch ((field - TWEAK_OWN) % 8) {
+        case 0: hz(master_band_hz(v), o, n); return;
+        case 1: snprintf(o, n, "%.2f", (double)(0.4f * powf(25, v / 127.0f))); return;
+        case 2: db(master_band_db(v), o, n); return;
+        case 3: db(2 * master_band_db(v), o, n); return;
+        case 4: snprintf(o, n, "%.1f dB", (double)(v * 60 / 127.0f - 60)); return;
+        case 5: fine_ms(0.5f * powf(200, v / 127.0f), o, n); return;
+        case 6: fine_ms(10 * powf(100, v / 127.0f), o, n); return;
+        }
     } else if (field == TWEAK_OWN + 30 || (field - TWEAK_OWN) % 3 == 1) {
         db(master_band_db(v), o, n);
     } else if ((field - TWEAK_OWN) % 3 == 0) {
@@ -797,4 +807,36 @@ void ctl_text(const orl_state_t *st, int b, int field, uint8_t v, char *o, size_
     } else {
         snprintf(o, n, "%.2f", (double)(0.4f * powf(25, v / 127.0f)));
     }
+}
+
+void ctl_name(const orl_state_t *st, int b, int field, char *o, size_t n)
+{
+    static const char *const DYN[] = { "freq", "Q", "gain", "range", "thresh", "attack", "release", "" };
+    static ctl_t c[CTL_MAX];                             // big for the stack
+    const int own = field - TWEAK_OWN, in = field >= TWEAK_OWN && field < TWEAK_OWN + 30 && b < ORL_BLOCKS;
+    snprintf(o, n, "?");
+    if (b < ORL_BLOCKS && field >= TWEAK_OWN && field < TWEAK_OWN + 32 && orl_is_dyneq(st, b)) {
+        snprintf(o, n, "Band %d %s", own / 8 + 1, DYN[own % 8]);
+        return;
+    }
+    const int count = ctl_list(st, b, true, c);
+    for (int i = 0; i < count; i++) {
+        if (c[i].field != field) continue;
+        // An EQ's bands are called by their frequency on their page: "250", "1.0k"
+        if (in && orl_band_eq(st, b) && own % 3) snprintf(o, n, "%s%s%s", c[i].name, strchr(c[i].name, 'k') ? "Hz" : " Hz", own % 3 == 2 ? " Q" : "");
+        else snprintf(o, n, "%s", c[i].name);
+        return;
+    }
+}
+
+void ctl_range(const orl_state_t *st, int b, int field, uint8_t heel, uint8_t toe, char *o, size_t n)
+{
+    char x[24], y[24];
+    const uint8_t low = ctl_low(st, b, field);
+    ctl_text(st, b, field, heel < low ? low : heel, x, sizeof(x));
+    ctl_text(st, b, field, toe < low ? low : toe, y, sizeof(y));
+    const size_t nx = strspn(x, "+-.0123456789"), ny = strspn(y, "+-.0123456789");
+    const bool plain = nx && ny && !strpbrk(x, "+-:") && !strpbrk(y, "+-:");         // numbers without a sign: a dash will do
+    if (strcmp(x, y) == 0) snprintf(o, n, "%s", x);
+    else snprintf(o, n, "%.*s%s%s", nx && ny && strcmp(x + nx, y + ny) == 0 ? (int)nx : (int)strlen(x), x, plain ? "-" : " to ", y);
 }

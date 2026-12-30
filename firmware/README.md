@@ -26,6 +26,9 @@ brings its own back.
     sound editor; or use the **Pedal A** and **Pedal B** buttons above the chain, on a phone the cards at the end of the page.
   - Not on a pedal: switches and lists of choices, a time or speed that follows the tempo, a 4-tap delay's times, a Dynamic EQ's knee.
     With more than two on the move each one gets its steps a little less often, as the pedal takes only so many messages.
+  - From 3.57 the stage screen shows it: each pedal with what it moves, from heel to toe, and a bar for where it is. It takes a
+    square that does nothing: an empty one, the one at the bottom right first, or else a switch for an effect the sound doesn't have. If
+    every square does something it isn't shown; set one to **Nothing** with **Edit** to make room. Grey: that pedal isn't plugged in.
   - A sound that uses this can't be read by a controller version before 3.56: back up before going back. Other sounds can.
 - **Expression pedals, wiring**: each pedal's pot needs 1k to 3.3 V and 1k
   to ground, and 1M from its input to ground: without that, an unplugged pedal sends random positions. Unplugged, the
@@ -254,5 +257,5 @@ those checks fail with the example one.
 - `components/board`: screen, touch, footswitches.
 - `components/rig`: songs, tones, tempo and the slot planner (plain C).
 - `main`: the app. `stage.c` plays songs and loads slots, `store.c` keeps the library, `ui.c` draws,
-  `ui_ctl.c` the bars that set an effect (which ones: `rig_ctl.c`), `ui_jam_chain.c` Jam mode's signal chain, `ui_pages.c` the other pages and the tuner, `foot.c` learns the footswitch order,
+  `ui_ctl.c` the bars that set an effect (which ones: `rig_ctl.c`), `ui_exp.c` the expression pedals' square, `ui_jam_chain.c` Jam mode's signal chain, `ui_pages.c` the other pages and the tuner, `foot.c` learns the footswitch order,
   `net.c` runs the WiFi and `web.c` the page's API. The page itself is `../web/index.html`.

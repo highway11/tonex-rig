@@ -2210,6 +2210,41 @@ console.log(ctx.run(JSON.parse(fs.readFileSync(process.argv[3], 'utf8'))));
     assert (at("32/0/0", 64), at("32/0/0", 127), at("32/0/1", 0), at("32/0/3", 80), at("33/1/0", 0), at("33/1/1", 126)) == ("0.0 dB", "+12.0 dB", "Mute", "5.00 ms", "Off", "Off")
 
 
+def test_pedal_words(lib):
+    """What a pedal moves, as the stage view's square says it: a name and a range for all that can be swept."""
+    ctl_lib(lib)
+    lib.ctl_sweeps.restype = ct.c_bool
+    lib.ctl_name.argtypes = [ct.c_void_p, ct.c_int, ct.c_int, ct.c_char_p, ct.c_size_t]
+    lib.ctl_range.argtypes = [ct.c_void_p, ct.c_int, ct.c_int, U8, U8, ct.c_char_p, ct.c_size_t]
+    st, out = State(), ct.create_string_buffer(40)
+    name = lambda b, f: (lib.ctl_name(ct.byref(st), b, f, out, 20), out.value.decode())[1]
+    span = lambda b, f, lo, hi: (lib.ctl_range(ct.byref(st), b, f, lo, hi, out, 28), out.value.decode())[1]
+    st.b[116] = st.b[117] = 1
+    most = 0
+    for cat in range(1, 16):
+        for sub in range(9 if cat == 9 else 8):
+            if sub < 8 and lib.fx_model_name(cat, sub) in (None, b"?"):
+                continue
+            st.b[18:24] = (U8 * 6)(1, 11 if (cat, sub) == (9, 8) else cat << 3 | sub, 50, 50, 50, 50)
+            fields = [f for f in range(90) if lib.ctl_sweeps(ct.byref(st), 0, f)]
+            names = [name(0, f) for f in fields]
+            assert "?" not in names and len(set(names)) == len(names), (cat, sub, names)
+            for f in fields:
+                for lo, hi in ((0, 127), (127, 0), (40, 90), (64, 64)):
+                    s = span(0, f, lo, hi)
+                    most = max(most, len(s))
+                    assert s and "?" not in s and (lo != hi or (" to " not in s)), (cat, sub, f, s)
+    assert most < 27
+    assert [name(14, f) for f in (82, 83, 86, 88)] == ["Split at", "Level A", "Pan B", "Blend"] and name(3, 1) == "Input"
+    st.b[18:24] = (U8 * 6)(1, 11, 50, 50, 50, 50)                # the Twin Echo
+    assert (name(0, 2), span(0, 2, 25, 108), span(0, 3, 48, 38), span(0, 3, 38, 38)) == ("Fdbk", "20-85%", "38-30%", "30%")
+    assert span(0, 1, 0, 40) == "20-302 ms" and span(0, 1, 0, 127) == "20 ms-2.00 s" and span(0, 9, 40, 80) == "-6.9 to +3.0 dB" and span(0, 11, 0, 60) == "Off to 127 Hz"
+    st.b[18:24] = (U8 * 6)(1, 4 << 3 | 5, 64, 64, 64, 64)        # a graphic EQ
+    assert (name(0, 33), name(0, 33 + 15), name(0, 62)) == ("31 Hz", "1.0kHz", "Level") and span(0, 33, 64, 127) == "0.0 to +12.0 dB"
+    st.b[18:24] = (U8 * 6)(1, 15 << 3, 64, 64, 64, 64)           # a Dynamic EQ
+    assert (name(0, 32 + 8 + 4), span(0, 32 + 8 + 4, 0, 127), span(0, 32 + 3, 0, 64), span(0, 32 + 5, 0, 127)) == ("Band 2 thresh", "-60.0 to 0.0 dB", "-24.0 to 0.0 dB", "0.5-100 ms")
+
+
 def test_sitar(lib):
     """The String Resonator with its chord at Sitar: other knobs, set to the sound that was picked, and a key."""
     ctl_lib(lib)

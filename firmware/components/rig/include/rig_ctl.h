@@ -59,3 +59,7 @@ bool ctl_sweeps(const orl_state_t *st, int block, int field);
 // Setting `i` (field TWEAK_P0 + i) of an effect if an expression pedal can move it, else NULL: a choice can't be swept.
 const char *ctl_exp_name(uint8_t model, int i);
 void ctl_text(const orl_state_t *st, int block, int field, uint8_t value, char *out, size_t max);        // "420 ms"
+// What an expression pedal moves, by itself on a line: the control as "Band 2 gain", and "20-85%" for from heel to toe.
+// Not from two tasks at once
+void ctl_name(const orl_state_t *st, int block, int field, char *out, size_t max);
+void ctl_range(const orl_state_t *st, int block, int field, uint8_t heel, uint8_t toe, char *out, size_t max);
