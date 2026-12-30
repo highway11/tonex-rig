@@ -1,6 +1,6 @@
 # Printed enclosure
 
-## Slim, 10 switches (`rig-slim.scad`, `stl-slim/`)
+## Slim, 10 switches (`rig-slim.scad`, `stl-slim/`, `stl-slim-2/`)
 
 250 x 181.4 mm, 45 mm high at the back and 27 at the front (5 mm more with rubber feet), 11° slope. Ten footswitches: eight
 on the slope, 72 mm apart across and 66 front to back, plus two seldom used ones in front of the ToneX. The layout was built
@@ -32,8 +32,29 @@ and played as a cardboard prototype. **The printed version is checked on the com
 
 ### Print
 
-Fits a bed of 220 x 220 mm. Every part is already turned the way it prints; the four top pieces lie with their visible face down.
-PETG (not metal-filled: the WiFi has to get out), 0.2 mm layers, 4 walls, 40 % infill; 100 % for the two pedal plate halves and the splice.
+The same box comes in two sets of files. Pick the one that fits your printer and print only that one:
+
+- **`stl-slim-2/`, bigger pieces**, for a bed of 256 x 256 mm or more: the top in 2 pieces, the base and the pedal plate in one each.
+- **`stl-slim/`, smaller pieces**, for a bed of 220 x 220 mm: the top in 4 pieces, the base in 2, the pedal plate in 2 with a splice.
+
+Every part is already turned the way it prints; the top pieces lie with their visible face down.
+PETG (not metal-filled: the WiFi has to get out), 0.2 mm layers, 4 walls, 40 % infill; 100 % for the pedal plate and its splice.
+About 640 g for everything.
+
+**Bigger pieces**
+
+| File in `stl-slim-2/` | Size (mm) | Time on a Bambu P1S | Supports |
+|---|---|---|---|
+| `deck` | 250 x 88 | 3 h 10 | only under the ledge in the screen recess, 2.5 mm high |
+| `slope` | 250 x 99 | 4 h | no |
+| `base` | 250 x 181 | 3 h | no |
+| `pedal_plate` | 244 x 177 | 5 h 30 | no |
+| `usb_door`, `trafo_strap` | small | 16 min together | no |
+
+The times are OrcaSlicer's estimates, about 16 hours in all. On a 256 mm bed there are 3 mm left at each end of the 250 mm pieces:
+center them, turn the brim off and clean the bed well. In the slicer they stay clear of the corner a P1S keeps free.
+
+**Smaller pieces**
 
 | File in `stl-slim/` | Size (mm) | Print | Supports |
 |---|---|---|---|
@@ -55,15 +76,15 @@ the printer is: try the boards, the transformers and the pedal jack in them. `te
 |---|---|
 | Base | 13 M3 x 8 countersunk |
 | Pedal plate to the box | 2 M4 x 16 thumb screws, knobs up to 16 mm |
-| Pedal plate's two halves | 8 M3 x 10 countersunk, from above through the splice |
+| Pedal plate's two halves (smaller pieces only) | 8 M3 x 10 countersunk, from above through the splice |
 | Pedals to their plate | 8 self-tapping screws for plastic, M3 x 8, pan head, flat end (the pedals' own are the same but 6 mm, too short), each with an M3 washer, 7 mm across |
-| Joints of the top | 12 M3 x 10 socket head cap screws (hex key), 12 plain M3 nuts |
+| Joints of the top | M3 x 10 socket head cap screws (hex key) and plain M3 nuts: 6 of each for the bigger pieces, 12 for the smaller |
 | Transformer strap | 1 M3 x 8 |
 | Footswitch board (SparkFun SX1509) | 4 M3 x 8, straight into the plastic |
 | Expression pedal board (ADS1115, blue "V280") | 2 M2 x 6, straight into the plastic |
 | XLR sockets | 4 M3 with nuts |
 
-Also: 22 M3 heat-set inserts (4.0 mm holes: 13 base, 1 strap, 8 pedal plate), 2 M4 heat-set inserts, 6 mm long (5.6 mm holes,
+Also: M3 heat-set inserts for 4.0 mm holes (13 base, 1 strap, and 8 more for the pedal plate in smaller pieces), 2 M4 heat-set inserts, 6 mm long (5.6 mm holes,
 right wall), Dual Lock or strong Velcro for the MA400's right end, 2 mm stick-on rubber for under the pedal plate, 10 stick-on rubber
 feet 5 mm high and up to 16 mm wide (6 for the box, 4 for the MA400; if yours are higher, the rubber under the pedal plate must be
 3 mm thinner than the feet), thin
@@ -72,7 +93,8 @@ double-sided tape for the screen, a little foam for the ToneX's top and under th
 ### Order
 
 1. Press in the inserts. Push the nuts into their six-sided pockets.
-2. Bolt the two deck pieces together, then the two slope pieces, then deck to slope, **before** anything else goes in.
+2. Bolt deck to slope **before** anything else goes in. With the smaller pieces, first the two deck pieces together, then the two
+   slope pieces.
    The heads go opposite the nut pockets: on the right in the two left-right joints, and on the deck side in the deck to slope joint,
    except the one at the far right, which goes in from the slope side. Turn them with a
    short L-shaped 2.5 mm hex key: a screwdriver's handle doesn't fit under the top.
@@ -98,7 +120,7 @@ double-sided tape for the screen, a little foam for the ToneX's top and under th
     Then stick 2 mm rubber on the underside **right under each pedal**, so your weight goes straight down to the floor: one strip
     50 x 20 mm just behind the front pair of screws, one 50 x 15 mm just in front of the back pair, and one along the plate's front
     edge. None on the part that goes under the box.
-12. Pedal plate: butt the two halves together and screw the splice over the joint. Slide the plate under the box so the two
+12. Pedal plate: if it is in two halves, butt them together and screw the splice over the joint. Slide the plate under the box so the two
     right-hand feet sit in its holes, tighten the two thumb screws, then plug in the pedal cable. Its plug points to the front and
     the cable passes over the front thumb screw into pedal 1.
 

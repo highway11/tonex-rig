@@ -2,6 +2,7 @@
 // with its own guitar jack through the wall, and a 3.5 mm TRRS jack for the expression pedals.
 //
 // The top prints in 4 pieces (deck and slope, each left and right), every one with its visible face down on the bed.
+// For a printer with a bed of 256 mm or more there are bigger pieces: deck, slope, base and pedal_plate, each in one piece.
 // Everything electric hangs from the top, so the base is only a cover and comes off with no wires on it.
 //
 // x = from the left side, yb = from the BACK edge, z = up from the underside of the base. All sizes in mm.
@@ -9,7 +10,7 @@
 
 // What to show. unit = the whole rig with pedals and MA400; assembly = the box alone; inside = the box from below with its
 // boards and wiring; exploded = the top pieces apart. The rest are the parts to print, each as it lies on the printer.
-part = "unit"; // [unit, assembly, inside, exploded, deck_left, deck_right, slope_left, slope_right, base_left, base_right, usb_door, trafo_strap, pedal_plate_a, pedal_plate_b, pedal_splice, test_left, test_right, test_pedal]
+part = "unit"; // [unit, assembly, inside, exploded, exploded_2, deck, slope, base, pedal_plate, deck_left, deck_right, slope_left, slope_right, base_left, base_right, usb_door, trafo_strap, pedal_plate_a, pedal_plate_b, pedal_splice, test_left, test_right, test_pedal]
 
 /* [Parts, measured unless noted] */
 switch_hole   = 12.5;            // footswitch thread 12 mm
@@ -44,6 +45,7 @@ ties     = [[20, 130], [79, 148], [170, 148]];                                  
 /* [Box] */
 pitch = 72;  edge = 17;  rows = 66;  a = 11;  s0 = 14;  sf = 15;
 Hb = 45;  g0 = 6;  wall = 3;  lid = 4;  base = 3;  r = 6;
+two = part=="deck" || part=="slope" || part=="shell_2" || part=="exploded_2" || part=="pedal_plate";   // no left-right joint
 seam = 135.5;  groove = 1;  fl = 5;  fd = 12;  base_seam = 120;
 
 W   = 2*edge + 3*pitch;
@@ -148,7 +150,8 @@ module shell_solid() {
         box(W-wall-9, W-wall+e, knobs[1][0]-6.5, knobs[1][0]+7, base, Hb);
         intersection() {                       // joint flanges, inside the walls and the top
           difference() { core(lid-e, wall-e); core(lid+fd, wall+fd); }
-          union() { translate([seam-fl, -1, -1]) cube([2*fl, D+2, Hb+2]); box(-1, W+1, kb-fl, kb+fl, -1, Hb+1); }
+          union() { rib = two ? 2.5 : fl;          // without the joint a thinner rib stays, for stiffness
+            translate([seam-rib, -1, -1]) cube([2*rib, D+2, Hb+2]); box(-1, W+1, kb-fl, kb+fl, -1, Hb+1); }
         }
       }
       keepout();
@@ -196,7 +199,7 @@ module nut(d=6.7, h=3) rotate(30) cylinder(d=d, h=h, $fn=6);
 
 module shell() difference() {
   union() { shell_solid(); board_mounts(); }
-  groove();
+  if (!two) groove();
   names();
   for (x=sx, s=[s0, s0+rows]) on_slope(x, s, -lid-1) cylinder(d=switch_hole, h=lid+2);
   for (n=new_sw) at(n[0], n[1], zl-1) cylinder(d=switch_hole, h=lid+2);
@@ -223,7 +226,7 @@ module shell() difference() {
   at(W-1.5, trrs[0], trrs[1]) rotate([0,90,0]) cylinder(d=14, h=3);
   for (k=knobs) at(W-9, k[0], k[1]) rotate([0,90,0]) cylinder(d=m4_insert, h=10);
   // joint bolts, M3 x 10 socket cap: left-right heads on the right; bend heads as listed; nuts in pockets opposite
-  for (q=lr_bolts) {
+  if (!two) for (q=lr_bolts) {
     at(seam-fl-1, q[0], q[1]) rotate([0,90,0]) cylinder(d=3.4, h=2*fl+2);
     at(seam-fl-.5, q[0], q[1]) rotate([0,90,0]) nut();
   }
@@ -293,7 +296,7 @@ module pedal_plate() {                         // underside 2 mm above the floor
     for (f=feet) if (f[0] > 200) at(f[0], f[1], -9) cylinder(d=18.5, h=20);
     for (k=knobs) at(W-1, k[0], k[1]) rotate([0,90,0]) cylinder(d=4.6, h=20);
     box(p1+ped[0]+.5, p2-.5, -9, 300, deck2, 30);                                  // flat for the splice
-    for (q=splice_screws) at(q[0], q[1], -9) cylinder(d=insert_hole, h=20);
+    if (!two) for (q=splice_screws) at(q[0], q[1], -9) cylinder(d=insert_hole, h=20);
     for (x=[p1, p2]) pedal_holes(x);
   }
 }
@@ -302,6 +305,7 @@ module pedal_splice() difference() {           // joins the halves; 8 x M3 x 10 
   rbox(p1+ped[0]+1, p2-1, ped_yb-6, D-.5, deck2, deck2+splice, 3);
   for (q=splice_screws) at(q[0], q[1], deck2-1) { cylinder(d=3.4, h=20); translate([0,0,1+splice-1.8]) cylinder(d1=3.4, d2=6.6, h=1.8+e); }
 }
+module pedal_whole() { pedal_plate(); rbox(p1+ped[0]+1, p2-1, ped_yb-6, D-.5, deck2-e, deck2+splice, 3); }   // as thick there as with the splice
 module pedal_half(first) intersection() { pedal_plate(); box(first ? 0 : pj+.1, first ? pj-.1 : 999, -9, 300, -9, 90); }
 
 // the pieces, and how each lies on the printer's bed
@@ -310,10 +314,14 @@ module piece(left, deck) intersection() {
   shell();
   box(left ? -1 : seam, left ? seam : W+1, deck ? -1 : cut, deck ? cut : D+1, -1, Hb+1);
 }
+module half(deck) intersection() { shell(); box(-1, W+1, deck ? -1 : cut, deck ? cut : D+1, -1, Hb+1); }
 module deck_bed()  translate([0, D, Hb]) rotate([180,0,0]) children();
 module slope_bed() translate([0, 0, Hb*cos(a) - (D-kb)*sin(a)]) rotate([180-a,0,0]) children();
 module bhalf(l) intersection() { base_plate(); translate([l ? -1 : base_seam, -1, -1]) cube([l ? base_seam+1 : W, D+2, 30]); }
 
+if (part=="deck")        deck_bed() half(true);
+if (part=="slope")       slope_bed() half(false);
+if (part=="pedal_plate") translate([-203, 0, 3]) pedal_whole();
 if (part=="deck_left")   deck_bed() piece(true, true);
 if (part=="deck_right")  translate([-seam,0,0]) deck_bed() piece(false, true);
 if (part=="slope_left")  slope_bed() piece(true, false);
@@ -327,7 +335,7 @@ if (part=="pedal_plate_b") translate([-pj, 0, 3]) pedal_half(false);
 if (part=="pedal_splice")  translate([-p1-ped[0], 0, -deck2]) pedal_splice();
 if (part=="pedals_plate")  { pedal_half(true); pedal_half(false); }
 if (part=="splice_in_place") pedal_splice();
-if (part=="shell")       shell();
+if (part=="shell" || part=="shell_2") shell();
 if (part=="base")        base_plate();
 // small test prints: the transformers and the switch board, and the pedal board with the pedal jack's piece of wall
 if (part=="test_left")  slope_bed() intersection() { shell(); box(28, 122, 113, 153, base, Hb); }
@@ -338,6 +346,11 @@ if (part=="test_pedal") translate([-p1, ped_yb+ped[1]-D, 0]) difference() { rbox
 module strap_in_place() hang([(trafo_x[0]+trafo_x[1])/2, trafo_yb], trafo[2]+3.2) trafo_strap();
 module assembly() { color("#46525d") shell(); color("#8a949c") base_plate(); color("#c4521f") strap_in_place(); }
 if (part=="assembly") assembly();
+if (part=="exploded_2") {
+  color("#4f6475") translate([0, 22, 30]) half(true);
+  color("#6f8aa0") translate([0, -16, 18]) half(false);
+  color("#c9c2b4") translate([0, 0, -26]) base_plate();
+}
 if (part=="exploded") {
   color("#4f6475") translate([-14, 22, 30]) piece(true, true);
   color("#6f8aa0") translate([ 14, 22, 30]) piece(false, true);
