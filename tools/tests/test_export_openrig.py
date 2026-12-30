@@ -76,7 +76,7 @@ def made(tmp_path_factory):
     d = tmp_path_factory.mktemp("export")
     lib = ex.load_rig(d)
     amp1, amp2 = (bytes(4), "Plexi Crunch", weights(1)), (bytes(4), "Second Amp", weights(2))
-    tones = [(1, "Two Amps", bytes(lib_tidy(rich_state())), [amp1, amp2, None, None], 1100),
+    tones = [(1, "Two Amps", bytes(lib_tidy(rich_state())), [amp1, amp2, None, None], 1100, [(1, 7, 78, 3, 0, 100), (2, 14, 0, 88, 0, 127)]),
              (2, "Plain", bytes(base_state(275)), [amp1, None, None, None], 0)]
     songs = {"v": 1, "roles": [2, 2, 1, 2], "songs": [
         {"id": 1, "name": "First Song", "bpm": 96, "delay": 0, "parts": [

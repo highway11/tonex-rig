@@ -849,13 +849,14 @@ static void load_presets(const char *path)
 static int s_solo;                       // what the page's audition sends with each change
 static double s_bpm = -1;                // the sound's own tempo as the page sends it; -1 = a page that doesn't know of it
 static int s_exp_a = -1;                 // what pedal A moves in it, likewise
+static bool s_mv;                        // the sound's moves (tone_t.move) go along: a page from before 3.56 doesn't send any
 static bool s_own;                       // opened by itself, not from a song part
 static bool s_at_tapped;                 // and it was tapped in
 static uint16_t s_at;                    // the tempo it should be heard at; 0 = the song's
 
 static esp_err_t edit_send(int id, const tone_t *t, bool hear)
 {
-    static char js[2 * ORL_STATE_FULL + 600];
+    static char js[2 * ORL_STATE_FULL + 1200];
     int n = sprintf(js, "{\"id\":%d,\"hear\":%s,\"solo\":%d,\"st\":\"", id, hear ? "true" : "false", s_solo);
     for (int i = 0; i < ORL_STATE_FULL; i++) n += sprintf(js + n, "%02x", t->st.b[i]);
     n += sprintf(js + n, "\",\"a\":[");
@@ -867,6 +868,14 @@ static esp_err_t edit_send(int id, const tone_t *t, bool hear)
     n += sprintf(js + n, "]%s", s_own ? ",\"own\":true" : "");
     if (s_bpm >= 0) n += sprintf(js + n, ",\"bpm\":%g", s_bpm);
     if (s_exp_a >= 0) n += sprintf(js + n, ",\"exp\":[%d,0]", s_exp_a);
+    if (s_mv) {
+        n += sprintf(js + n, ",\"mv\":[");
+        for (int i = 0, k = 0; i < EXP_MOVES; i++) {
+            const tone_move_t *m = &t->move[i];
+            if (m->pedal) n += sprintf(js + n, "%s[%d,%d,%d,%d,%d,%d]", k++ ? "," : "", m->pedal, m->block, m->model, m->field, m->lo, m->hi);
+        }
+        n += sprintf(js + n, "]");
+    }
     sprintf(js + n, "}");
     return stage_edit_set(js);
 }
@@ -916,11 +925,11 @@ static void set_eq(orl_state_t *st, int b, int sub, int seed, const uint8_t *cut
 
 // An EQ for each amp and one after the mixer, each with its own bands and cuts: 1.3.81 plays them all, with
 // the master EQ beside them. Before, there is one set of bands per preset and the master EQ steps aside.
-static long file_size(const tone_t *t)   // of its file, in the oldest of the four forms that loses nothing (store.c)
+static long file_size(const tone_t *t)   // of its file, in the oldest of the five forms that loses nothing (store.c)
 {
     int used = ORL_STATE_FULL;
     while (!t->st.b[used - 1]) used--;
-    return used > ORL_ST_DYNEQ ? 1352 : used > ORL_ST_FXX ? 968 : used > ORL_STATE_LEN || t->exp[0] || t->exp[1] || t->amp ? 896 : 472;
+    return tone_moves_any(t->move) ? 1448 : used > ORL_ST_DYNEQ ? 1352 : used > ORL_ST_FXX ? 968 : used > ORL_STATE_LEN || t->exp[0] || t->exp[1] || t->amp ? 896 : 472;
 }
 
 static void own_eqs(void)
@@ -1629,6 +1638,134 @@ static void pedals_in_a_sound(void)
     check_sound("after the pedals");
 }
 
+static void both_at(int mv, int ms) { stage_pedals((const uint16_t[]){ (uint16_t)mv, (uint16_t)mv }); run(ms); }
+static void moves_in_a_sound(void)       // any slider of any block, several on one pedal
+{
+    printf("== several controls on an expression pedal\n");
+    enum { TAPS4 = 9 << 3 | 6, HALL = 10 << 3 | 5, PARAM = FX_EQ << 3 | 6, DYN = FX_EXT << 3 };
+    stage_goto(0, 4); run(3000);
+    press(3); run(1500);
+    const song_t *s = stage_song();
+    const tone_t *lt = lib_tone(s->part[0].tone);
+    if (!lt) lt = lib_tone(lib.role[s->part[0].role]);
+    tone_t t = *lt, back;
+    const tone_t old = t;
+    uint16_t id;
+    char path[40], *js;
+    sprintf(path, "lib/t%03u", t.id);
+    static const struct { uint8_t b, model; } FX[] = { { 5, TAPS4 }, { 6, HALL }, { 7, FX_BOOST << 3 | 0 } };
+    for (int i = 0; i < 3; i++) orl_fx(&t.st, FX[i].b)[0] = 1, orl_fx(&t.st, FX[i].b)[1] = FX[i].model, memset(orl_fx(&t.st, FX[i].b) + 2, 50, 4);
+    if (s_fw73) orl_fx(&t.st, 7)[1] = DYN;
+    set_eq(&t.st, 8, 6, 60, s_fw68 ? (uint8_t[]){ 10, 120, 1 } : NULL);
+    t.st.b[ORL_ST_SPLIT] = 1;
+    for (int b = 0; b < ORL_BLOCKS; b++) t.st.b[ORL_ST_LANES + b] = b == 3 ? 1 : b == 4 ? 2 : b < 3 ? 0 : 3;
+    orl_eq_tidy(&t.st);
+
+    // Two on one pedal, one of them the other way round
+    s_mv = true;
+    t.move[0] = (tone_move_t){ 1, 5, TAPS4, TWEAK_P0 + 2, 0, 100 };
+    t.move[5] = (tone_move_t){ 1, 6, HALL, TWEAK_P0 + 2, 110, 20 };
+    both_at(270, 20);
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "two moves"); run(1500);
+    CHECK(s_ped_watch & PEDALS_STAGE, "the pedals are read");
+    CHECK(orl_fx(&s_live, 5)[4] == 0 && orl_fx(&s_live, 6)[4] == 110, "start where the pedal is: %d %d", orl_fx(&s_live, 5)[4], orl_fx(&s_live, 6)[4]);
+    int last = 0, late = 110, sel = s_selects;
+    for (int mv = 270; mv <= 2990; mv += 10) {
+        const int msgs = s_param_msgs;
+        both_at(mv, 10);
+        const int a = orl_fx(&s_live, 5)[4], b = orl_fx(&s_live, 6)[4];
+        CHECK(a >= last && a - last <= 2 && b <= late && late - b <= 2, "smooth: %d after %d, %d after %d", a, last, b, late);
+        CHECK(s_param_msgs - msgs <= 2, "%d messages for a reading", s_param_msgs - msgs);
+        last = a, late = b;
+    }
+    CHECK(last == 100 && late == 20 && s_selects == sel, "the whole way: %d %d", last, late);
+
+    // Everything there is, as far as this pedal can
+    int n = 0;
+    memset(t.move, 0, sizeof(t.move));
+#define MOVE(...) t.move[n++] = (tone_move_t){ __VA_ARGS__ }
+    MOVE(1, 5, TAPS4, TWEAK_P0 + 2, 0, 100);
+    MOVE(1, 5, TAPS4, TWEAK_OWN + 11, 20, 120);                  // the second tap's level
+    MOVE(1, 5, TAPS4, TWEAK_LOW, 0, 60);
+    MOVE(1, 6, HALL, TWEAK_P0 + 2, 110, 20);
+    MOVE(2, TWEAK_MIX, 0, TWEAK_BLEND, 20, 110);
+    MOVE(2, 3, t.st.b[ORL_ST_FX + 3 * 6 + 1], TWEAK_P0, 30, 90);  // an amp's input
+    if (s_fw141) MOVE(1, 6, HALL, TWEAK_EXT, 0, 90);
+    if (s_fw141) MOVE(1, 6, HALL, TWEAK_VOL, 0, 64);
+    if (s_fw68) MOVE(2, 8, PARAM, TWEAK_CUT_LOW, 0, 50);
+    if (s_fw81) MOVE(1, 8, PARAM, TWEAK_OWN + 4, 30, 100);
+    if (s_fw73) MOVE(2, 7, DYN, TWEAK_OWN + 2, 40, 90);
+#undef MOVE
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "%d moves", n); run(1500);
+    for (int k = 0; k < 4; k++) {
+        const int at[] = { 127, 0, 64, 127 }, from = k ? at[k - 1] : 127, mv = 300 + at[k] * 2600 / 127;
+        for (int i = 1; i <= 40; i++) both_at(300 + (from + (at[k] - from) * i / 40) * 2600 / 127, 10);
+        for (int i = 0; i < 30; i++) both_at(mv, 10);            // the foot is still: the rest gets there
+        const int where = exp_position(mv, -1);
+        tone_t x = t;
+        for (int i = 0; i < n; i++) {
+            const tone_move_t *m = &t.move[i];
+            const uint8_t v = exp_between(m->lo, m->hi, where), low = ctl_low(&t.st, m->block, m->field);
+            CHECK(ctl_sweeps(&t.st, m->block, m->field) && ctl_set(&x.st, m->block, m->field, v < low ? low : v), "move %d", i);
+        }
+        char at_text[40];
+        sprintf(at_text, "%d controls, the pedals at %d", n, where);
+        check_edit(at_text, &x);
+    }
+    CHECK(s_selects == sel, "never loaded again");
+    for (int i = 0; i < 6; i++) stage_pedals((const uint16_t[]){ 2900, 0 }), run(10);
+    CHECK(s_live.b[ORL_ST_SPLIT + 8] == t.st.b[ORL_ST_SPLIT + 8] && orl_fx(&s_live, 5)[4] == 100, "B unplugged: its own; A's stays");
+    stage_pedals(NULL); run(100);
+    check_edit("both unplugged", &t);
+    both_at(2900, 400);
+    t.move[3] = (tone_move_t){ 0 };
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "one less"); run(200);
+    CHECK(orl_fx(&s_live, 6)[4] == 50 && orl_fx(&s_live, 5)[4] == 100, "taken off: its own again: %d", orl_fx(&s_live, 6)[4]);
+
+    // The volume and a move on what it turns: one on top of the other
+    const tone_t before = t;
+    memset(t.move, 0, sizeof(t.move));
+    t.st.b[ORL_ST_FX + 5 * 6 + 1] = FX_DRIVE << 3, t.st.b[ORL_ST_SPLIT] = 0;
+    t.move[0] = (tone_move_t){ 2, 3, t.st.b[ORL_ST_FX + 3 * 6 + 1], TWEAK_P0 + 1, 40, 100 };
+    t.move[1] = (tone_move_t){ 1, 5, TAPS4, TWEAK_P0 + 2, 0, 100 };       // that effect has gone: nothing
+    s_exp_a = EXP_VOLUME_LINEAR;
+    CHECK(edit_send(t.id, &t, true) == ESP_OK, "volume and output"); run(1500);
+    both_at(2900, 100);
+    CHECK(orl_fx(&s_live, 3)[3] == 100 && orl_fx(&s_live, 5)[4] == 50, "toe: %d %d", orl_fx(&s_live, 3)[3], orl_fx(&s_live, 5)[4]);
+    stage_pedals((const uint16_t[]){ 1600, 2900 }); run(100);
+    CHECK(orl_fx(&s_live, 3)[3] == 50, "half the volume of it: %d", orl_fx(&s_live, 3)[3]);
+    s_exp_a = 0;
+    t = before;
+
+    // On disk, in the page, and in the song
+    CHECK(edit_send(t.id, &t, true) == ESP_OK && stage_edit_keep(NULL, &id) == ESP_OK, "saved"); run(5000);
+    struct stat f;
+    CHECK(store_read_tone(path, &back) && back.move[0].pedal == 1 && back.move[4].field == TWEAK_P0 && !memcmp(back.move, lib_tone(t.id)->move, sizeof(back.move)), "on disk: %d %d", back.move[0].pedal, back.move[4].field);
+    CHECK(stat(path, &f) == 0 && f.st_size == file_size(&back) && f.st_size == 1448, "%ld bytes", (long)f.st_size);
+    js = stage_edit_get(t.id);
+    CHECK(js && strstr(js, "\"mv\":[[1,5,78,3,0,100],[1,5,78,43,20,120],"), "the page gets them");
+    free(js);
+    stage_edit_end(); run(300);
+    press(4); run(800);
+    check_sound("a part whose sound has none");
+    both_at(2900, 50);
+    press(3); run(1000);
+    CHECK(orl_fx(&s_live, 5)[4] == 100, "and back: where the pedal is: %d", orl_fx(&s_live, 5)[4]);
+    stage_pedals(NULL); run(100);
+    if (s_fw81) check_sound("without pedals");                   // else its own EQ leaves the master EQ no room
+    s_mv = false;                                                // a page from before 3.56 leaves them alone
+    CHECK(edit_send(t.id, &t, true) == ESP_OK && stage_edit_keep(NULL, &id) == ESP_OK, "saved by an older page"); run(5000);
+    CHECK(store_read_tone(path, &back) && back.move[0].pedal == 1, "still there");
+    s_mv = true;
+    t = old;
+    CHECK(edit_send(t.id, &t, true) == ESP_OK && stage_edit_keep(NULL, &id) == ESP_OK, "as it was"); run(5000);
+    CHECK(store_read_tone(path, &back) && !tone_moves_any(back.move) && stat(path, &f) == 0 && f.st_size == file_size(&old), "an older version can read it again: %ld", (long)f.st_size);
+    s_mv = false, s_exp_a = -1;
+    stage_edit_end(); run(1500);
+    CHECK(!(s_ped_watch & PEDALS_STAGE), "nobody needs them any more");
+    check_sound("after the moves");
+}
+
 static int at_order(int b) { for (int i = 0; i < 14; i++) if (s_live.b[ORL_ST_ORDER + i] == b) return i; return -1; }
 static const fav_t *jam_fav(const char *name) { for (int i = 0; i < lib.favs; i++) if (!strcmp(lib.fav[i].name, name)) return &lib.fav[i]; return NULL; }
 static int jam_block(const char *name)   // where the pedal has this favourite, -1 = nowhere
@@ -1844,7 +1981,7 @@ static uint16_t save_jam(const char *name)               // the Save button; the
     return t->id;
 }
 
-static void in_a_song(uint16_t id, const orl_state_t *was, const uint8_t *v16, const char *where)    // plays it in a song's part
+static void in_a_song(uint16_t id, const orl_state_t *was, const uint8_t *v16, int mv, const char *where)    // plays it in a song's part
 {
     static song_t old;
     stage_jam(-1); run(1500);
@@ -1859,7 +1996,9 @@ static void in_a_song(uint16_t id, const orl_state_t *was, const uint8_t *v16, c
     stage_tempo(0);
     stage_edited(); run(3000);
     check_sound(where);
-    same_playing(where, was, v16);
+    stage_pedals((const uint16_t[]){ (uint16_t)mv, (uint16_t)mv }); run(400);
+    same_playing(where, was, v16);                               // with the pedals where they were in the jam
+    for (int i = 0; i < 8; i++) stage_pedals(NULL);
     stage_lock();
     *(song_t *)stage_song() = old;
     stage_unlock();
@@ -1907,9 +2046,12 @@ static void jam_saved(void)              // all that plays, saved as a sound for
         if (fx[1] == 73) CHECK(t->st.b[ORL_ST_TEMPO_DIV + b] == 1, "the delay keeps its note value");
         off += !fx[0] && orl_category(b, fx[1]) > 1 && orl_category(b, fx[1]) != FX_EQ;
     }
-    CHECK(cloud >= 0 && orl_fx_c(&t->st, cloud)[3] == (size ^ 9) && orl_fx_c(&t->st, cloud)[4] == mix, "with the change, and the mix where the pedal is");
+    CHECK(cloud >= 0 && orl_fx_c(&t->st, cloud)[3] == (size ^ 9) && orl_fx_c(&t->st, cloud)[4] == f.p[2], "with the change, and its own mix: %d", orl_fx_c(&t->st, cloud)[4]);
+    const tone_move_t *mv = t->move;                             // what the board's pedals had, the sound's have now
+    CHECK(mv[0].pedal == 1 && mv[0].block == cloud && mv[0].model == (10 << 3 | 6) && mv[0].field == TWEAK_P0 + 2, "pedal A has the mix: %d %d %d", mv[0].pedal, mv[0].block, mv[0].field);
+    CHECK(mv[1].pedal == 2 && mv[1].block == TWEAK_MIX && mv[1].field == TWEAK_BLEND && !mv[2].pedal, "and B the blend: %d %d %d", mv[1].pedal, mv[1].block, mv[1].field);
     CHECK(chorus == 1 && off >= 2, "those that are off are in it, off: %d", off);
-    CHECK(!t->exp[0] && !t->exp[1] && t->bpm_x10 == v.bpm_x10, "no pedal, and the tempo: %d", t->bpm_x10);
+    CHECK(!t->exp[0] && !t->exp[1] && t->bpm_x10 == v.bpm_x10, "no volume or wah, and the tempo: %d", t->bpm_x10);
     CHECK(stage_fav_changed(f.id) && jam_fav("Cloud")->p[1] == size, "the favorite's change still waits");
     tap_on(LV_SYMBOL_SAVE " Save"); run(60);
     lv_obj_t *p = ui_open();
@@ -1923,7 +2065,7 @@ static void jam_saved(void)              // all that plays, saved as a sound for
     for (int i = 0; i < 8; i++) stage_pedals(NULL);
     stage_fav_undo(f.id);
     stage_jam_amps_undo(); run(300);
-    in_a_song(one, &was, v16, "the jam in a song");
+    in_a_song(one, &was, v16, 1600, "the jam in a song");
     CHECK(stage_tone_rename(one, v.amp) == ESP_OK, "named as the amps");
     stage_jam_view(&v);
     stage_jam_sound_name(name);
@@ -1941,14 +2083,14 @@ static void jam_saved(void)              // all that plays, saved as a sound for
     stage_jam_view(&v);
     const uint16_t two = save_jam("Jam two");
     t = lib_tone(two);
-    CHECK(t->exp[0] == EXP_VOLUME && !t->exp[1] && orl_fx_c(&t->st, 3)[2] == 100 && t->bpm_x10 == v.bpm_x10, "a volume pedal, the input where it was, the tempo: %d %d %d", t->exp[0], orl_fx_c(&t->st, 3)[2], t->bpm_x10);
+    CHECK(t->exp[0] == EXP_VOLUME && !t->exp[1] && t->move[0].pedal == 2 && t->move[0].block == 3 && t->move[0].field == TWEAK_P0 && t->move[0].hi == 100 && t->bpm_x10 == v.bpm_x10, "a volume pedal, one on the input, the tempo: %d %d %d", t->exp[0], orl_fx_c(&t->st, 3)[2], t->bpm_x10);
     stage_pedals((const uint16_t[]){ 270, 270 }); run(300);
     // saved with the volume down: the sound has it all
     const uint16_t three = save_jam("Jam three");
     CHECK(!memcmp(lib_tone(three)->st.b + ORL_ST_SPLIT, lib_tone(two)->st.b + ORL_ST_SPLIT, 5) && orl_fx_c(&lib_tone(three)->st, 3)[3] == orl_fx_c(&lib_tone(two)->st, 3)[3], "not silent for ever");
     for (int i = 0; i < 8; i++) stage_pedals(NULL);
     run(300);
-    in_a_song(two, &was, v16, "the other jam in a song");
+    in_a_song(two, &was, v16, 2990, "the other jam in a song");
     tap_on("Tiles"); run(100);
     CHECK(stage_tone_delete(one) == ESP_OK && stage_tone_delete(two) == ESP_OK && stage_tone_delete(three) == ESP_OK && lib.tones == tones, "deleted");
     for (int i = 0; i < 8; i++) if (jam_on(i)) jam_tap(i);
@@ -2603,9 +2745,9 @@ static void edit_sounds(void)
         for (int b = 0; b < ORL_EQ_BLOCKS; b++) eq += (band_eq(&now, b) && memcmp(orl_eq_bands(&was, b), orl_eq_bands(&now, b), 32)) || (cuts && b == 5);
     }
     CHECK(edit_send(id, &t, true) == ESP_OK && s_selects == sel, "the whole preset's settings change while it plays");
-    CHECK(s_live_msgs == msgs + 3 + eq, "one message each, two for the taps (%d)", s_live_msgs - msgs);
+    CHECK(s_live_msgs == msgs + 2 + eq, "one message each (%d)", s_live_msgs - msgs);
     check_edit("the whole preset's settings", &t);
-    CHECK(edit_send(id, &t, true) == ESP_OK && s_live_msgs == msgs + 3 + eq, "nothing again when nothing changed");
+    CHECK(edit_send(id, &t, true) == ESP_OK && s_live_msgs == msgs + 2 + eq, "nothing again when nothing changed");
     run(2500);
     CHECK(s_selects == sel, "still the same");
     tone_knobs_out(&t.st);
@@ -3038,6 +3180,7 @@ int main(int argc, char **argv)
         own_dyneqs();
         own_tempos();
         pedals_in_a_sound();
+        moves_in_a_sound();
         new_effects();
         wideners();
         return finish();

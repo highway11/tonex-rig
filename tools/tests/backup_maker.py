@@ -7,7 +7,7 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-TONE_V1, TONE_V3, TONE_V4 = 0x31544C52, 0x33544C52, 0x34544C52
+TONE_V1, TONE_V3, TONE_V4, TONE_V5 = 0x31544C52, 0x33544C52, 0x34544C52, 0x35544C52
 
 
 def fnv(*parts):                                          # store_asset_hash
@@ -36,8 +36,9 @@ def example_tones(path=ROOT / "library/example/starter.bin"):
     return out
 
 
-def tone_file(tid, name, st, assets, bpm=0):
-    """t<id>: RLT1 for 275 bytes of state, RLT3 for 767, RLT4 for 1151 (store.c tone_v1_t, tone_v3_t, tone_t)."""
+def tone_file(tid, name, st, assets, bpm=0, moves=()):
+    """t<id>: RLT1 for 275 bytes of state, RLT3 for 767, RLT4 for 1151 (store.c tone_v1_t, tone_v3_t, tone_t),
+    RLT5 with moves for the expression pedals (tone_move_t, 1151 only)."""
     keep = len(st)
     body = bytearray(struct.pack("<H", tid) + name.encode()[:24].ljust(24, b"\0") + bytes(st))
     body += struct.pack("<H", bpm)
@@ -51,12 +52,14 @@ def tone_file(tid, name, st, assets, bpm=0):
         h = fnv(scale, data)
         body += struct.pack("<?xH4s24sQ", True, len(data), scale, aname.encode()[:24].ljust(24, b"\0"), h)
         files[f"a{h:016x}"] = data
-    files[f"t{tid:03d}"] = checked({275: TONE_V1, 767: TONE_V3, 1151: TONE_V4}[keep], bytes(body))
+    if moves:
+        body += b"".join(map(bytes, moves)).ljust(16 * 6, b"\0")
+    files[f"t{tid:03d}"] = checked(TONE_V5 if moves else {275: TONE_V1, 767: TONE_V3, 1151: TONE_V4}[keep], bytes(body))
     return files
 
 
 def backup(path, songs, tones):
-    """tones: [(id, name, state, assets, bpm)]."""
+    """tones: [(id, name, state, assets, bpm, moves)], the last two optional."""
     files = {"songs.json": json.dumps(songs).encode()}
     for t in tones:
         files.update(tone_file(*t))

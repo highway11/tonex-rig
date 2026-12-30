@@ -23,7 +23,8 @@ static const char *TAG = "store";
 #define ROOT       "/lib"
 #endif
 #define SONGS_FILE ROOT "/songs.json"
-#define TONE_MAGIC 0x34544C52u                   // "RLT4": bump when tone_t changes
+#define TONE_MAGIC 0x35544C52u                   // "RLT5": bump when tone_t changes
+#define TONE_V4    0x34544C52u                   // "RLT4": 3.49 to 3.55, and still any sound without tone_move_t's. The start of a tone_t
 #define TONE_V3    0x33544C52u                   // "RLT3": 3.20 to 3.48, and still any sound without a Dynamic EQ's own bands
 #define TONE_V2    0x32544C52u                   // "RLT2": 3.17 to 3.19, and still any sound with nothing 1.4.0 added
 #define TONE_V1    0x31544C52u                   // "RLT1": before 3.17, and still any sound whose EQs have nothing of their own
@@ -210,7 +211,7 @@ typedef struct {
 typedef union { tone_v1_t v1; tone_v2_t v2; tone_v3_t v3; } tone_old_t;      // too big for the stack
 // The tempo and the pedals sit in what was padding: the files are as long as before 3.19, and older versions read them
 // too (an amp preset is an ordinary sound to those before 3.39). The oldest form has room for the tempo only.
-_Static_assert(offsetof(tone_v1_t, asset) == 304 && offsetof(tone_v2_t, asset) == 728 && offsetof(tone_v3_t, asset) == 800 && offsetof(tone_t, asset) == 1184,
+_Static_assert(offsetof(tone_v1_t, asset) == 304 && offsetof(tone_v2_t, asset) == 728 && offsetof(tone_v3_t, asset) == 800 && offsetof(tone_t, asset) == 1184 && offsetof(tone_t, move) == 1344 && sizeof(tone_t) == 1440,
                "the sound files' layout");
 
 static bool only(const tone_t *t, int len)               // nothing in the state after `len`
@@ -236,7 +237,8 @@ esp_err_t store_write_tone(const tone_t *t, uint8_t *const data[ORL_KINDS])
     }
     snprintf(path, sizeof(path), ROOT "/t%03u", t->id);
     // In the oldest form that loses nothing, so older versions of the controller can read it too.
-    if (!only(t, ORL_ST_DYNEQ)) return write_checked(path, TONE_MAGIC, t, sizeof(*t));
+    if (tone_moves_any(t->move)) return write_checked(path, TONE_MAGIC, t, sizeof(*t));
+    if (!only(t, ORL_ST_DYNEQ)) return write_checked(path, TONE_V4, t, offsetof(tone_t, move));
     tone_old_t *o = heap_caps_malloc(sizeof(*o), MALLOC_CAP_SPIRAM);
     if (!o) return ESP_ERR_NO_MEM;
     esp_err_t err;
@@ -284,9 +286,12 @@ bool store_read_tone(const char *path, tone_t *t)
     struct stat st;
     if (stat(path, &st) != 0 || st.st_size <= (long)sizeof(head_t)) return false;
     const size_t size = (size_t)st.st_size - sizeof(head_t);
-    if (size == sizeof(*t) ? !read_checked(path, TONE_MAGIC, t, sizeof(*t)) : !read_old(path, size, t)) return false;
+    memset(t->move, 0, sizeof(t->move));
+    if (size == sizeof(*t) ? !read_checked(path, TONE_MAGIC, t, sizeof(*t))
+        : size == offsetof(tone_t, move) ? !read_checked(path, TONE_V4, t, size) : !read_old(path, size, t)) return false;
     if (!TONE_BPM_OK(t->bpm_x10)) t->bpm_x10 = 0;
     for (int i = 0; i < EXP_PEDALS; i++) if (t->exp[i] >= EXP_JOBS) t->exp[i] = EXP_NOTHING;
+    for (int i = 0; i < EXP_MOVES; i++) if (!tone_move_ok(&t->move[i])) memset(&t->move[i], 0, sizeof(t->move[i]));
     t->amp = t->amp == 1;
     tone_knobs_in(&t->st);
     orl_lib_layout(&t->st);                      // saved before 3.7

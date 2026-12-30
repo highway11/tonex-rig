@@ -95,8 +95,8 @@ The songs and sounds shown are examples.
   for more effects at once. The controller sets it again each time the pedal connects.
 - Tuner (hold NEXT), which is also the standby: the pedal is muted and hardly works, and the screen goes dark after
   5 minutes without a string. Any footswitch or a touch brings back the screen and your sound.
-- Up to two expression pedals (optional, on an ADS1115 board): each sound says what they move, its volume or a CryBaby
-  Wah. The volume comes after the amps, so delays and reverbs ring on. A test page shows what the pedals send.
+- Up to two expression pedals (optional, on an ADS1115 board): each sound says what they move: its volume, a CryBaby
+  Wah, and any slider of any effect or amp, several with one sweep, each with its own heel and toe settings. The volume comes after the amps, so delays and reverbs ring on. A test page shows what the pedals send.
 
 **Web page** (the controller's own WiFi, or your home network at `http://tonex.local`)
 - Edit songs, parts, footswitches and setlists.

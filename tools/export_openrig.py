@@ -41,7 +41,8 @@ NAM_WEIGHTS = 1871
 MIC = ["mic1_type", "mic1_pos", "mic1_angle", "mic1_dist", "mic2_type", "mic2_pos", "mic2_angle", "mic2_dist", "mic_blend",
        "mic2_phase", "room_mix", "flags"]
 # Files of the controller (firmware/main/store.c)
-TONE_MAGIC = {0x31544C52: 275, 0x32544C52: 695, 0x33544C52: 767, 0x34544C52: 1151}      # "RLT1" to "RLT4": how much state each keeps
+TONE_MAGIC = {0x31544C52: 275, 0x32544C52: 695, 0x33544C52: 767, 0x34544C52: 1151, 0x35544C52: 1151}  # "RLT1" to "RLT5": how much state each keeps
+MOVES = {0x35544C52: 16 * 6}                             # and what the expression pedals move, after everything else. OpenRig has no place for it
 DYN = ["freq_cc", "q_cc", "gain_cc", "range_cc", "thr_cc", "att_cc", "rel_cc", "flags"]
 DYN_USUAL = bytes([31, 36, 64, 48, 97, 50, 61, 29, 65, 91, 64, 53, 70, 60, 49, 20, 98, 52, 64, 51, 78, 33, 44, 12, 46, 43, 64, 53, 80, 55, 57, 28])
 CAPTURE_MAGIC = 0x31434C52                               # "RLC1"
@@ -114,7 +115,7 @@ def read_tone(data, lib):
     magic, body = checked(data, TONE_MAGIC)
     keep = TONE_MAGIC[magic]
     at = (26 + keep + 2 + 7) // 8 * 8                    # the assets, 8-aligned after the tempo
-    if len(body) != at + 4 * ct.sizeof(ToneAsset):
+    if len(body) != at + 4 * ct.sizeof(ToneAsset) + MOVES.get(magic, 0):
         raise Unfit("damaged")
     st = State()
     ct.memmove(st.b, body[26:26 + keep], keep)

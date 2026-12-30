@@ -641,6 +641,12 @@ def test_expression_pedals_phone(page):
     page.screenshot(path=OUT / "editor_pedals.png")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert page.locator(".pedals").evaluate("e => e.scrollWidth <= e.clientWidth")
+    page.get_by_label("Add a control to Pedal B").select_option(label="Blend")
+    heard(page)
+    assert dev.S["edit"]["mv"] == [[2, 14, 0, 88, 0, dev.S["edit"]["mv"][0][5]]]
+    page.locator(".pedals").screenshot(path=OUT / "editor_pedal_cards.png")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.evaluate("undo()")
     page.evaluate("change(() => { split()[0] = 0; })")
     expect(page.get_by_text("Volume, at the amps' Output: heel down is silent")).to_be_visible()
     page.evaluate("change(() => { fx(3)[0] = 0; })")
@@ -1945,6 +1951,7 @@ def test_wide_expression_pedals(wide):
     page = wide
     pick(page, "Lead Boost")
     st = st_of("Lead Boost")
+    page.get_by_role("button", name="Pedal A: nothing yet").click()
     a, b = page.get_by_label("Expression pedal A"), page.get_by_label("Expression pedal B")
     expect(a).to_have_value("0")
     a.select_option("Wah")
@@ -1975,7 +1982,127 @@ def test_wide_expression_pedals(wide):
     page.reload()
     page.get_by_role("button", name="Sounds", exact=True).click()
     pick(page, "Lead Boost")
+    page.get_by_role("button", name="Pedal A: Volume").click()
     expect(a).to_have_value("1")
+
+
+def moves():
+    return sorted(dev.S["edit"].get("mv", []))
+
+
+def test_wide_pedal_moves(wide):
+    """Any slider on a pedal: by a right-click on it or from the pedals' cards, several on one, each with its own heel and toe."""
+    page = wide
+    pick(page, "Lead Boost")
+    # Two effects to work with: a delay and a reverb, in blocks 7 and 8
+    page.evaluate("change(() => { fx(7).set([1, 9 << 3, 60, 50, 40, 0]); fx(8).set([1, 10 << 3, 60, 50, 30, 0]); ed.st[AT.div + 7] = 0; ed.st[AT.vol + 7] = 0; })")
+    page.evaluate("pick(7)")
+    names = page.evaluate("[7, 8].map(b => modelOf(b)[2].map(p => p[0]))")
+    mix = names[0].index("Mix"), names[1].index("Mix")
+    slide = page.locator(".knobs .slide", has=page.get_by_label("Mix", exact=True))
+    slide.click(button="right", position={"x": 20, "y": 8})
+    pop = page.locator("#pop")
+    expect(pop).to_be_visible()
+    expect(pop.get_by_role("button", name="No pedal")).to_have_attribute("aria-pressed", "true")
+    pop.get_by_role("button", name="Pedal A", exact=True).click()
+    page.screenshot(path=OUT / "wide_pedal_menu.png")
+    heard(page)
+    own = 40 if mix[0] == 2 else [60, 50, 40, 0][mix[0]] or 127
+    assert moves() == [[1, 7, 72, 1 + mix[0], 0, own]]
+    pop.get_by_label("toe down").evaluate("e => { e.value = 100; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change')); }")
+    pop.get_by_label("heel down").evaluate("e => { e.value = 9; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change')); }")
+    heard(page)
+    assert moves() == [[1, 7, 72, 1 + mix[0], 9, 100]]
+    page.keyboard.press("Escape")
+    expect(pop).to_have_count(0)
+    badge = slide.locator(".badge")
+    expect(badge).to_have_text("A")
+    badge.click()
+    expect(pop).to_be_visible()
+    pop.get_by_role("button", name="Both pedals...").click()
+    expect(pop).to_have_count(0)
+
+    # A second one on the same pedal, from its card
+    add = page.get_by_label("Add a control to Pedal A")
+    expect(add).to_be_visible()
+    add.select_option(f"8/{1 + mix[1]}")
+    heard(page)
+    assert [m[:4] for m in moves()] == [[1, 7, 72, 1 + mix[0]], [1, 8, 80, 1 + mix[1]]]
+    expect(page.get_by_role("button", name="Pedal A: 2 controls")).to_be_visible()
+    page.locator(".pedal").first.get_by_label("Expression pedal A").select_option("Volume")
+    expect(page.get_by_role("button", name="Pedal A: 3 controls")).to_be_visible()
+    page.screenshot(path=OUT / "wide_pedal_cards.png")
+    assert add.locator(f"option[value='7/{1 + mix[0]}']").count() == 0 and add.locator("option").count() > 40
+    # On the other pedal: it leaves this one
+    page.get_by_label("Add a control to Pedal B").select_option(f"7/{1 + mix[0]}")
+    heard(page)
+    assert [m for m in moves() if m[1] == 7] == [[2, 7, 72, 1 + mix[0], 9, 100]] and len(moves()) == 2
+
+    # Another type of delay takes it along; another kind of effect doesn't, and Undo brings it back
+    page.evaluate("setType(7, 9 << 3 | 1)")
+    heard(page)
+    assert [m for m in moves() if m[1] == 7] == [[2, 7, 73, 1 + mix[0], 9, 100]]
+    page.evaluate("setType(7, 3 << 3)")
+    expect(page.get_by_text("Pedal B no longer moves one control")).to_be_visible()
+    heard(page)
+    assert len(moves()) == 1
+    page.get_by_role("button", name="Undo").click()
+    heard(page)
+    assert len(moves()) == 2
+
+    # Kept as a draft, saved, and there after a reload. Discard goes back to that
+    pick(page, "Ambient Stereo")
+    expect(page.get_by_role("button", name="Pedal A: nothing yet")).to_be_visible()
+    pick(page, "Lead Boost")
+    page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.get_by_text("Saved", exact=True).first).to_be_visible()
+    page.wait_for_timeout(200)
+    assert len(tone("Lead Boost")["mv"]) == 2 and dots(page) == []
+    page.reload()
+    page.get_by_role("button", name="Sounds", exact=True).click()
+    pick(page, "Lead Boost")
+    page.get_by_role("button", name="Pedal A: 2 controls").click()
+    page.get_by_role("button", name="off Pedal A").click()
+    page.get_by_role("button", name="off Pedal B").click()
+    heard(page)
+    assert moves() == [] and dots(page) == ["Lead Boost"]
+    page.get_by_role("button", name="Discard changes").click()
+    heard(page)
+    assert len(moves()) == 2 and dots(page) == []
+
+    # A time that follows the tempo now: said so, and still there
+    page.evaluate("putMove(7, 1, 2)")
+    heard(page)
+    assert len(moves()) == 3
+    page.evaluate("change(() => { ed.st[AT.div + 7] = 3; })")
+    expect(page.get_by_text("It follows the tempo now")).to_be_visible()
+
+    # Sixteen at the most, and an amp preset has none
+    page.evaluate("for (const b of [8, 7, 14]) for (const c of controlsIn(b)) putMove(b, c.field, 1)")
+    heard(page)
+    assert len(moves()) == 16 and len({(m[1], m[3]) for m in moves()}) == 16
+
+
+def test_wide_every_slider_can_move(wide):
+    """Every slider of a block the pedals can have opens the menu on a right-click, and nothing the page offers is missing one."""
+    page = wide
+    pick(page, "Lead Boost")
+    fails = page.evaluate("""() => {
+      const bad = [];
+      for (const [cat, e] of Object.entries(EFFECTS)) for (let sub = 0; +cat < 16 && sub < e[1].length; sub++) {
+        const b = 8, model = typeOf(+cat, sub);
+        fx(b).set([1, model, ...e[1][sub][2].map(p => p[1])]);
+        retyped(b, model);
+        ed.st[AT.div + b] = fourTap(b) ? 1 : 0;
+        const box = document.createElement('div');
+        box.append(...settings(b));
+        const seen = [...box.querySelectorAll('.movable')].length, all = [...box.querySelectorAll('input[type=range]')].length;
+        const kept = fourTap(b) ? 1 : model === DYNEQ ? 1 : 0;          // a tap's time, a band's knee
+        if (seen !== all - kept) bad.push([e[0], e[1][sub][0], seen, all]);
+      }
+      return bad;
+    }""")
+    assert fails == []
 
 
 def test_wide_rename_and_parts(wide):

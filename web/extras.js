@@ -119,7 +119,7 @@ function furtherRows(b) {
     };
     const row = Array.isArray(show) ? choice(name, show.map((t, v) => [v, t, hover]), ed.st[at + i], v => change(() => set(v))) : slider(name, ed.st[at + i] || usual, show, set);
     if (hover) row.title = hover;
-    return usual ? from1(row) : row;
+    return movable(usual ? from1(row) : row, b, 5 + i);
   });
   if (model === HARMONIZER && !oneVoice) rows.push(h('p', {}, 'Voice 2 needs pedal firmware that has it (a test build for now). Any other plays voice 1 alone.'));
   if (sitarAt(b)) rows.push(h('p', {}, 'Sitar needs pedal firmware that has it (a test build for now). Any other plays the strings in fifths.'));
@@ -140,7 +140,7 @@ function furtherRows(b) {
     if (!ok) lost.push('Output level');
     const row = slider('Output level', ed.st[AT.vol + b] || 64, outDb, v => { ed.st[AT.vol + b] = v === 64 ? 0 : v; });
     row.title = 'This block\'s level while it is on, -18 to +12 dB: to match it with the sound when it is off';
-    rows.push(from1(row));
+    rows.push(movable(from1(row), b, 9));
   }
   if (twin && !hasTwin()) rows.unshift(h('p', {className: 'warn'}, `The pedal has firmware ${now.pedal}, which has no Twin Echo: it plays this as a Modulated Delay until it gets 1.4.16 or later (OpenRig 1.6.2).`));
   if (model === EXPANDER) rows.push(h('p', {}, 'It widens the stereo that is there already: put it after a stereo delay, reverb or chorus, or after two amps. A sound that is the same left and right only gets a little quieter.'));
@@ -210,7 +210,7 @@ function kindExtras(b) {
   ed.st[toneAt(4)] & GATE_KEY, v => change(() => { ed.st[toneAt(4)] = ed.st[toneAt(4)] & ~GATE_KEY | v; }))];
   if (cat === 4) return eqExtras(b);
   if (fx(b)[1] === DYNEQ) return dynExtras(b);
-  if (cat === 12 && (fx(b)[1] & 7) < 2) return [freezeMotion()];
+  if (cat === 12 && (fx(b)[1] & 7) < 2) return [freezeMotion(b)];
   return [];
 }
 
@@ -218,9 +218,9 @@ function delayExtras(b) {
   const two = effectBlocks(9).length > 1, st = () => ed.st;
   return [
     (fx(b)[1] & 7) === 6 && taps(b),
-    slider('Wet low cut', ed.st[toneAt(0)], wetLow, v => { st()[toneAt(0)] = v; }),
-    slider('Wet high cut', ed.st[toneAt(1)], wetHigh, v => { st()[toneAt(1)] = v; }),
-    slider('Ducking', ed.st[AT.duck], v => v ? percent(v) : 'off', v => { st()[AT.duck] = v; }),
+    movable(slider('Wet low cut', ed.st[toneAt(0)], wetLow, v => { st()[toneAt(0)] = v; }), b, 11),
+    movable(slider('Wet high cut', ed.st[toneAt(1)], wetHigh, v => { st()[toneAt(1)] = v; }), b, 12),
+    movable(slider('Ducking', ed.st[AT.duck], v => v ? percent(v) : 'off', v => { st()[AT.duck] = v; }), b, 13),
     check('Kill Dry (100% wet)', !!(ed.st[toneAt(4)] & KILL_DRY), on => { st()[toneAt(4)] = st()[toneAt(4)] & ~KILL_DRY | (on ? KILL_DRY : 0); }),
     h('p', {}, two ? 'Wet cuts, ducking and Kill Dry are one setting for both delays in this sound.'
       : 'Ducking lowers the repeats while you play. Kill Dry takes the guitar out of the delay\'s output, for wet/dry rigs.'),
@@ -237,19 +237,20 @@ function reverbExtras(b) {
   const st = () => ed.st, two = effectBlocks(10).length > 1, shimmer = (fx(b)[1] & 7) === 7;
   return [shimmer && choice('Interval', INTERVALS, ed.st[AT.rev] & 3, v => change(() => { st()[AT.rev] = st()[AT.rev] & ~3 | v; })),
     shimmer && !pedalAtLeast(1, 3, 71) && h('p', {className: 'warn'}, `The pedal has firmware ${now.pedal}: it plays the Shimmer Plate as a Hall until it gets 1.3.71 or later (OpenRig 1.5.14).`),
-    slider('Wet low cut', ed.st[toneAt(2)], wetLow, v => { st()[toneAt(2)] = v; }),
-    slider('Wet high cut', ed.st[toneAt(3)], wetHigh, v => { st()[toneAt(3)] = v; }),
+    movable(slider('Wet low cut', ed.st[toneAt(2)], wetLow, v => { st()[toneAt(2)] = v; }), b, 11),
+    movable(slider('Wet high cut', ed.st[toneAt(3)], wetHigh, v => { st()[toneAt(3)] = v; }), b, 12),
     two && h('p', {}, shimmer ? 'The interval and the wet cuts are one setting for both reverbs in this sound.'
       : 'The wet cuts are one setting for both reverbs in this sound.')].filter(Boolean);
 }
 
 const MOTION_25 = 33;                        // 1..127 = 0..100%; 0, the pedal's default, plays 25%
-function freezeMotion() {
+const motionText = x => Math.round((x - 1) * 100 / 126) + '%';
+function freezeMotion(b) {
   const v = ed.st[AT.motion] || MOTION_25;
-  const r = range('Motion', v, x => Math.round((x - 1) * 100 / 126) + '%', x => change(() => { ed.st[AT.motion] = x; }, 'Motion'), () => { ed.gesture = null; });
+  const r = range('Motion', v, motionText, x => change(() => { ed.st[AT.motion] = x; }, 'Motion'), () => { ed.gesture = null; });
   r.querySelector('input').min = 1;
   r.title = 'How much the frozen chord moves: low is still, high a chorus-like swirl';
-  return r;
+  return movable(r, b, 15);
 }
 
 // ---- EQ: each block has its own bands and cuts
@@ -430,6 +431,7 @@ function response(src) {                     // frequency -> dB, for the whole b
 //   ext(): its bands as the pedal plays them: 10 x {frequency, gain, Q}, level, flags. own(): the same, to change
 //   edit(f, gesture): makes change f and lets it be heard; done(): a slider or a drag let go; gesture(): the one going on
 //   cuts(): [low cut, high cut, low slope, high slope] or null; setCut(i, v) changes one of them
+//   tag(row, field): a slider an expression pedal can have (moves.js); not the master EQ's
 //   block(): the block the pedal plays it in (its spectrum), -1 = none; live(): it is heard now
 const CUTS_MAX = 3, isCutting = b => { const c = ownCut(ed.st, b); return !!(c[2] & CUT_SET) && (c[0] !== 0 || c[1] !== 127); };
 function soundEq(b) {
@@ -446,15 +448,16 @@ function soundEq(b) {
       } else if (i < 2) ed.st[AT.eqCut + i] = v;
       else { const at = i === 2 ? LO_SLOPE : HI_SLOPE; ed.st[toneAt(4)] = flags() & ~(3 << at) | v << at; }
     },
-    stack: w => stackDb(b, w), block: () => b, live: () => ed.hear};
+    stack: w => stackDb(b, w), block: () => b, live: () => ed.hear, tag: (row, field) => movable(row, b, field)};
 }
 const eqSlider = (src, title, value, show, set) => range(title, value, show, v => src.edit(() => set(v), title), () => src.done());
+const tagged = (src, row, field) => src.tag ? src.tag(row, field) : row;
 const SLOPES = [[1, '6 dB/oct'], [0, '12 dB/oct'], [2, '18 dB/oct'], [3, '24 dB/oct']];
 function cutRows(src) {                      // the low and high cut, each with its slope
   const c = src.cuts(), slope = (i, title) => h('label', {}, title,
     select(SLOPES.map(([v, t]) => opt(v, t)), c[i], v => src.edit(() => src.setCut(i, +v)), title));
-  return [eqSlider(src, 'Low cut', c[0], eqLow, v => src.setCut(0, v)), slope(2, 'Low cut slope'),
-    eqSlider(src, 'High cut', c[1], eqHigh, v => src.setCut(1, v)), slope(3, 'High cut slope')];
+  return [tagged(src, eqSlider(src, 'Low cut', c[0], eqLow, v => src.setCut(0, v)), 20), slope(2, 'Low cut slope'),
+    tagged(src, eqSlider(src, 'High cut', c[1], eqHigh, v => src.setCut(1, v)), 21), slope(3, 'High cut slope')];
 }
 
 // ---- the page
@@ -471,7 +474,7 @@ function eqTop(b) {                          // above the knobs: the voicing, th
 function eqExtras(b) {
   const out = [], panel = panelOf(b);
   if (panel) {
-    out.push(slider('EQ level', eqExt(b)[30], signedDb, v => { eqExt(b)[30] = v; }),
+    out.push(movable(slider('EQ level', eqExt(b)[30], signedDb, v => { eqExt(b)[30] = v; }), b, 62),
       h('div', {className: 'row'}, btn('Flat all', () => change(() => { const e = eqExt(b); for (let i = 0; i < 10; i++) e[i * 3 + 1] = 64; e[30] = 64; }),
         '', 'Every band and the EQ level to 0 dB')));
     const others = effectBlocks(4).filter(o => o !== b && bandEq(ed.st, o));
@@ -550,9 +553,9 @@ function eqGraph(src) {
     return [
       edge && h('label', {}, 'Shape', select([opt(0, 'Bell'), opt(edge, i ? 'High shelf' : 'Low shelf')], e[31] & edge,
         v => src.edit(() => { const x = src.own(); x[31] = x[31] & ~edge | +v; }), `${name} shape`)),
-      named(eqSlider(src, 'Frequency', e[at(0)], v => hz(bandHz(v)), set(0)), `${name} frequency`),
-      named(eqSlider(src, 'Gain', e[at(1)], signedDb, set(1)), `${name} gain`),
-      named(eqSlider(src, 'Q (width)', e[at(2)], v => bandQ(v).toFixed(2), set(2)), `${name} Q`)].filter(Boolean);
+      tagged(src, named(eqSlider(src, 'Frequency', e[at(0)], v => hz(bandHz(v)), set(0)), `${name} frequency`), 32 + at(0)),
+      tagged(src, named(eqSlider(src, 'Gain', e[at(1)], signedDb, set(1)), `${name} gain`), 32 + at(1)),
+      tagged(src, named(eqSlider(src, 'Q (width)', e[at(2)], v => bandQ(v).toFixed(2), set(2)), `${name} Q`), 32 + at(2))].filter(Boolean);
   }
 
   function paint(all) {
@@ -622,7 +625,7 @@ function geqSliders(src) {                   // a graphic EQ's bands, upright as
         onchange: () => src.done(),
         ondblclick: () => src.edit(() => { src.own()[i * 3 + 1] = 64; })});
       show(e[i * 3 + 1]);
-      return h('div', {}, h('span', {className: 'small'}, shortHz(f)), s, out);
+      return tagged(src, h('div', {}, h('span', {className: 'small'}, shortHz(f)), s, out), 33 + i * 3);
     }));
 }
 
@@ -792,9 +795,9 @@ function taps(b) {
       snap !== 'off' && h('label', {}, 'Time as a note', select([!n && opt('', 'Between notes'), ...NOTES.map((x, k) => (x === n || notes.includes(x)) && opt(k, x[1]))].filter(Boolean),
         n ? NOTES.indexOf(n) : '', v => { if (v !== '') editUnit(b, x => { x.taps[i].at = atFor(x, noteMs(NOTES[+v], T), T); }); }, `Tap ${i + 1} time as a note`)),
       time,
-      knob('Level', t.lvl, v => tapLevel(v, u.loud), (x, v) => { x.lvl = v; }),
-      knob('Pan', t.pan, pan, (x, v) => { x.pan = v; }),
-      knob('Feedback', t.fb, v => Math.round(v / 1.27) + '% of Feedback', (x, v) => { x.fb = v; }),
+      movable(knob('Level', t.lvl, v => tapLevel(v, u.loud), (x, v) => { x.lvl = v; }), b, 38 + i * 5),
+      movable(knob('Pan', t.pan, pan, (x, v) => { x.pan = v; }), b, 37 + i * 5),
+      movable(knob('Feedback', t.fb, v => Math.round(v / 1.27) + '% of Feedback', (x, v) => { x.fb = v; }), b, 36 + i * 5),
       h('p', {className: 'wide'}, 'All four taps read one delay line, and each sends its share of Feedback back into it, so every tap also repeats the others\' echoes. ' +
         'A tap at 0% plays once: for a 1/4 into a dotted 1/8, set a 1/4 tap to 0% and a dotted 1/8 tap to 100%.'),
     ].filter(Boolean);

@@ -384,6 +384,11 @@ Heard on the rig with that branch and 3.35: the wah and all three volume curves 
 at 93% CPU. That percentage is the effects' own time only: the audio conversion and the messages come on top, which
 is why the controller sends a volume every 20 ms at most.
 
+3.56 lets a pedal move any slider. From the source of 1.4.20, not heard yet: every effect's four knobs, the amps' knobs, the output
+levels, the wet cuts and the further settings glide over about 10 ms. An EQ's bands and its low and high cut don't: each message works
+the filters out anew, so a fast sweep of a frequency may be heard as fine steps. The controller sends two messages for each reading of the
+pedals (10 ms) at most, taking turns, so eight controls on one pedal get about 25 steps a second each.
+
 ## The tuner as standby (from the source of 1.4.14, not measured), 2026-12-24
 
 With the tuner on and muted, `dsp.c` returns before the looper, the amps and the effects; its comment says about 5% CPU.

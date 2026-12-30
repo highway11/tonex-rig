@@ -121,6 +121,11 @@ function ctlSet(st, b, field, v) {
     }
     return;
   }
+  if (dynEq(st, b)) {
+    const d = dynBands(st, b);
+    if (!d.some(Boolean)) d.set(DYN_USUAL);
+    return void (d[field - 32] = v);
+  }
   if (!bandEq(st, b)) return;
   if (!(e[31] & VALID)) { const s = st.subarray(AT.eqExt, AT.eqExt + 32); e.set(s[31] & VALID ? s : eqStart('g10')); }
   if (field === 24 || field === 25) e[31] = v ? e[31] | field - 23 : e[31] & ~(field - 23);

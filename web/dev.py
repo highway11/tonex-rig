@@ -149,7 +149,7 @@ class Handler(BaseHTTPRequestHandler):
         path = u.path.removeprefix("/api/")
         if u.path == "/":
             return self.reply((ROOT / "web/index.html").read_bytes(), kind="text/html; charset=utf-8")
-        if u.path in ("/editor.js", "/extras.js", "/dyneq.js", "/effects.js", "/import.js", "/desk.js", "/presets.js", "/jam.js", "/songs.js"):
+        if u.path in ("/editor.js", "/extras.js", "/dyneq.js", "/effects.js", "/import.js", "/desk.js", "/presets.js", "/moves.js", "/jam.js", "/songs.js"):
             return self.reply((ROOT / "web" / u.path[1:]).read_bytes(), kind="text/javascript; charset=utf-8")
         if path == "pair":
             return self.reply(KEY, kind="text/plain") if body == b"123456" else self.fail(403, "no")
@@ -348,9 +348,9 @@ class Handler(BaseHTTPRequestHandler):
         t = next((t for t in S["tones"] if t["id"] == int(q["id"])), None)
         if not t:
             return self.fail(404, "That sound is gone")
-        o = {"name": t["name"], "st": t["st"], "a": t["a"], "bpm": t.get("bpm", 0), "exp": t.get("exp", [0, 0])}
+        o = {"name": t["name"], "st": t["st"], "a": t["a"], "bpm": t.get("bpm", 0), "exp": t.get("exp", [0, 0]), "mv": t.get("mv", [])}
         if S["edit"] and S["edit"]["id"] == t["id"]:
-            o["draft"] = {k: S["edit"].get(k, 0) for k in ("st", "a", "bpm", "exp")}
+            o["draft"] = {k: S["edit"].get(k, 0) for k in ("st", "a", "bpm", "exp", "mv")}
         self.reply(o)
 
     @staticmethod
@@ -369,6 +369,7 @@ class Handler(BaseHTTPRequestHandler):
         amp = any(t["id"] == e["id"] and t.get("amp") for t in S["tones"])
         if not self.playable(e) or (amp and not self.amps_only(e)):
             return self.fail(400, "The pedal can't play that combination")
+        assert len(e.get("mv", [])) <= 16 and all(len(m) == 6 and 1 <= m[0] <= 2 and m[1] <= 14 and m[3] < 89 and 0 <= min(m) and max(m[4:]) < 128 for m in e.get("mv", []))
         S.update(edit=e, sent=S["sent"] + 1)
         self.reply({})
 
@@ -386,7 +387,7 @@ class Handler(BaseHTTPRequestHandler):
             t = {"id": max(o["id"] for o in S["tones"]) + 1, "name": body.decode(), **({"amp": 1} if t.get("amp") else {})}
             S["tones"].append(t)
             S["edit"]["id"] = t["id"]
-        t.update(st=tidy(bytes.fromhex(S["edit"]["st"])).hex(), a=S["edit"]["a"], bpm=S["edit"].get("bpm", t.get("bpm", 0)), exp=S["edit"].get("exp", t.get("exp", [0, 0])))
+        t.update(st=tidy(bytes.fromhex(S["edit"]["st"])).hex(), a=S["edit"]["a"], bpm=S["edit"].get("bpm", t.get("bpm", 0)), exp=S["edit"].get("exp", t.get("exp", [0, 0])), mv=S["edit"].get("mv", t.get("mv", [])))
         S["rev"] += 1
         self.reply({"id": t["id"]})
 

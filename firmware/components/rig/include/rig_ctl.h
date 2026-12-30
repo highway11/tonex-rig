@@ -28,7 +28,7 @@ enum {
     TWEAK_SHELF_LOW,
     TWEAK_SHELF_HIGH,                // 25
     TWEAK_FIVE,                      // the parametric with 5 bands instead of 10
-    TWEAK_OWN       = 32,            // 32-63: a byte of an EQ's bands, or 33-53 of a 4-tap's unit (ORL_ST_MTAP)
+    TWEAK_OWN       = 32,            // 32-63: a byte of an EQ's or a Dynamic EQ's bands, or 33-53 of a 4-tap's unit (ORL_ST_MTAP)
     TWEAK_TAP_TIME  = 72,            // 72-75: a tap's time, in 48ths of the block's Time, or of 2 s if it is fixed (in 127ths)
     TWEAK_MIXER     = 80,            // 80-88, with TWEAK_MIX as the block: ORL_ST_SPLIT's bytes
     TWEAK_FIELDS    = TWEAK_MIXER + 9
@@ -54,6 +54,8 @@ void eq_bands_of(const orl_state_t *st, int block, uint8_t bands[32]);     // th
 uint8_t ctl_get(const orl_state_t *st, int block, int field);
 uint8_t ctl_low(const orl_state_t *st, int block, int field);              // its lowest value
 bool ctl_set(orl_state_t *st, int block, int field, uint8_t value);      // false = this block has no such thing
+// Whether an expression pedal can sweep it in a sound: no switch or choice, nor a time that follows the tempo.
+bool ctl_sweeps(const orl_state_t *st, int block, int field);
 // Setting `i` (field TWEAK_P0 + i) of an effect if an expression pedal can move it, else NULL: a choice can't be swept.
 const char *ctl_exp_name(uint8_t model, int i);
 void ctl_text(const orl_state_t *st, int block, int field, uint8_t value, char *out, size_t max);        // "420 ms"

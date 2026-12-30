@@ -41,8 +41,12 @@ class ToneAsset(ct.Structure):
     _fields_ = [("a", Asset), ("hash", ct.c_uint64)]
 
 
+class Move(ct.Structure):
+    _fields_ = [(n, U8) for n in ("pedal", "block", "model", "field", "lo", "hi")]
+
+
 class Tone(ct.Structure):
-    _fields_ = [("id", ct.c_uint16), ("name", ct.c_char * 24), ("st", State), ("bpm_x10", ct.c_uint16), ("exp", U8 * 2), ("amp", U8), ("asset", ToneAsset * 4)]
+    _fields_ = [("id", ct.c_uint16), ("name", ct.c_char * 24), ("st", State), ("bpm_x10", ct.c_uint16), ("exp", U8 * 2), ("amp", U8), ("asset", ToneAsset * 4), ("move", Move * 16)]
 
 
 class Master(ct.Structure):
@@ -1543,6 +1547,62 @@ def test_expression_pedals(lib):
             assert (levels((1, 0), (0, 0)), move(3, (1, 0), (0, 0))[1]) == (([0, 0], 90) if mixer else ([96, 48], 0))
 
 
+def test_pedal_moves(lib):
+    """Any slider of any block, several on one pedal (since 3.56): what can be swept, how far, and what is left alone."""
+    ctl_lib(lib)
+    lib.ctl_sweeps.restype = lib.tone_move_ok.restype = ct.c_bool
+    lib.exp_between.restype = lib.ctl_low.restype = U8
+    for lo, hi in ((0, 127), (100, 10), (40, 40), (0, 1)):
+        seen = [lib.exp_between(U8(lo), U8(hi), i) for i in range(128)]
+        assert seen[0] == lo and seen[127] == hi and seen == sorted(seen, reverse=hi < lo)
+    st = State()
+    fx = lambda b, *x: st.b.__setitem__(slice(18 + b * 6, 18 + b * 6 + len(x)), x)
+    for b in range(14):
+        fx(b, 1, 0 if b in (3, 4, 12, 13) else 4 << 3, 50, 50, 50, 50)
+    fx(0, 1, 9 << 3), fx(1, 1, 9 << 3 | 6), fx(2, 1, 4 << 3 | 6), fx(5, 1, 4 << 3 | 5), fx(6, 1, 15 << 3), fx(7, 1, 8 << 3 | 6), fx(8, 1, 10 << 3 | 7)
+    sweeps = lambda b: [f for f in range(-1, 90) if lib.ctl_sweeps(ct.byref(st), b, f)]
+    assert sweeps(0) == [1, 2, 3, 4, 9, 11, 12, 13]
+    st.b[252] = 2
+    assert sweeps(0) == [2, 3, 4, 9, 11, 12, 13]                 # its time follows the tempo
+    assert sweeps(1) == [2, 3, 4, 9, 11, 12, 13] + [32 + 2 + i * 5 + k for i in range(4) for k in (2, 3, 4)]
+    assert [f for f in sweeps(2) if f >= 32] == list(range(32, 63)) and sweeps(2)[-1] == 62 and {20, 21} <= set(sweeps(2)) and not {22, 23, 24, 25, 26} & set(sweeps(2))
+    assert [f for f in sweeps(5) if f >= 32] == [33 + i * 3 for i in range(10)] + [62]      # a graphic: gains and level
+    assert [f for f in sweeps(6) if f >= 32] == [f for f in range(32, 64) if f % 8 != 7]    # a Dynamic EQ: not on and knee
+    assert not {5, 6, 7} & set(sweeps(7)) and 14 not in sweeps(8)                           # choices; a second voice's while there is none
+    st.b[711 + 7 * 4] = 3
+    assert 5 not in sweeps(7) and {6, 7} <= set(sweeps(7))
+    assert set(sweeps(3)) <= {1, 2, 3, 4} and {1, 2} <= set(sweeps(3)) and sweeps(14) == []
+    st.b[116] = 1
+    assert sweeps(14) == [83, 84, 85, 86, 88]
+    st.b[117] = 1
+    assert sweeps(14) == [82, 83, 84, 85, 86, 88]
+    for b in range(15):                                          # every one of them can be set, and is then what it was set to
+        for f in sweeps(b):
+            for v in (lib.ctl_low(ct.byref(st), b, f), 33, 127):
+                s = State.from_buffer_copy(st)
+                assert lib.ctl_set(ct.byref(s), b, f, v) and lib.ctl_get(ct.byref(s), b, f) == v, (b, f, v)
+
+    def play(moves, at, exp=(0, 0)):
+        s, mv = State.from_buffer_copy(st), (Move * 16)(*[Move(*m) for m in moves])
+        lib.tone_pedals(ct.byref(s), (U8 * 2)(*exp), mv, (ct.c_int * 2)(*at))
+        return lambda b, f: lib.ctl_get(ct.byref(s), b, f)
+    delay, verb = 9 << 3, 10 << 3 | 7
+    two = [(1, 0, delay, 3, 0, 100), (0,) * 6, (1, 8, verb, 3, 90, 10), (2, 14, 0, 88, 0, 127)]
+    got = play(two, (0, 127))
+    assert (got(0, 3), got(8, 3), got(14, 88)) == (0, 90, 127)
+    got = play(two, (127, 0))
+    assert (got(0, 3), got(8, 3), got(14, 88)) == (100, 10, 0)
+    assert play(two, (64, -1))(14, 88) == st.b[116 + 8] and play(two, (-1, 64))(0, 3) == 50                 # one that isn't there
+    assert play([(1, 0, delay | 1, 3, 0, 100)], (127, 127))(0, 3) == 50                                     # another effect now
+    assert play([(1, 0, delay, 1, 0, 100)], (127, 127))(0, 1) == 50                                         # follows the tempo
+    assert play([(1, 0, delay, 9, 0, 64)], (0, 0))(0, 9) == 1                                               # its lowest
+    st.b[116] = 0
+    assert play([(1, 3, 0, 2, 20, 100)], (127, 64), (0, 3))(3, 2) == 50                                     # half the volume of what it is moved to
+    ok = lambda *m: lib.tone_move_ok(ct.byref(Move(*m)))
+    assert ok(1, 14, 0, 88, 0, 127) and ok(2, 0, 72, 1, 127, 0)
+    assert not any((ok(0, 0, 0, 1, 0, 9), ok(3, 0, 0, 1, 0, 9), ok(1, 15, 0, 1, 0, 9), ok(1, 0, 0, 89, 0, 9), ok(1, 0, 0, 1, 128, 0), ok(1, 0, 0, 1, 0, 128)))
+
+
 class Fav(ct.Structure):
     _fields_ = [("name", ct.c_char * 24), ("model", U8), ("p", U8 * 4), ("ext", U8 * 4), ("before", ct.c_bool),
                 ("vol", U8), ("div", U8), ("own", U8 * 35), ("wide", U8 * 3), ("id", ct.c_uint16)]
@@ -2064,6 +2124,24 @@ def test_controls_on_the_web_page(lib, tmp_path):
             todo.append([c_.field, v])
         lib.orl_eq_tidy(ct.byref(s))
         cases.append([before.hex(), b, todo, bytes(s.b).hex()])
+    lib.ctl_sweeps.restype = ct.c_bool
+    sweeps = []                                                  # what an expression pedal can move, in every type: web/moves.js offers just that
+    for cat in range(1, 16):
+        for sub in range(9 if cat == 9 else 3 if cat == 1 else 8):
+            for div, ext in ((0, 0), (1, 6)):
+                s = State()
+                for b in range(14):
+                    s.b[4 + b] = b
+                    s.b[18 + b * 6:18 + b * 6 + 6] = (U8 * 6)(1, 0 if b in (3, 4, 12, 13) else 4 << 3, 50, 50, 50, 50)
+                s.b[18 + 7 * 6 + 1] = 11 if (cat, sub) == (9, 8) else cat << 3 | sub
+                if lib.fx_model_name(cat, sub) in (None, b"?") and sub != 8:
+                    continue
+                s.b[252 + 7], s.b[711 + 7 * 4] = div, ext
+                s.b[116], s.b[117] = 1, div
+                if cat == 4 and sub == 6 and div:
+                    assert lib.ctl_set(ct.byref(s), 7, 26, 1)    # five bands
+                sweeps += [[bytes(s.b).hex(), b, [f for f in range(90) if lib.ctl_sweeps(ct.byref(s), b, f)]] for b in (3, 7, 12, 14)]
+    assert len(sweeps) > 700
     further = {f"{cat}/{sub}": sum(lib.ctl_exp_name(cat << 3 | sub if (cat, sub) != (9, 8) else 11, i) is not None for i in range(4, 8))
                for cat in range(1, 16) for sub in range(9) if sub < 8 or cat == 9}
     texts = {}                                                   # what every value of the main settings says
@@ -2076,14 +2154,19 @@ def test_controls_on_the_web_page(lib, tmp_path):
                     t = ct.create_string_buffer(24)
                     texts[f"{cat}/{sub}/{c_.field - 1}"] = [(lib.ctl_text(ct.byref(s), b, c_.field, v, t, 24), t.value.decode())[1] for v in range(128)]
     assert len(texts) > 280
-    (tmp_path / "cases.json").write_text(json.dumps([cases, further, list(texts)]))
+    (tmp_path / "cases.json").write_text(json.dumps([cases, further, list(texts), sweeps]))
     (tmp_path / "run.js").write_text("""
 const fs = require('fs'), vm = require('vm'), web = process.argv[2] + '/';
 const any = () => new Proxy(function () {}, {get: (t, k) => k === Symbol.toPrimitive ? () => '' : any(), apply: any, set: () => true});
 const ctx = vm.createContext({document: any(), window: any(), localStorage: {getItem: () => null}, setTimeout: () => 0, setInterval: () => 0, addEventListener() {}, console,
-  now: {pedal: '1.4.14'}, h: any(), $: any(), lib: {}, structuredClone});
-vm.runInContext("'use strict';" + ['effects', 'editor', 'extras', 'presets'].map(f => fs.readFileSync(web + f + '.js', 'utf8')).join(String.fromCharCode(10)) + `
-globalThis.run = ([cases, exp, texts]) => {
+  now: {pedal: '1.4.14'}, song: () => undefined, h: any(), $: any(), lib: {}, structuredClone});
+vm.runInContext("'use strict';" + ['effects', 'editor', 'extras', 'dyneq', 'presets', 'moves'].map(f => fs.readFileSync(web + f + '.js', 'utf8')).join(String.fromCharCode(10)) + `
+globalThis.run = ([cases, exp, texts, sweeps]) => {
+  for (const [before, b, fields] of sweeps) {
+    ed = {st: spreadEqs(unhex(before)), a: ['x', 'x', 'x', 'x'], exp: [0, 0], mv: []};
+    const got = controlsIn(b).map(c => c.field).sort((x, y) => x - y).join();
+    if (got !== fields.join()) return 'block ' + b + ', model ' + fx(b)[1] + ': ' + got + ' on the page, ' + fields;
+  }
   for (const [before, b, todo, after] of cases) {
     const st = spreadEqs(unhex(before));
     for (const [field, v] of todo) ctlSet(st, b, field, v);

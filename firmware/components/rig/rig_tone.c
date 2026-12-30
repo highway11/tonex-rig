@@ -452,3 +452,33 @@ int tone_exp(const orl_state_t *st, const uint8_t exp[EXP_PEDALS], const int at[
     for (int i = 0; i < EXP_PEDALS; i++) if (at[i] >= 0 && exp[i] == EXP_WAH) *value = (uint8_t)at[i];
     return 0;
 }
+
+bool tone_move_ok(const tone_move_t *m)
+{
+    return m->pedal >= 1 && m->pedal <= EXP_PEDALS && m->block <= TWEAK_MIX && m->field < TWEAK_FIELDS && m->lo <= 127 && m->hi <= 127;
+}
+
+bool tone_moves_any(const tone_move_t mv[EXP_MOVES])
+{
+    for (int i = 0; i < EXP_MOVES; i++) if (mv[i].pedal) return true;
+    return false;
+}
+
+uint8_t exp_between(uint8_t lo, uint8_t hi, int at) { return (uint8_t)(lo + ((hi - lo) * at + (hi > lo ? 63 : -63)) / 127); }
+
+void tone_pedals(orl_state_t *st, const uint8_t exp[EXP_PEDALS], const tone_move_t mv[EXP_MOVES], const int at[EXP_PEDALS])
+{
+    for (int i = 0; i < EXP_MOVES; i++) {
+        const tone_move_t *m = &mv[i];
+        if (!tone_move_ok(m) || at[m->pedal - 1] < 0 || !tweak_fits(st, &(tweak_t){ m->block, m->model, m->field, 0 }) || !ctl_sweeps(st, m->block, m->field)) continue;
+        const uint8_t v = exp_between(m->lo, m->hi, at[m->pedal - 1]), low = ctl_low(st, m->block, m->field);
+        ctl_set(st, m->block, m->field, v < low ? low : v);
+    }
+    uint8_t level[2], v;
+    tone_exp_levels(st, exp, at, level);
+    memcpy(st->b + ORL_ST_SPLIT + 3, level, 2);
+    for (int b = 0; b < ORL_BLOCKS; b++) {
+        const int i = tone_exp(st, exp, at, b, &v);
+        if (i >= 0) orl_fx(st, b)[2 + i] = v;
+    }
+}

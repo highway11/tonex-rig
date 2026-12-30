@@ -76,6 +76,7 @@ static bool s_live_ok;                   // s_live is what the pedal plays
 static orl_state_t s_programmed, s_live; // as stored, and with the player's changes
 static uint64_t s_live_base;             // what of it can't be changed while it plays
 static uint8_t s_exp[EXP_PEDALS];        // what the expression pedals move in it
+static tone_move_t s_move[EXP_MOVES];    // and besides that, as far as this pedal firmware can
 static int s_exp_at[EXP_PEDALS] = { -1, -1 };      // and where they are (exp_position)
 static bool s_held[SONG_BUTTONS];
 
@@ -273,44 +274,6 @@ static bool take(const orl_state_t *want, int at, int n)     // false = the same
     return true;
 }
 
-// The EQs' bands and cuts. 1.3.77 and later: only the EQs that change get a message, so editing one is
-// never heard in another. The same base means the same effect in every block.
-static void sync_eqs(const orl_state_t *want)
-{
-    const bool cuts5 = take(want, ORL_ST_EQ_CUT, 2);         // block 5's, sent with its bands
-    if (s_eq_own == EQ_OWN_BANDS) {
-        for (uint8_t b = 0; b < ORL_EQ_BLOCKS; b++) {
-            if ((cuts5 && b == 5) || (orl_band_eq(want, b) && memcmp(orl_eq_bands(&s_programmed, b), orl_eq_bands(want, b), 32) != 0)) {
-                orl_live_eq_bands(want, b);
-            }
-        }
-    } else if (cuts5 || memcmp(s_programmed.b + ORL_ST_EQ_EXT, want->b + ORL_ST_EQ_EXT, 32) != 0) {
-        orl_live_settings(want, 1);
-    }
-    for (int set = 0; set < 2; set++) {                      // those that go first: the pedal has room for three
-        for (uint8_t b = 0; b < ORL_EQ_BLOCKS; b++) {
-            uint8_t was[3], now[3];
-            orl_eq_cut(&s_programmed, b, was);
-            if (orl_eq_cut(want, b, now) == set && memcmp(was, now, 3) != 0) orl_live_eq_cut(b, now[0], now[1], now[2]);
-        }
-    }
-    take(want, ORL_ST_EQ_EXT, 32);
-    take(want, ORL_ST_EQ_OWN, ORL_ST_FXX - ORL_ST_EQ_OWN);
-}
-
-// The Dynamic EQs' bands. The pedal keeps a block's while it plays another effect, so s_programmed does too: what
-// is noted there for a block that is no Dynamic EQ now is what it will have when it becomes one again.
-static void sync_dyneqs(const orl_state_t *want)
-{
-    if (s_eq_own == EQ_SHARED) return;                       // 1.3.60 has no Dynamic EQ
-    for (uint8_t b = 0; b < ORL_EQ_BLOCKS; b++) {
-        const uint8_t *bands = orl_dyneq(want, b);
-        if (!orl_is_dyneq(want, b) || memcmp(orl_dyneq(&s_programmed, b), bands, ORL_DYNEQ_LEN) == 0) continue;
-        orl_live_dyneq(want, b, s_dyn_own);
-        for (uint8_t o = 0; o < ORL_EQ_BLOCKS; o++) if (o == b || !s_dyn_own) orl_dyneq_set(&s_programmed, o, bands);
-    }
-}
-
 // The tempo for the pedal's beat clock. Before the sound that needs it, which may come from a slot loaded for this tempo.
 static void tell_tempo(void)
 {
@@ -318,90 +281,202 @@ static void tell_tempo(void)
     if (s_clocked && bpm != s_pedal_bpm && orl_beat(s_one ? 0 : 2, (uint16_t)bpm) == ESP_OK) s_pedal_bpm = bpm;
 }
 
-// The expression pedals. s_live has where they put the settings, s_programmed the sound's own.
-// A volume goes out every 20 ms at most, unless `now`: each message is work for a pedal that may have hardly any
-// time left beside its effects, and it glides over the steps (8 ms twice).
-#define EXP_VOLUME_US 18000
-static bool s_exp_owed;                  // the volume isn't where the pedal is yet
-static bool exp_value(int b, int i, uint8_t *v)          // what setting i of the block should be; false = as it is
+// The expression pedals. s_live has where they put the settings, s_programmed the sound's own. What differs from what the
+// pedal has goes out as these messages, sent in this order.
+enum {
+    M_BANDS,                                             // an EQ's, by block
+    M_CUTS  = M_BANDS + ORL_EQ_BLOCKS,
+    M_DYNEQ = M_CUTS + ORL_EQ_BLOCKS,
+    M_TONE  = M_DYNEQ + ORL_EQ_BLOCKS,                   // what the delays and reverbs have for the whole sound
+    M_TAPS,                                              // two 4-taps'
+    M_FXX   = M_TAPS + 2,                                // 1.4.0's flags and the output levels
+    M_EXT,                                               // the further settings, by block
+    M_PARAM = M_EXT + ORL_BLOCKS,                        // the four knobs of each block
+    M_SPLIT = M_PARAM + ORL_BLOCKS * 4,
+    M_ALL
+};
+// While a foot moves, two messages at most for each reading (10 ms), taking turns, and the same one again after 20 ms at the
+// earliest: each is work for a pedal that may have hardly any time left beside its effects, and it glides over the steps
+// (8 ms twice). Only an effect's knob, the smallest, goes out at every reading.
+#define EXP_AGAIN_US 18000
+#define EXP_AT_ONCE  2
+static bool s_exp_owed;                  // not everything is where the pedals are yet
+static EXT_RAM_BSS_ATTR orl_state_t s_to;                // where it should be. Only used locked
+
+static void exp_put(orl_state_t *to)
 {
-    const int own = tone_exp(&s_programmed, s_exp, s_exp_at, b, v);
-    if (!jam_now()) return own == i;
-    if (own != i) *v = orl_fx_c(&s_programmed, b)[2 + i];
-    jam_exp(s_jam.exp, s_exp_at, s_jam.in, b, i, v);
-    return true;                                         // also where a pedal has let go of it
+    *to = s_programmed;
+    tone_pedals(to, s_exp, s_move, s_exp_at);
+    if (!jam_now()) return;
+    uint8_t v;
+    for (int b = 0; b < ORL_BLOCKS; b++) {
+        for (int i = 0; i < (s_new_fx ? JEXP_CONTROLS : 4); i++) {
+            if (!jam_exp(s_jam.exp, s_exp_at, s_jam.in, b, i, &v)) continue;
+            const uint8_t low = ctl_low(to, b, TWEAK_P0 + i);
+            if (i < 4) orl_fx(to, b)[2 + i] = v;
+            else ctl_set(to, b, TWEAK_P0 + i, v < low ? low : v);
+        }
+    }
+    if (to->b[ORL_ST_SPLIT] && jam_exp_blend(s_jam.exp, s_exp_at, &v)) to->b[ORL_ST_SPLIT + 8] = v;
 }
 
-static void exp_follow(bool now)
+static bool differs(const orl_state_t *to, int at, int n) { return memcmp(s_live.b + at, to->b + at, n) != 0; }
+
+static bool to_send(const orl_state_t *to, int m)
 {
-    static int64_t sent;
+    if (m >= M_SPLIT) return differs(to, ORL_ST_SPLIT, 9);
+    if (m >= M_PARAM) return differs(to, ORL_ST_FX + (m - M_PARAM) / 4 * 6 + 2 + (m - M_PARAM) % 4, 1);
+    if (m >= M_EXT) return s_new_fx && differs(to, ORL_ST_EXT_P + (m - M_EXT) * 4, 4);
+    if (m == M_FXX) return s_new_fx && differs(to, ORL_ST_FXX, ORL_ST_EXT_P - ORL_ST_FXX);
+    if (m >= M_TAPS) return differs(to, ORL_ST_MTAP + (m - M_TAPS) * 22, 22);
+    if (m == M_TONE) return differs(to, ORL_ST_FX_TONE, 5) || differs(to, ORL_ST_LIB_MARK, 1) || differs(to, ORL_ST_DUCK, 2) || differs(to, ORL_ST_REV_EXT, 1);
+    if (m >= M_DYNEQ) {
+        const int b = m - M_DYNEQ;                       // 1.3.60 has no Dynamic EQ
+        return s_eq_own != EQ_SHARED && orl_is_dyneq(to, b) && memcmp(orl_dyneq(&s_live, b), orl_dyneq(to, b), ORL_DYNEQ_LEN) != 0;
+    }
+    if (m >= M_CUTS) {
+        uint8_t was[3], now[3];
+        orl_eq_cut(&s_live, m - M_CUTS, was);
+        orl_eq_cut(to, m - M_CUTS, now);
+        return memcmp(was, now, 3) != 0;
+    }
+    // 1.3.77 and later: only the EQs that change get a message, so editing one is never heard in another. Block 5's has the
+    // sound's cuts too, which are its own.
+    if (s_eq_own != EQ_OWN_BANDS) return m == M_BANDS && (differs(to, ORL_ST_EQ_CUT, 2) || differs(to, ORL_ST_EQ_EXT, 32));
+    return (m == 5 && differs(to, ORL_ST_EQ_CUT, 2)) || (orl_band_eq(to, m) && memcmp(orl_eq_bands(&s_live, m), orl_eq_bands(to, m), 32) != 0);
+}
+
+static void has_now(const orl_state_t *to, int at, int n) { memcpy(s_live.b + at, to->b + at, n); }
+
+static bool send_one(const orl_state_t *to, int m, bool sure)      // sure: take it for sent, whatever happens
+{
+    static EXT_RAM_BSS_ATTR orl_state_t was;             // only used locked
+    if (m >= M_SPLIT) {
+        if (orl_split(to->b + ORL_ST_SPLIT) != ESP_OK && !sure) return false;
+        has_now(to, ORL_ST_SPLIT, 9);
+    } else if (m >= M_PARAM) {
+        const int b = (m - M_PARAM) / 4, i = (m - M_PARAM) % 4;
+        if (orl_block_param(b, i, orl_fx_c(to, b)[2 + i]) != ESP_OK && !sure) return false;
+        has_now(to, ORL_ST_FX + b * 6 + 2 + i, 1);
+    } else if (m >= M_FXX) {
+        const int at = m == M_FXX ? ORL_ST_FXX : ORL_ST_EXT_P + (m - M_EXT) * 4, n = m == M_FXX ? ORL_ST_EXT_P - ORL_ST_FXX : 4;
+        was = *to;
+        memcpy(was.b + at, s_live.b + at, n);
+        orl_live_fxx(to, &was);
+        has_now(to, at, n);
+    } else if (m >= M_TAPS) {
+        if (orl_live_settings(to, 6 + m - M_TAPS) != ESP_OK && !sure) return false;
+        has_now(to, ORL_ST_MTAP + (m - M_TAPS) * 22, 22);
+    } else if (m == M_TONE) {
+        if (orl_live_settings(to, 3) != ESP_OK && !sure) return false;
+        has_now(to, ORL_ST_FX_TONE, 5), has_now(to, ORL_ST_LIB_MARK, 1), has_now(to, ORL_ST_DUCK, 2), has_now(to, ORL_ST_REV_EXT, 1);
+    } else if (m >= M_DYNEQ) {
+        // The pedal keeps a block's while it plays another effect, so s_live does too: what is noted there for a block that
+        // is no Dynamic EQ now is what it will have when it becomes one again.
+        const int b = m - M_DYNEQ;
+        if (orl_live_dyneq(to, (uint8_t)b, s_dyn_own) != ESP_OK && !sure) return false;
+        for (int o = 0; o < ORL_EQ_BLOCKS; o++) if (o == b || !s_dyn_own) orl_dyneq_set(&s_live, o, orl_dyneq(to, b));
+    } else if (m >= M_CUTS) {
+        const int b = m - M_CUTS;
+        uint8_t cut[3];
+        orl_eq_cut(to, b, cut);
+        if (orl_live_eq_cut((uint8_t)b, cut[0], cut[1], cut[2]) != ESP_OK && !sure) return false;
+        has_now(to, ORL_ST_EQ_OWN + b * ORL_EQ_OWN + 32, 3);
+    } else if (s_eq_own != EQ_OWN_BANDS) {
+        if (orl_live_settings(to, 1) != ESP_OK && !sure) return false;
+        has_now(to, ORL_ST_EQ_CUT, 2), has_now(to, ORL_ST_EQ_EXT, 32);
+    } else {
+        if (orl_live_eq_bands(to, (uint8_t)m) != ESP_OK && !sure) return false;
+        has_now(to, ORL_ST_EQ_OWN + m * ORL_EQ_OWN, 32);
+        if (m == 5) has_now(to, ORL_ST_EQ_CUT, 2);
+    }
+    return true;
+}
+
+static int64_t s_sent[M_ALL];
+
+static void send_all(void)
+{
+    exp_put(&s_to);
+    s_exp_owed = false;
+    for (int b = 0; b < ORL_EQ_BLOCKS; b++) if (to_send(&s_to, M_BANDS + b)) send_one(&s_to, M_BANDS + b, true);
+    for (int b = 0; b < ORL_EQ_BLOCKS; b++) {            // cuts that go first: the pedal has room for three
+        uint8_t cut[3];
+        if (!orl_eq_cut(&s_to, b, cut) && to_send(&s_to, M_CUTS + b)) send_one(&s_to, M_CUTS + b, true);
+    }
+    for (int m = M_CUTS; m < M_ALL; m++) if (to_send(&s_to, m)) send_one(&s_to, m, true), s_sent[m] = esp_timer_get_time();
+    has_now(&s_to, ORL_ST_EQ_EXT, 32);                   // the same bands may be kept in another place now
+    has_now(&s_to, ORL_ST_EQ_OWN, ORL_ST_FXX - ORL_ST_EQ_OWN);
+}
+
+static void exp_follow(void)
+{
+    static int turn;
     s_exp_owed = false;
     if (!s_live_ok || s_pending) return;
     const int64_t t = esp_timer_get_time();
-    const bool volume = now || t - sent >= EXP_VOLUME_US;
-    for (int b = 0; b < ORL_BLOCKS; b++) {
-        if (!volume && (b == 3 || b == 4)) continue;     // the amps
-        uint8_t v, *live = orl_fx(&s_live, b);
-        for (int i = 0; i < 4; i++) {
-            if (exp_value(b, i, &v) && live[2 + i] != v && orl_block_param(b, i, v) == ESP_OK) live[2 + i] = v;
+    exp_put(&s_to);
+    int left = EXP_AT_ONCE;
+    const int from = turn;
+    for (int k = 0; k < M_ALL; k++) {
+        const int m = (from + k) % M_ALL, b = (m - M_PARAM) / 4;
+        if (!to_send(&s_to, m)) continue;
+        const bool small = m >= M_PARAM && m < M_SPLIT && b != 3 && b != 4;
+        if (!left || (!small && t - s_sent[m] < EXP_AGAIN_US) || !send_one(&s_to, m, false)) {
+            s_exp_owed = true;
+            continue;
         }
+        s_sent[m] = t;
+        turn = m + 1;
+        left--;
     }
-    if (!volume) {
-        s_exp_owed = true;
-        return;
-    }
-    sent = t;
-    if (jam_now() && s_new_fx) {                         // the further settings and output levels, which only a board moves
-        static EXT_RAM_BSS_ATTR orl_state_t want;                         // only used locked
-        const size_t tail = ORL_ST_DYNEQ - ORL_ST_OUT_VOL;
-        want = s_live;
-        memcpy(want.b + ORL_ST_OUT_VOL, s_programmed.b + ORL_ST_OUT_VOL, tail);
-        for (int b = 0; b < ORL_BLOCKS; b++) {
-            for (int i = 4; i < JEXP_CONTROLS; i++) {
-                const uint8_t low = ctl_low(&want, b, TWEAK_P0 + i);
-                uint8_t v;
-                if (jam_exp(s_jam.exp, s_exp_at, s_jam.in, b, i, &v)) ctl_set(&want, b, TWEAK_P0 + i, v < low ? low : v);
-            }
-        }
-        if (memcmp(want.b + ORL_ST_OUT_VOL, s_live.b + ORL_ST_OUT_VOL, tail) != 0) {
-            orl_live_fxx(&want, &s_live);
-            s_live = want;
-        }
-    }
-    uint8_t split[9];
-    memcpy(split, s_programmed.b + ORL_ST_SPLIT, 9);
-    tone_exp_levels(&s_programmed, s_exp, s_exp_at, split + 3);
-    if (jam_now() && split[0]) jam_exp_blend(s_jam.exp, s_exp_at, &split[8]);
-    if (memcmp(s_live.b + ORL_ST_SPLIT, split, 9) != 0 && orl_split(split) == ESP_OK) memcpy(s_live.b + ORL_ST_SPLIT, split, 9);
 }
+
+static bool exp_uses(const tone_t *t) { return t->exp[0] || t->exp[1] || tone_moves_any(t->move); }
 
 static void exp_watch(void)
 {
-    bool any = s_edit.open && (s_edit.t.exp[0] || s_edit.t.exp[1]);
-    for (int i = 0; i < lib.tones && !any; i++) any = lib.tone[i].exp[0] || lib.tone[i].exp[1];
+    bool any = s_edit.open && exp_uses(&s_edit.t);
+    for (int i = 0; i < lib.tones && !any; i++) any = exp_uses(&lib.tone[i]);
     for (int i = 0; i < lib.boards && !any; i++) any = lib.board[i].exp[0].job || lib.board[i].exp[1].job;
     board_pedals_watch(PEDALS_STAGE, any);         // for all of them, so a change starts where the pedal is
+}
+
+static bool move_plays(const tone_t *t, const tone_move_t *m)      // here, on this pedal firmware
+{
+    if (!tone_move_ok(m) || m->block == s_eq_block) return false;  // the master EQ has taken the place of an effect that is off
+    if (!tweak_fits(&t->st, &(tweak_t){ m->block, m->model, m->field, 0 }) || !ctl_sweeps(&t->st, m->block, m->field)) return false;
+    if (m->block == TWEAK_MIX) return !(t == &s_edit.t && s_edit.solo);  // one path alone is being listened to
+    if (m->field >= TWEAK_EXT && m->field <= TWEAK_VOL) return s_new_fx;
+    if (m->field == TWEAK_CUT_LOW || m->field == TWEAK_CUT_HIGH) return s_eq_own != EQ_SHARED;
+    if (orl_band_eq(&t->st, m->block) && m->field >= TWEAK_OWN) return s_eq_own == EQ_OWN_BANDS;
+    if (orl_is_dyneq(&t->st, m->block) && m->field >= TWEAK_OWN) return s_dyn_own && s_eq_own != EQ_SHARED;
+    return true;
 }
 
 static void exp_use(const tone_t *t)     // the sound that plays from here on
 {
     exp_watch();
     memcpy(s_exp, t->exp, sizeof(s_exp));
+    memset(s_move, 0, sizeof(s_move));
+    for (int i = 0; i < EXP_MOVES; i++) if (move_plays(t, &t->move[i])) s_move[i] = t->move[i];
 }
 
 void stage_pedals(const uint16_t *mv)
 {
     static uint8_t gone[EXP_PEDALS];
     lock();
-    bool moved = false;
+    bool moved = false, lost = false;
     for (int i = 0; i < EXP_PEDALS; i++) {
         const int at = mv ? exp_position(mv[i], s_exp_at[i]) : -1;
         gone[i] = at >= 0 ? 0 : gone[i] < 5 ? gone[i] + 1 : 5;
         if (at == s_exp_at[i] || (mv && at < 0 && gone[i] < 5)) continue;      // not for a crackle
         s_exp_at[i] = at;
         moved = true;
+        lost |= at < 0;
     }
-    if (moved || s_exp_owed) exp_follow(false);
+    if (lost && s_live_ok && !s_pending) send_all();     // there may be no reading after this one
+    else if (moved || s_exp_owed) exp_follow();
     unlock();
 }
 
@@ -409,37 +484,20 @@ void stage_pedals(const uint16_t *mv)
 // switched with a button, unless that is what changed.
 static void sync_live(const orl_state_t *want)
 {
-    // Settings of the whole preset, one message each (orl_state_msg)
-    sync_eqs(want);
-    sync_dyneqs(want);
-    if (take(want, ORL_ST_FX_TONE, 5) | take(want, ORL_ST_LIB_MARK, 1) | take(want, ORL_ST_DUCK, 2) |
-        take(want, ORL_ST_REV_EXT, 1)) orl_live_settings(want, 3);
-    if (take(want, ORL_ST_MTAP, 44)) {
-        orl_live_settings(want, 6);
-        orl_live_settings(want, 7);
-    }
-    if (s_new_fx) {
-        orl_live_fxx(want, &s_programmed);
-        take(want, ORL_ST_FXX, ORL_ST_DYNEQ - ORL_ST_FXX);
-    }
+    uint16_t turned = 0;                                 // blocks to switch, when they have their settings
     for (int b = 0; b < ORL_BLOCKS; b++) {
-        const uint8_t *w = orl_fx_c(want, b);
-        uint8_t *was = orl_fx(&s_programmed, b), *live = orl_fx(&s_live, b);
-        const uint8_t div = want->b[ORL_ST_TEMPO_DIV + b];
+        const uint8_t *w = orl_fx_c(want, b), *was = orl_fx_c(&s_programmed, b), div = want->b[ORL_ST_TEMPO_DIV + b];
         if (take(want, ORL_ST_TEMPO_DIV + b, 1)) orl_live_div(b, div);
-        for (int i = 0; i < 4; i++) {
-            if (was[2 + i] == w[2 + i]) continue;
-            was[2 + i] = live[2 + i] = w[2 + i];
-            if (i == 0 && div) continue;                     // the pedal works it out, and a Rate sent would end that
-            orl_block_param(b, i, w[2 + i]);
-        }
-        if (was[0] != w[0]) {
-            was[0] = live[0] = w[0];
-            orl_block_on(b, w[0]);
-        }
+        if (div && was[2] != w[2]) orl_fx(&s_live, b)[2] = w[2];   // the pedal works it out, and a Rate sent would end that
+        if (was[0] != w[0]) turned |= (uint16_t)(1u << b);
     }
-    memcpy(s_programmed.b + ORL_ST_SPLIT, want->b + ORL_ST_SPLIT, 9);
-    exp_follow(true);                                    // sends the split too
+    s_programmed = *want;
+    send_all();
+    for (int b = 0; b < ORL_BLOCKS; b++) {
+        if (!(turned >> b & 1)) continue;
+        orl_fx(&s_live, b)[0] = orl_fx_c(want, b)[0];
+        orl_block_on(b, orl_fx_c(want, b)[0]);
+    }
 }
 
 // The same for a state with other effects, or another order, but the same amps and cabs.
@@ -462,14 +520,14 @@ static void sync_chain(const orl_state_t *want)
         const uint8_t model = orl_fx_c(want, b)[1];
         orl_block_type(b, model);
         if (orl_category(b, model) != orl_category(b, live[1])) {
-            memset(s_programmed.b + ORL_ST_EXT_P + b * 4, 0, 4);
             memset(s_live.b + ORL_ST_EXT_P + b * 4, 0, 4);
             // From 1.4.18 on the pedal puts its output level back to 0 dB too: no level, so sync_live sends it
-            if (s_new_fx) s_programmed.b[ORL_ST_OUT_VOL + b] = 0xFF;
+            if (s_new_fx) s_live.b[ORL_ST_OUT_VOL + b] = 0xFF;
         }
         was[0] = live[0] = 0;
         was[1] = live[1] = model;
         memset(was + 2, 0xFF, 4);        // sync_live sends all four
+        memset(live + 2, 0xFF, 4);
     }
     if (take(want, ORL_ST_LANES, ORL_BLOCKS)) orl_lanes(s_live.b + ORL_ST_SPLIT, want->b + ORL_ST_LANES);
     if (take(want, ORL_ST_ORDER, ORL_BLOCKS)) orl_order(want->b + ORL_ST_ORDER);
@@ -889,6 +947,7 @@ static void jam_sync(const tone_t *t)    // these are the amps that sound
     const board_t *b = jam_board();
     memcpy(s_jam.exp, b->exp, sizeof(s_jam.exp));
     for (int i = 0; i < EXP_PEDALS; i++) s_exp[i] = b->exp[i].job < EXP_JOBS ? b->exp[i].job : EXP_NOTHING;
+    memset(s_move, 0, sizeof(s_move));
     exp_watch();
     sync_chain(&st);
     jam_measure();
@@ -1822,6 +1881,7 @@ static esp_err_t tone_new(const tone_t *from, const orl_state_t *st, const char 
     to->amp = amp;
     to->bpm_x10 = 0;
     memset(to->exp, 0, sizeof(to->exp));
+    memset(to->move, 0, sizeof(to->move));
     snprintf(to->name, sizeof(to->name), "%s", name);
     to->st = *st;
     orl_eq_tidy(&to->st);
@@ -1867,15 +1927,18 @@ esp_err_t stage_jam_amps_keep(const char *name)
     return err;
 }
 
-static void jam_sound(const tone_t *t, orl_state_t *st)  // what plays, before the tempo is worked in and without the master EQ
+// What plays, before the tempo is worked in and without the master EQ. Each setting as the favourite or the amps have it, and in
+// `move` what the board's pedals move (the volume and the wah are the caller's).
+static void jam_sound(const tone_t *t, orl_state_t *st, tone_move_t move[EXP_MOVES])
 {
     static EXT_RAM_BSS_ATTR orl_state_t heard;                            // only used locked: this comes from deep in the keyboard's events
     const fav_t *fav[JAM_SWITCHES];
     const int n = jam_favs(fav);
     const tone_tempo_t tempo = { s_bpm, 0, s_tapped, s_clocked };
     jam_in_t in[ORL_BLOCKS];
-    int eq;
+    int eq, n_moves = 0;                                 // two amps for each pedal at the most
     uint16_t free;
+    memset(move, 0, EXP_MOVES * sizeof(*move));
     memcpy(in, s_jam.in, sizeof(in));
     jam_build(t, in, &heard, &eq, &free);                // each effect in the block it has, and the master EQ's left out
     *st = t->st;
@@ -1887,32 +1950,41 @@ static void jam_sound(const tone_t *t, orl_state_t *st)  // what plays, before t
     for (int b = 0; b < ORL_BLOCKS; b++) {
         uint8_t *fx = orl_fx(st, b), *div = &st->b[ORL_ST_TEMPO_DIV + b];
         if (!*div) fx[2] = orl_fx(&heard, b)[2];         // a delay without a note value plays the tapped tempo
-        for (int i = 0; i < JEXP_CONTROLS; i++) {
+        for (int p = 0; p < EXP_PEDALS; p++) {
+            const jam_exp_t *e = &s_jam.exp[p];
             uint8_t v;
-            if ((i >= 4 && !s_new_fx) || !jam_exp(s_jam.exp, s_exp_at, in, b, i, &v)) continue;
-            const uint8_t low = i < 4 ? 0 : ctl_low(st, b, TWEAK_P0 + i);
-            ctl_set(st, b, TWEAK_P0 + i, v < low ? low : v);
-            if (i == 0) *div = 0;                        // the pedal has its time or rate, not the tempo
+            if (!jam_exp(e, (const int[EXP_PEDALS]){ 0, -1 }, in, b, e->i, &v)) continue;      // it isn't this block's
+            if (e->i == 0) *div = 0, fx[2] = orl_fx(&heard, b)[2];         // the pedal has its time or rate, not the tempo
+            if (ctl_sweeps(st, b, TWEAK_P0 + e->i)) {
+                move[n_moves++] = (tone_move_t){ (uint8_t)(p + 1), (uint8_t)b, fx[1], (uint8_t)(TWEAK_P0 + e->i), e->lo, e->hi };
+            } else if (jam_exp(e, (const int[EXP_PEDALS]){ s_exp_at[p], -1 }, in, b, e->i, &v)) {
+                ctl_set(st, b, TWEAK_P0 + e->i, v);      // a 4-tap's Time: a sound's pedal can't have it, so where it is now
+            }
         }
     }
-    if (st->b[ORL_ST_SPLIT]) jam_exp_blend(s_jam.exp, s_exp_at, &st->b[ORL_ST_SPLIT + 8]);
+    for (int p = 0; p < EXP_PEDALS && st->b[ORL_ST_SPLIT]; p++) {
+        const jam_exp_t *e = &s_jam.exp[p];
+        if (e->job == JEXP_BLEND) move[n_moves++] = (tone_move_t){ (uint8_t)(p + 1), TWEAK_MIX, 0, TWEAK_BLEND, e->lo, e->hi };
+    }
 }
 
 esp_err_t stage_jam_sound_keep(const char *name)
 {
     static EXT_RAM_BSS_ATTR orl_state_t st;                               // likewise
+    tone_move_t move[EXP_MOVES];
     esp_err_t err = ESP_ERR_INVALID_STATE;
     tone_t *to;
     lock();
     const tone_t *t = s_jam.on ? jam_amp(0) : NULL;
     if (t) {
-        jam_sound(t, &st);
+        jam_sound(t, &st, move);
         err = tone_new(t, &st, name, false, &to);
     }
     if (err == ESP_OK) {
         const board_t *b = jam_board();
         if (TONE_BPM_OK(s_bpm)) to->bpm_x10 = (uint16_t)s_bpm;
         for (int i = 0; i < EXP_PEDALS; i++) to->exp[i] = b->exp[i].job < EXP_JOBS ? b->exp[i].job : EXP_NOTHING;
+        memcpy(to->move, move, sizeof(move));
         edited();
         NOTE("Saved as a sound: %s", to->name);
     }
@@ -2197,6 +2269,11 @@ static cJSON *sound_json(const tone_t *t)
     cJSON_AddNumberToObject(o, "bpm", t->bpm_x10 / 10.0);
     cJSON *exp = cJSON_AddArrayToObject(o, "exp");
     for (int i = 0; i < EXP_PEDALS; i++) cJSON_AddItemToArray(exp, cJSON_CreateNumber(t->exp[i]));
+    cJSON *mv = cJSON_AddArrayToObject(o, "mv");
+    for (int i = 0; i < EXP_MOVES; i++) {
+        const tone_move_t *m = &t->move[i];
+        if (m->pedal) cJSON_AddItemToArray(mv, cJSON_CreateIntArray((const int[]){ m->pedal, m->block, m->model, m->field, m->lo, m->hi }, 6));
+    }
     return o;
 }
 
@@ -2215,6 +2292,17 @@ static void sound_exp(const cJSON *j, const tone_t *was, tone_t *t)      // like
         const cJSON *x = cJSON_GetArrayItem(e, i);
         t->exp[i] = !e ? (was ? was->exp[i] : EXP_NOTHING)
                   : cJSON_IsNumber(x) && x->valueint > 0 && x->valueint < EXP_JOBS ? (uint8_t)x->valueint : EXP_NOTHING;
+    }
+    const cJSON *mv = cJSON_GetObjectItem(j, "mv"), *x;  // [pedal, block, model, field, heel, toe]
+    memset(t->move, 0, sizeof(t->move));
+    if (!mv && was) memcpy(t->move, was->move, sizeof(t->move));
+    int n = 0;
+    cJSON_ArrayForEach(x, mv) {
+        uint8_t v[6];
+        int i = 0;
+        for (const cJSON *y = x->child; y && i < 6 && cJSON_IsNumber(y) && y->valueint >= 0 && y->valueint < 256; y = y->next) v[i++] = (uint8_t)y->valueint;
+        const tone_move_t m = { v[0], v[1], v[2], v[3], v[4], v[5] };
+        if (i == 6 && n < EXP_MOVES && tone_move_ok(&m)) t->move[n++] = m;
     }
 }
 
@@ -2905,6 +2993,8 @@ static void copy_presets(void)
         f->t.id = old ? old->id : next;
         f->t.bpm_x10 = old ? old->bpm_x10 : 0;           // the pedal's presets have none
         for (int i = 0; i < EXP_PEDALS; i++) f->t.exp[i] = old ? old->exp[i] : EXP_NOTHING;
+        if (old) memcpy(f->t.move, old->move, sizeof(old->move));      // one whose effect has changed does nothing
+        else memset(f->t.move, 0, sizeof(f->t.move));
         unlock();
         if (is_same) {
             same++;

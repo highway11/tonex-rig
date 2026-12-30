@@ -14,6 +14,9 @@ let dynSel = 0, dynDrags = 0, dynShow = localStorage.getItem('dynspectrum') || '
 
 const dynDb24 = v => 2 * ccDb(v), dynCc24 = d => dbCc(d / 2), dynThr = v => v * 60 / 127 - 60, dynKnee = f => 1 + 0.5 * (f >> 1 & 63);
 const dynAtt = v => 0.5 * 200 ** (v / 127), dynRel = v => 10 * 100 ** (v / 127);
+const DYN_ROWS = [[DYN_FREQ, 'frequency', v => hz(bandHz(v)), 'Frequency'], [DYN_Q, 'Q', v => bandQ(v).toFixed(2), 'Q (width)'], [DYN_RANGE, 'range', v => dbs(dynDb24(v)), 'Range'],
+  [DYN_THR, 'threshold', v => dynThr(v).toFixed(1) + ' dB', 'Band threshold'], [DYN_GAIN, 'gain', signedDb, 'Gain'],
+  [DYN_ATT, 'attack', v => fineMs(dynAtt(v)), 'Attack'], [DYN_REL, 'release', v => fineMs(dynRel(v)), 'Release']];      // a band's sliders, and the knee
 function dynOf(b) {                          // the bands as numbers
   const e = dynBands(ed.st, b);
   return [...Array(DYN_BANDS).keys()].map(i => {
@@ -121,13 +124,15 @@ function dynGraph(b) {
     const row = (title, k, show, label, v = e[i * 8 + k], set = x => { own()[i * 8 + k] = x; }, max = 127) =>
       named(range(title, v, show, x => change(() => set(x), `${name} ${label}`), () => { if (ed) ed.gesture = null; }, max), `${name} ${label}`);
     const tell = (r, text) => { r.title = text; return r; };
-    return [row('Frequency', DYN_FREQ, v => hz(bandHz(v)), 'frequency'), row('Q (width)', DYN_Q, v => bandQ(v).toFixed(2), 'Q'),
-      tell(row('Range', DYN_RANGE, v => dbs(dynDb24(v)), 'range'), 'How far it moves when the sound is loud: down cuts, up lifts'),
-      tell(row('Band threshold', DYN_THR, v => dynThr(v).toFixed(1) + ' dB', 'threshold'), 'How loud this range has to be before the band moves: lower means it moves sooner'),
-      tell(row('Gain', DYN_GAIN, signedDb, 'gain'), 'What the band does all the time, loud or not'),
-      tell(row('Knee', DYN_FLAGS, v => (1 + 0.5 * v).toFixed(1) + ' dB', 'knee', e[i * 8 + DYN_FLAGS] >> 1, x => { const o = own(), at = i * 8 + DYN_FLAGS; o[at] = o[at] & 1 | x << 1; }, 63), 'How gradually it starts: small is sudden'),
-      tell(row('Attack', DYN_ATT, v => fineMs(dynAtt(v)), 'attack'), 'How quickly it moves when the sound gets loud'),
-      tell(row('Release', DYN_REL, v => fineMs(dynRel(v)), 'release'), 'How quickly it lets go again')];
+    const hover = {[DYN_RANGE]: 'How far it moves when the sound is loud: down cuts, up lifts',
+      [DYN_THR]: 'How loud this range has to be before the band moves: lower means it moves sooner', [DYN_GAIN]: 'What the band does all the time, loud or not',
+      [DYN_ATT]: 'How quickly it moves when the sound gets loud', [DYN_REL]: 'How quickly it lets go again'};
+    const list = DYN_ROWS.map(([k, label, show, title]) => {
+      const r = row(title, k, show, label);
+      return movable(hover[k] ? tell(r, hover[k]) : r, b, 32 + i * 8 + k);
+    });
+    list.splice(5, 0, tell(row('Knee', DYN_FLAGS, v => (1 + 0.5 * v).toFixed(1) + ' dB', 'knee', e[i * 8 + DYN_FLAGS] >> 1, x => { const o = own(), at = i * 8 + DYN_FLAGS; o[at] = o[at] & 1 | x << 1; }, 63), 'How gradually it starts: small is sudden'));
+    return list;
   }
   function paint(all) {
     dynSel = clamp(dynSel, 0, DYN_BANDS - 1);

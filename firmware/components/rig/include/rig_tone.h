@@ -20,6 +20,13 @@ typedef enum {
     EXP_VOLUME_SLOW,             // half way is -18 dB
     EXP_JOBS
 } exp_job_t;
+// Besides those: any slider of any block, from one value to another. Several on one pedal move together. Since 3.56.
+#define EXP_MOVES 16                                      // for both pedals together
+typedef struct {
+    uint8_t pedal;               // 1 or 2; 0 = nothing here
+    uint8_t block, model, field; // as a tweak_t's: it counts only while the block runs that effect
+    uint8_t lo, hi;              // with the heel down and with the toe down. lo may be the higher one
+} tone_move_t;
 
 typedef struct {
     uint16_t     id;             // 1.. ; 0 = none
@@ -31,6 +38,7 @@ typedef struct {
     uint8_t      amp;            // 1 = an amp preset: amps, cabs, gate and EQs only (tone_amps_only), for Jam mode and to
                                  // start sounds from. Never a song part's. Since 3.39, likewise
     tone_asset_t asset[ORL_KINDS];
+    tone_move_t  move[EXP_MOVES];        // what else the pedals move, in any order. Last, so that an older file is the start of this
 } tone_t;
 #define TONE_BPM_OK(x10) ((x10) >= 200 && (x10) <= 4000)
 
@@ -56,6 +64,12 @@ int tone_exp(const orl_state_t *st, const uint8_t exp[EXP_PEDALS], const int at[
 bool tone_exp_mixer(const orl_state_t *st);
 // Level A and B of the mixer with the pedals at `at`: the sound's own where it isn't the mixer that they move.
 void tone_exp_levels(const orl_state_t *st, const uint8_t exp[EXP_PEDALS], const int at[EXP_PEDALS], uint8_t level[2]);
+
+bool tone_move_ok(const tone_move_t *m);                  // a usable one, whatever its block holds
+bool tone_moves_any(const tone_move_t mv[EXP_MOVES]);
+uint8_t exp_between(uint8_t lo, uint8_t hi, int at);      // at: 0 to 127
+// All that the pedals at `at` do to a sound: the moves, then the volume (which so works on top of them) and the wah.
+void tone_pedals(orl_state_t *st, const uint8_t exp[EXP_PEDALS], const tone_move_t mv[EXP_MOVES], const int at[EXP_PEDALS]);
 
 // What a song part changes in its tone. A tweak counts only while the block still runs the effect
 // it was made for.

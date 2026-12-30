@@ -196,7 +196,7 @@ static bool has(const orl_state_t *st, int b, int field)
     case TWEAK_FIVE: return bands && type_of(st, b) == 6;
     }
     if (four_tap(st, b)) return (field > TWEAK_OWN && field < TWEAK_OWN + TAPS_LEN) || (field >= TWEAK_TAP_TIME && field < TWEAK_TAP_TIME + 4);
-    return bands && field >= TWEAK_OWN && field < TWEAK_OWN + 32;
+    return (bands || orl_is_dyneq(st, b)) && field >= TWEAK_OWN && field < TWEAK_OWN + 32;
 }
 
 uint8_t ctl_get(const orl_state_t *st, int b, int field)
@@ -235,6 +235,7 @@ uint8_t ctl_get(const orl_state_t *st, int b, int field)
         return (uint8_t)(x > 127 ? 127 : x);
     }
     if (four_tap(st, b)) return unit_of(st, b)[field - TWEAK_OWN];
+    if (orl_is_dyneq(st, b)) return orl_dyneq(st, b)[field - TWEAK_OWN];
     eq_bands_of(st, b, e);
     if (field == TWEAK_SHELF_LOW || field == TWEAK_SHELF_HIGH) return (e[EQ_FLAGS] & (field == TWEAK_SHELF_LOW ? EQ_LOW_SHELF : EQ_HIGH_SHELF)) != 0;
     return field == TWEAK_FIVE ? (e[EQ_FLAGS] & EQ_PARAM5) != 0 : e[field - TWEAK_OWN];
@@ -247,6 +248,29 @@ uint8_t ctl_low(const orl_state_t *st, int b, int field)
         return m && m->usual;
     }
     return field == TWEAK_VOL || field == TWEAK_MOTION;
+}
+
+bool ctl_sweeps(const orl_state_t *st, int b, int field)
+{
+    if (!has(st, b, field) || field == TWEAK_ON || picks(st, b, field)) return false;
+    if (b == TWEAK_MIX) return field != TWEAK_MIXER + 2 || st->b[ORL_ST_SPLIT + 1];
+    const uint8_t cat = cat_of(st, b);
+    const bool taps = four_tap(st, b);
+    if (field < TWEAK_EXT) {
+        const uint8_t names = b == 3 || b == 4 ? FX_AMP : b >= 12 ? FX_CAB : cat, model = cat ? (uint8_t)type_of(st, b) : orl_fx_c(st, b)[1];
+        if (field == TWEAK_P0 && (taps || (has(st, b, TWEAK_DIV) && ctl_get(st, b, TWEAK_DIV)))) return false;
+        return fx_param_name(names, model, field - TWEAK_P0) != NULL;
+    }
+    // The Harmonizer's balance and spread are those of its second voice
+    if (field == TWEAK_EXT + 1 || field == TWEAK_EXT + 2) return cat != FX_PITCH || type_of(st, b) != 6 || st->b[ORL_ST_EXT_P + b * 4];
+    if (field < TWEAK_OWN) return true;
+    const int i = field - TWEAK_OWN;
+    if (taps) return field < TWEAK_TAP_TIME && i >= 2 && (i - 2) % 5 >= 2;       // not its flags and times
+    if (orl_is_dyneq(st, b)) return i % 8 != 7;
+    uint8_t e[32];
+    eq_bands_of(st, b, e);
+    const int type = type_of(st, b);
+    return i == 30 || (i / 3 < bands_of(type, e) && (i % 3 == 1 || type == 4 || type == 6 || (type == 7 && e[EQ_FLAGS] & EQ_PARAM5)));
 }
 
 const char *ctl_exp_name(uint8_t model, int i)
@@ -319,6 +343,12 @@ bool ctl_set(orl_state_t *st, int b, int field, uint8_t v)
         } else {
             u[field - TWEAK_OWN] = v;
         }
+        return true;
+    }
+    if (orl_is_dyneq(st, b)) {
+        memcpy(e, orl_dyneq(st, b), ORL_DYNEQ_LEN);
+        e[field - TWEAK_OWN] = v;
+        orl_dyneq_set(st, b, e);
         return true;
     }
     eq_bands_of(st, b, e);

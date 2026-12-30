@@ -19,7 +19,15 @@ brings its own back.
   sound says: nothing, the volume (heel silent, toe the sound's own level) or a CryBaby Wah. The volume comes after the
   amps and before delay and reverb, which ring on: with two paths it is the mixer's levels A and B together, otherwise, or
   with a delay, reverb or freeze inside a path, the amps' Output. It has three curves (half way: -12, -18 or -6 dB). Set it in
-  the web page's sound editor. The wah itself goes on and off like any effect. Each pedal's pot needs 1k to 3.3 V and 1k
+  the web page's sound editor. The wah itself goes on and off like any effect.
+  - From 3.56 a pedal can also move **any slider** of any amp, cab or effect, or of the mixer, and several at once: a delay's mix
+    and a reverb's together, for example. Each has its own value with the heel down and with the toe down (either can be the higher
+    one). Up to 16 in a sound, for both pedals together, besides the volume or the wah. On a computer, right-click a slider in the
+    sound editor; or use the **Pedal A** and **Pedal B** buttons above the chain, on a phone the cards at the end of the page.
+  - Not on a pedal: switches and lists of choices, a time or speed that follows the tempo, a 4-tap delay's times, a Dynamic EQ's knee.
+    With more than two on the move each one gets its steps a little less often, as the pedal takes only so many messages.
+  - A sound that uses this can't be read by a controller version before 3.56: back up before going back. Other sounds can.
+- **Expression pedals, wiring**: each pedal's pot needs 1k to 3.3 V and 1k
   to ground, and 1M from its input to ground: without that, an unplugged pedal sends random positions. Unplugged, the
   sound plays with its own settings. **Menu > Expression pedals: test** shows what they send. Pedal
   firmware before 1.4.16 doesn't glide between the steps: there a moving wah or volume clicks.
@@ -56,8 +64,8 @@ brings its own back.
     is left where the pedal has no unit.
   - **Save** (from 3.44) keeps all that plays as one sound, with the name you type, to use in songs or change on the web page:
     the amps, the effects of the board that are loaded, on or off, with the changes that aren't saved, and the tempo. A pedal that
-    has the volume or a wah has it in the sound too. Whatever else a pedal moves, like one effect's mix, stays where the pedal is
-    at that moment, as a sound can't have that. The master EQ isn't part of it: that is on every sound. It is a copy: Jam mode goes
+    has the volume or a wah has it in the sound too, and from 3.56 also one that moves a control, with the same heel and toe. (Only
+    a 4-tap delay's Time stays where the pedal is at that moment.) The master EQ isn't part of it: that is on every sound. It is a copy: Jam mode goes
     on as it was, and later changes to a favorite or an amp preset don't reach it.
   - An effect that isn't loaded is put into a free block at the press. The pedal has memory for two delays, two reverbs, two
     pitch effects and so on: a third one replaces the one switched on longest ago.

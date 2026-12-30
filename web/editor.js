@@ -29,9 +29,10 @@ const catOf = (b, model) => isAmp(b) ? 32 : isCab(b) ? 33 : kindIn(model) || OWN
 const modelOf = b => sitarAt(b) ? SITAR : EFFECTS[catOf(b, fx(b)[1])][1][isAmp(b) || isCab(b) ? fx(b)[1] : subOf(fx(b)[1])];
 const hex = a => [...a].map(x => x.toString(16).padStart(2, '0')).join('');
 const unhex = s => Uint8Array.from(s.match(/../g), x => parseInt(x, 16));
-const snapshot = () => ({st: hex(tidyEqs(ed.st)), a: [...ed.a], bpm: ed.bpm, exp: [...ed.exp]});
+const snapshot = () => ({st: hex(tidyEqs(ed.st)), a: [...ed.a], bpm: ed.bpm, exp: [...ed.exp], mv: mvOf(ed)});
 const expOf = s => [0, 1].map(i => s.exp?.[i] || 0);                 // a draft from before 3.35 has none
-const same = (x, y) => x.st === y.st && x.a.join() === y.a.join() && (x.bpm || 0) === (y.bpm || 0) && expOf(x).join() === expOf(y).join();
+const same = (x, y) => x.st === y.st && x.a.join() === y.a.join() && (x.bpm || 0) === (y.bpm || 0) && expOf(x).join() === expOf(y).join()
+  && mvOf(x).map(String).sort().join() === mvOf(y).map(String).sort().join();
 
 // ---- what a setting means
 
@@ -173,6 +174,7 @@ function change(f, gesture) {
   ed.compare = false;
   ed.hear = true;
   f();
+  tidyMoves();
   send();
   if (gesture) { bar(); eqLive(); }
   else redraw();
@@ -183,6 +185,7 @@ function undo() {
   ed.a = s.a;
   ed.bpm = s.bpm || 0;
   ed.exp = expOf(s);
+  ed.mv = mvOf(s);
   ed.gesture = null;
   ed.compare = false;
   ed.hear = true;
@@ -295,7 +298,7 @@ function settings(b) {
   }
   out.push(...eqTop(b));
   modelOf(b)[2].forEach(([name], i) => {
-    if (name && !(i === 0 && timed && (sync || bySong || tapped))) out.push(slider(name, fx(b)[2 + i], v => meaning(b, i, v), v => { fx(b)[2 + i] = v; }));
+    if (name && !(i === 0 && timed && (sync || bySong || tapped))) out.push(movable(slider(name, fx(b)[2 + i], v => meaning(b, i, v), v => { fx(b)[2 + i] = v; }), b, 1 + i));
   });
   out.push(...extras(b));
   if (isCab(b) && fx(b)[1]) out.push(h('p', {}, 'Its microphones are edited in OpenRig for now.'));
@@ -331,15 +334,15 @@ function chain() {
 const pathsPicker = () => select([opt(0, 'One path'), opt(1, 'Two paths, each with the full sound'), opt(2, 'Two paths: lows to A, highs to B')],
   split()[0] ? 1 + split()[1] : 0, v => { if (+v) shown = 'mix'; change(() => { split()[0] = +v ? 1 : 0; if (+v) split()[1] = v - 1; }); }, 'Paths');
 function pathSettings() {                    // with two paths
-  const s = split(), set = i => v => { split()[i] = v; };
+  const s = split(), row = (name, i, show) => movable(slider(name, s[i], show, v => { split()[i] = v; }), MIX, 80 + i);
   const pans = (a, b) => () => change(() => { split().set([a, b], 5); });
   return [
       h('div', {className: 'row wrap'}, btn(s[7] & 1 ? 'Phase of B: reversed' : 'Phase of B: normal', () => change(() => { split()[7] ^= 1; })),
         btn('Pan L / R', pans(12, 115), '', 'Pan A left and B right'), btn('Centre both', pans(64, 64))),   // as in OpenRig
-      s[1] ? slider('Split at', s[2], v => Math.round(80 * 50 ** (v / 127)) + ' Hz', set(2)) : null,
-      slider('Blend', s[8], v => v === 64 ? 'both' : v === 0 ? 'only A' : v === 127 ? 'only B' : v < 64 ? 'B ' + Math.round(v / 0.64) + '%' : 'A ' + Math.round((127 - v) / 0.63) + '%', set(8)),
-      slider('A level', s[3], db, set(3)), slider('A pan', s[5], pan, set(5)),
-      slider('B level', s[4], db, set(4)), slider('B pan', s[6], pan, set(6)),
+      s[1] ? row('Split at', 2, splitText) : null,
+      row('Blend', 8, blendText),
+      row('A level', 3, db), row('A pan', 5, pan),
+      row('B level', 4, db), row('B pan', 6, pan),
   ].filter(Boolean);
 }
 const paths = () => h('div', {className: 'card'}, pathsPicker(), split()[0] ? pathSettings() : []);
@@ -357,7 +360,7 @@ function bar() {                             // updated without redrawing the sl
       !ed.hear && btn('Hear it', () => { ed.hear = true; ed.compare = false; send(); render(); }),
       btn(ed.compare ? 'Hearing: before' : 'Hearing: edited', () => { ed.compare = !ed.compare; ed.hear = true; send(); bar(); }, ed.compare ? 'warn' : '', 'Compare with the saved sound', !dirty),
       btn('Undo', undo, '', 'Undo', !ed.undo.length),
-      desk() && btn('Discard changes', () => change(() => { ed.st = libLayout(unhex(ed.saved.st)); ed.a = [...ed.saved.a]; ed.bpm = ed.saved.bpm; ed.exp = expOf(ed.saved); ed.own = false; }), '', 'Discard changes', !dirty)].filter(Boolean);
+      desk() && btn('Discard changes', () => change(() => { ed.st = libLayout(unhex(ed.saved.st)); ed.a = [...ed.saved.a]; ed.bpm = ed.saved.bpm; ed.exp = expOf(ed.saved); ed.mv = mvOf(ed.saved); ed.own = false; }), '', 'Discard changes', !dirty)].filter(Boolean);
   const saves = [btn(n > 1 ? `Save for all ${n} parts` : 'Save', () => keep(), 'go grow', 'Save', !dirty),
       btn(ed.from ? 'Save for this part only' : ed.amp ? 'Save as a new amp preset' : 'Save as a new sound', keepNew, 'grow')];
   if (desk()) barBox.replaceChildren(...listen, ...saves);
@@ -439,7 +442,7 @@ async function setTempo(bpm, typed) {        // 0 = the song's own again, or non
   tempoNow();
 }
 
-// ---- the expression pedals: what each one moves while this sound plays
+// ---- the expression pedals' volume and wah. What else they move, and where it is chosen: moves.js
 
 const EXP = [[0, 'Nothing'], [1, 'Volume'], [4, 'Volume, slower start'], [3, 'Volume, linear'], [2, 'Wah']];
 // As the controller does it (tone_exp_mixer): two paths without a delay, reverb or freeze inside
@@ -451,18 +454,6 @@ function loudPaths() {                       // where the guitar passes no amp t
   if (!split()[0]) return amps.length ? [] : ['this sound'];
   return amps.some(l => l === 0 || l === 3) ? [] : [1, 2].filter(l => !amps.includes(l)).map(l => LANES[l]);
 }
-function pedalRow() {
-  const volume = ed.exp.some(job => job && job !== 2), wah = ed.exp.includes(2);
-  const loud = volume ? loudPaths() : [];
-  const why = wah && !order().some(isWah) ? 'This sound has no CryBaby Wah for the pedal to move: add one under Filter.'
-    : loud.length ? `The volume can't silence ${loud.join(' and ')}: that takes an amp that is on, with Mix at 100%.`
-    : volume ? `Volume, at ${mixerVolume() ? 'the mixer' : "the amps' Output"}: heel down is silent, toe down is the level this sound has.` : '';
-  return h('div', {className: 'row tempo pedals'},
-    ed.exp.map((job, i) => h('label', {className: 'row'}, `Pedal ${'AB'[i]}`,
-      select(EXP.map(([v, t]) => opt(v, t)), job, v => change(() => { ed.exp[i] = +v; }), `Expression pedal ${'AB'[i]}`))),
-    why && h('span', {className: 'small'}, why));
-}
-
 function viewEditor() {
   const t = tone(ed.id), from = ed.from;
   barBox = h('div', {className: 'bar'});
@@ -470,9 +461,10 @@ function viewEditor() {
   return [
     h('div', {className: 'row'}, btn('←', () => show(from ? {tab: 'songs', id: from.song, back: from.back} : {tab: 'sounds'}), 'icon', 'Back'),
       h('div', {className: 'grow'}, h('h1', {}, t ? t.name : '?'), from && h('span', {className: 'small'}, `${song(from.song)?.parts[from.part]?.name}, ${song(from.song)?.name}`))),
-    ...ed.amp ? [ampHelp(), addRow()] : [tempoRow(), pedalRow()],
+    ...ed.amp ? [ampHelp(), addRow()] : [tempoRow()],
     ed.own && h('p', {}, 'Includes the settings this part had of its own.'),
-    chain(), h('h2', {}, 'Paths'), paths(), barBox];
+    chain(), h('h2', {}, 'Paths'), paths(),
+    ...ed.amp ? [] : [h('h2', {}, 'Expression pedals'), h('p', {}, PEDAL_HELP), soundPedals()], barBox];
 }
 
 // ---- opening and keeping
@@ -490,13 +482,13 @@ async function openEditor(id, from) {        // from: {song, part, back} = opene
   if (!d) return markSide();
   stash();                                   // the one we leave
   if (ed?.id === id) d.draft = null;         // the same sound for another part: what the controller has open is ours, see stash
-  const saved = fixLayout({st: d.st, a: d.a, bpm: d.bpm || 0, exp: expOf(d)}), mine = draftOf(id, saved), start = fixLayout(mine?.s || d.draft) || saved, was = editing();
+  const saved = fixLayout({st: d.st, a: d.a, bpm: d.bpm || 0, exp: expOf(d), mv: mvOf(d)}), mine = draftOf(id, saved), start = fixLayout(mine?.s || d.draft) || saved, was = editing();
   const again = mine?.from && from && mine.from.song === from.song && mine.from.part === from.part;
   from ||= mine?.from;
   if (tone(id)?.amp) from = undefined;
   sideAmps = !!tone(id)?.amp;
   if (from) openSong = from.song;
-  ed = {id, from, saved, amp: sideAmps, favs: {}, st: libLayout(unhex(start.st)), a: [...start.a], bpm: start.bpm || 0, exp: expOf(start), undo: mine ? mine.undo : d.draft && !same(d.draft, saved) ? [saved] : [], hear: true, open: -1, own: mine?.own};
+  ed = {id, from, saved, amp: sideAmps, favs: {}, st: libLayout(unhex(start.st)), a: [...start.a], bpm: start.bpm || 0, exp: expOf(start), mv: mvOf(start), undo: mine ? mine.undo : d.draft && !same(d.draft, saved) ? [saved] : [], hear: true, open: -1, own: mine?.own};
   const p = from && song(from.song).parts[from.part];
   if (p?.tweaks && (mine ? !again && from !== mine.from : !d.draft)) {
     const before = snapshot();

@@ -438,7 +438,7 @@ uint16_t jam_fill(orl_state_t *st, uint16_t free, jam_in_t in[ORL_BLOCKS], const
     return lost;
 }
 
-static uint8_t between(const jam_exp_t *e, int at) { return (uint8_t)(e->lo + ((e->hi - e->lo) * at + (e->hi > e->lo ? 63 : -63)) / 127); }
+static uint8_t between(const jam_exp_t *e, int at) { return exp_between(e->lo, e->hi, at); }
 
 bool jam_exp(const jam_exp_t e[EXP_PEDALS], const int at[EXP_PEDALS], const jam_in_t in[ORL_BLOCKS], int block, int i, uint8_t *value)
 {

@@ -11,7 +11,7 @@ WIDE.addEventListener('change', () => { if (lib && !paused) redraw(); });
 const HUE = {1: '#e0b040', 2: '#e0b040', 3: '#ff8550', 13: '#ff8550', 4: '#5fcf80', 5: '#e58fd0', 6: '#6aa5ff', 7: '#6aa5ff', 8: '#c5a3ff',
   9: '#45d0c5', 10: '#b794ff', 11: '#d8b08a', 12: '#8fd3ff', 14: '#ff9d9d', 15: '#7fd6a8', 32: '#ff7373', 33: '#d0a980'};
 const UNDO_KEPT = 30;
-let shown = 3;                               // the tile whose settings are open: a block, 'mix', 'master' or 'out'. Stays between sounds
+let shown = 3;                               // the tile whose settings are open: a block, 'mix', 'pedals', 'master' or 'out'. Stays between sounds
 
 // ---- drafts: {s: the changed sound, base: what was saved then, name, undo, own, from, part}
 
@@ -205,7 +205,7 @@ function leftColumn() {
 
 let stepTimer;
 addEventListener('keydown', e => {           // up and down: the next sound
-  if (!desk() || paused || covered || menu || e.ctrlKey || e.altKey || e.metaKey || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
+  if (!desk() || paused || covered || menu || pop || e.ctrlKey || e.altKey || e.metaKey || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
   if (!(editing() || view.tab === 'sounds') || document.activeElement.matches('input:not([type=search]),select')) return;
   if (sideSongs) { e.preventDefault(); return stepPart(e.key === 'ArrowUp' ? -1 : 1, e.repeat); }
   const rows = [...sideList.children], at = rows.findIndex(r => r.classList.contains('here'));
@@ -791,7 +791,7 @@ function takeLoud(s) {
 
 // ---- the chain
 
-const chosenTile = () => (shown === 'mix' && !split()[0]) || hidden(shown) ? 3 : shown;
+const chosenTile = () => (shown === 'mix' && !split()[0]) || (shown === 'pedals' && ed.amp) || hidden(shown) ? 3 : shown;
 function pick(x) { shown = x; render(); }
 function fixed(id, kind, name, hue, end) {   // a tile that stays where it is; `id`: what it opens, if anything
   const at = id === 'out' ? OUT : id === 'in' ? IN : -1;                                       // the level it shows
@@ -876,6 +876,7 @@ function detail() {
   if (x === 'master') return masterPanel();
   if (x === 'out') return outPanel();
   if (x === 'in') return inPanel();
+  if (x === 'pedals') return pedalPanel();
   if (x === 'mix') {
     return h('div', {className: 'panel', style: '--hue:#e0b040'}, h('h2', {}, h('b', {}, 'Two paths'), 'Mixer'), h('div', {className: 'knobs'}, pathSettings()));
   }
@@ -927,6 +928,6 @@ function viewDesk() {
       h('div', {className: 'grow'}, soundTitle(t), s && h('span', {className: 'small'}, `${s.parts[from.part]?.name}, ${s.name}`), ed.amp && ampHelp()), ed.amp ? null : tempoRow()),
     barBox,
     ed.own && h('p', {}, 'Includes the settings this part had of its own.'),
-    h('div', {className: 'row paths'}, pathsPicker(), h('span', {className: 'small'}, 'Drag a tile to move it, click it for its settings'), ed.amp ? addRow() : pedalRow(), h('span', {className: 'grow'}), meterSwitch()),
+    h('div', {className: 'row paths'}, pathsPicker(), h('span', {className: 'small'}, ed.amp ? 'Drag a tile to move it, click it for its settings' : 'Drag a tile to move it, click it for its settings. Right-click a slider to put it on a pedal'), ed.amp ? addRow() : pedalButtons(), h('span', {className: 'grow'}), meterSwitch()),
     h('div', {className: 'work'}, flow(), levelsBox(), detail())];
 }

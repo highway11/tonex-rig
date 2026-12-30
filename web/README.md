@@ -3,7 +3,7 @@
 `index.html` is the page, `editor.js` the sound editor, `extras.js` its settings outside a block's four knobs
 (the 4-tap delay's taps, wet cuts, Kill Dry, ducking, the gate's key, EQ bands and cuts, Freeze motion, the
 Shimmer Plate's interval),
-`presets.js` favourite effects and amp presets, `jam.js` the jam boards,
+`presets.js` favourite effects and amp presets, `moves.js` what the expression pedals move in a sound, `jam.js` the jam boards,
 `desk.js` its layout on a wide window with a mouse (with the drafts and the master EQ), `songs.js` the songs in that layout's left column, `import.js` turns files into
 what the pedal stores, and `effects.js` is the list of effects, made from
 OpenRig's catalogue by `tools/gen_fx_names.py`. They are built into the firmware, so a change needs a new
@@ -33,6 +33,11 @@ How it works:
   another slot and fades over. `/api/now` says which firmware the pedal runs ("" while not connected); the
   editor warns when a Shimmer Plate, one of OpenRig 1.6's effects or a setting of its own needs a newer one. `temp` is the pedal's processor temperature in °C (from 1.3.81
   on, else 0), shown beside the CPU: orange from 75, red from 85, as in OpenRig.
+- What an expression pedal moves (`moves.js`, since 3.56) goes along with the sound as `mv`: up to 16 x `[pedal 1 or 2, block, type,
+  field, heel, toe]`, `tone_move_t` in `rig_tone.h`; the fields are those of `rig_ctl.h`. Left out, the controller keeps what the
+  sound has. The volume and the wah stay in `exp`. `controlsIn` lists what can be moved in a block, the same as `ctl_sweeps` in
+  `rig_ctl.c` (a test compares them). A new slider of a sound needs an entry there and `movable(row, block, field)` around it, for
+  the right-click. A block that gets another type takes along the controls that type has by the same name (`tidyMoves`).
 - The songs beside the sounds (`songs.js`, since 3.51): a click sends `POST /api/play`, then opens the part's sound with
   `from: {song, part, side: true}`, heard as any open sound. One click at a time, and only the last one counts (`openPart`).
   The menu is
