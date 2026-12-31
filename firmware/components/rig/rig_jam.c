@@ -37,7 +37,8 @@ static int most_of(uint8_t cat, uint8_t type)            // that the pedal has m
     switch (cat) {
     case FX_DELAY: case FX_REVERB: case FX_PITCH: return 2;
     case FX_MOD1: return type < 5 ? 2 : ORL_BLOCKS;      // the wideners: as many as there are blocks
-    case FX_ACOUSTIC: case FX_FREEZE: case FX_FEEDBACK: return 1;
+    case FX_ACOUSTIC: return type == ORL_SUB_PICKUP ? ORL_BLOCKS : 1;
+    case FX_FREEZE: case FX_FEEDBACK: return 1;
     case FX_MOD2: return type == 5 ? 2 : ORL_BLOCKS;     // Rotary
     case FX_EXT: return type && type != 7 ? 2 : ORL_BLOCKS;
     default: return ORL_BLOCKS;
@@ -52,7 +53,8 @@ int jam_pick(const orl_state_t *st, const fav_t *f, uint16_t pool, const uint32_
     int n = 0;
     for (int b = 0; b < ORL_BLOCKS; b++) {
         const uint8_t model = orl_fx_c(st, b)[1];
-        if (orl_category(b, model) != cat || (by_type && orl_sub(model) != type) || (cat == FX_MOD1 && type < 5 && orl_sub(model) >= 5)) continue;
+        if (orl_category(b, model) != cat || (by_type && orl_sub(model) != type) || (cat == FX_MOD1 && type < 5 && orl_sub(model) >= 5)
+            || (cat == FX_ACOUSTIC && type != ORL_SUB_PICKUP && orl_sub(model) == ORL_SUB_PICKUP)) continue;
         same |= (uint16_t)(1u << b);
         n++;
     }
@@ -69,6 +71,7 @@ int jam_pick(const orl_state_t *st, const fav_t *f, uint16_t pool, const uint32_
 static int rank(uint8_t cat, uint8_t type)   // the usual order of effects
 {
     if (cat == FX_MOD1 && type >= 5) return type == 7 ? 14 : 10;       // the Stereo Expander widens all of them
+    if (cat == FX_ACOUSTIC && type == ORL_SUB_PICKUP) return 0;        // right after the Gate
     switch (cat) {
     case 1:           return 0;          // Gate
     case FX_FILTER:   return 1;
@@ -481,7 +484,7 @@ int jam_cost(const orl_state_t *st, const tone_t *t)
         [FX_PITCH] = { 20, 20, 38, 40, 20, 29, 55, 20 },
         [FX_DELAY] = { 50, 30, 30, 40, 30, 28, 51, 31, 50 },
         [FX_REVERB] = { 70, 70, 70, 70, 101, 30, 34, 49 },
-        [FX_ACOUSTIC] = { 49, 48, 49, 49, 80, 80, 49, 49 },
+        [FX_ACOUSTIC] = { 49, 48, 49, 49, 80, 80, 10, 49 },
         [FX_FREEZE] = { 50, 50, 10, 30, 50, 50, 50, 50 },
         [FX_BOOST] = { 10, 10, 10, 10, 41, 30, 10, 10 },
         [FX_FEEDBACK] = { 50, 60, 70, 65, 55, 40, 60, 55 },

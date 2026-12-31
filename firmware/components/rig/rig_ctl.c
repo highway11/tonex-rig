@@ -117,6 +117,11 @@ static const more_t MORE[] = {
     { FX_DELAY, ORL_SUB_TWIN, 1, 45, "Speed", NULL }, { FX_DELAY, ORL_SUB_TWIN, 2, 39, "Satur.", NULL },
     { FX_DELAY, ORL_SUB_TWIN, 3, 0, "Spacing", PICK("3/4", "2/3", "1/2", "Golden") },
     { FX_REVERB, 2, 0, 0, "Modul.", NULL }, { FX_REVERB, 5, 0, 0, "Modul.", NULL }, { FX_REVERB, 6, 0, 0, "Modul.", NULL }, { FX_REVERB, 7, 0, 0, "Modul.", NULL },
+    // The Pickup: first the one that is played, then what it becomes, which the pedal counts on from the Soapbar
+    { FX_ACOUSTIC, ORL_SUB_PICKUP, 0, 0, "Yours", PICK("S-Type", "Hot S-Type", "T-Type", "JM-Type", "Stacked SC", "Soapbar", "Hot Soapbar", "Vintage HB",
+        "Modern HB", "Hot HB", "Ceramic HB", "Active HB", "FT-Type HB", "Mini HB", "FB-Type HB", "WR-Type HB") },
+    { FX_ACOUSTIC, ORL_SUB_PICKUP, 1, 0, "Becomes", PICK("Soapbar", "Hot Soapbar", "Vintage HB", "Modern HB", "Hot HB", "Ceramic HB", "Active HB",
+        "FT-Type HB", "Mini HB", "FB-Type HB", "WR-Type HB", "S-Type", "Hot S-Type", "T-Type", "JM-Type", "Stacked SC") },
     { FX_ACOUSTIC, ANY, 0, 64, "Chamber", NULL }, { FX_ACOUSTIC, ANY, 1, 64, "Attack", NULL },
     { FX_FREEZE, 2, 0, 0, "Curve", PICK("Violin", "Straight", "S-curve") },
     { FX_FREEZE, 3, 0, 0, "Grab", PICK("Every attack", "Always, slipping", "While held") },
@@ -615,6 +620,10 @@ static bool param_text(uint8_t cat, int type, int i, int v, char *o, size_t n)  
     if (cat == FX_FREEZE && type < 2 && i < 3) {
         if (i == 0) snprintf(o, n, "%.0f%%", (double)(150 * t));
         else fine_ms(i == 1 ? 5 * exp2f(8.2288f * t) : 20 * exp2f(7.2288f * t), o, n);
+        return true;
+    }
+    if (cat == FX_ACOUSTIC && type == ORL_SUB_PICKUP && (i == 1 || i == 2)) {
+        db(i == 1 ? (v - 64) * 6.0f / 64 : twelve(v), o, n);
         return true;
     }
     if (cat == FX_ACOUSTIC && i == 1 && v != 64) {

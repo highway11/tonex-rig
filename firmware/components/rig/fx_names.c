@@ -101,6 +101,7 @@ static const model_t CAT11[] = {
     { "Nylon", { "Body", "Tone", "Piezo", "Level" }, { 110, 64, 28, 64 } },
     { "12-Str Dread", { "Body", "Tone", "12-Str", "Level" }, { 110, 64, 28, 64 } },
     { "12-Str Jumbo", { "Body", "Tone", "12-Str", "Level" }, { 110, 64, 28, 64 } },
+    { "Pickup", { "Amount", "Peak", "Body", "Level" }, { 127, 64, 64, 64 } },
 };
 static const model_t CAT12[] = {
     { "Freeze (Latch)", { "Pad", "Rise", "Fall", "Tone" }, { 96, 24, 56, 86 } },
@@ -186,7 +187,7 @@ static const struct { const char *name; const model_t *model; uint8_t models; } 
     [8] = { "Pitch", CAT8, 8 },
     [9] = { "Delay", CAT9, 9 },
     [10] = { "Reverb", CAT10, 8 },
-    [11] = { "Acoustic Sim", CAT11, 6 },
+    [11] = { "Acoustic Sim", CAT11, 7 },
     [12] = { "Audio Freeze", CAT12, 4 },
     [13] = { "Boost / Fuzz", CAT13, 6 },
     [14] = { "Feedbacker", CAT14, 8 },

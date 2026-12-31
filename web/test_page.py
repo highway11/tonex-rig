@@ -1706,6 +1706,27 @@ def test_sitar(wide):
     expect(page.get_by_role("slider", name="Buzz")).to_have_count(0)
 
 
+def test_pickup(wide):
+    page = wide
+    dev.S["pedal"] = "1.4.20"
+    pick(page, "Lead Boost")
+    tile(page, 8).locator(".face").click()
+    page.get_by_label("Kind of effect").select_option("11")
+    page.get_by_label("Type", exact=True).select_option(str(11 << 3 | 6))
+    yours, becomes = (page.get_by_role("group", name=n, exact=True) for n in ("Your pickup", "Becomes"))
+    expect(yours.get_by_role("button")).to_have_count(16)
+    expect(becomes.get_by_role("button").first).to_have_text("Soapbar")
+    expect(page.get_by_text("Body chamber")).to_have_count(0)
+    expect(page.get_by_text("It needs pedal firmware that has it")).to_be_visible()
+    yours.get_by_role("button", name="T-Type SC").click()
+    becomes.get_by_role("button", name="Vintage HB").click()
+    slide(page, "Body", 80)
+    st = heard(page)
+    assert list(st[18 + 48:24 + 48]) == [1, 11 << 3 | 6, 127, 64, 80, 64] and list(st[711 + 32:715 + 32]) == [2, 2, 0, 0]
+    expect(page.locator(".slide", has=page.get_by_role("slider", name="Body")).locator(".small")).to_have_text("+3.0 dB")
+    page.screenshot(path=OUT / "wide_pickup.png")
+
+
 def test_harmonizer_second_voice(wide):
     page = wide
     dev.S["pedal"] = "1.4.12"

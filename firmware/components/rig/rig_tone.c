@@ -305,7 +305,7 @@ bool tone_ok(const orl_state_t *st)
         if (at >= ORL_BLOCKS || fx[0] > 1 || st->b[ORL_ST_LANES + b] > 3) return false;
         seen |= (uint16_t)(1u << at);
         if (cat == 0 ? fx[1] > 16 : fx_model_name(cat, orl_sub(fx[1]))[0] == '?') return false;
-        n[cat] += !(cat == FX_MOD1 && (fx[1] & 7) >= 5);     // the wideners have memory for every block, as has the Doubler
+        n[cat] += !(cat == FX_MOD1 && (fx[1] & 7) >= 5) && !(cat == FX_ACOUSTIC && (fx[1] & 7) == ORL_SUB_PICKUP);     // the wideners have memory for every block, as have the Doubler and the Pickup
         rotary += cat == FX_MOD2 && (fx[1] & 7) == 5;
         freeze += cat == FX_FREEZE && (fx[1] & 7) < 2;
         grabber += cat == FX_FREEZE && (fx[1] & 7) == 3;

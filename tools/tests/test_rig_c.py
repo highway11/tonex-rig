@@ -1745,6 +1745,8 @@ def test_jam_pick(lib, presets):
     assert pick(fav(10, 6), HOLDS) == 0                          # reverbs have their own two
     put(0, fav(15, 1), True), put(1, fav(15, 1), True)
     assert pick(fav(15, 1), HOLDS) == 0 and pick(fav(15, 2), HOLDS) == 2      # two of each type there
+    put(2, fav(11, 6), True)
+    assert pick(fav(11, 6), HOLDS) == 5 and pick(fav(11, 0), HOLDS) == 5      # a Pickup is no acoustic body: any free block for either
     assert lib.tone_ok(ct.byref(s))
 
 
@@ -2264,3 +2266,29 @@ def test_sitar(lib):
     assert out.value == b"50%"
     assert lib.tone_ok(ct.byref(s)) and lib.ctl_get(ct.byref(s), 0, 6) == 2
     assert lib.ctl_set(ct.byref(s), 0, 5, 0) and knobs() == usual
+
+
+def test_pickup(lib):
+    """The Pickup, Acoustic Sim type 6: the pickup that is played, the one it becomes, and room for more than one."""
+    ctl_lib(lib)
+    f = Fav()
+    assert lib.fav_start(ct.byref(f), 11, 6)
+    s = State()
+    lib.fav_state(ct.byref(s), ct.byref(f))
+    assert [c_.name.decode() for c_ in controls(lib, s, 0)][:6] == ["Amount", "Peak", "Body", "Level", "Yours", "Becomes"]
+    assert [lib.ctl_get(ct.byref(s), 0, i) for i in range(1, 7)] == [127, 64, 64, 64, 0, 0]
+    out = ct.create_string_buffer(24)
+
+    def text(field, v):
+        lib.ctl_text(ct.byref(s), 0, field, v, out, 24)
+        return out.value.decode()
+    yours, becomes = ([text(field, v) for v in range(16)] for field in (5, 6))
+    assert yours[0] == "S-Type" and becomes[0] == "Soapbar" and len(set(yours)) == 16
+    assert becomes == yours[5:] + yours[:5]              # as the pedal counts them: (ext[1] + 5) & 15
+    assert (text(2, 0), text(2, 64), text(3, 80), text(4, 127)) == ("-6.0 dB", "0.0 dB", "+3.0 dB", "+12.0 dB")
+    assert lib.ctl_set(ct.byref(s), 0, 6, 15) and not lib.ctl_set(ct.byref(s), 0, 6, 16)
+    assert lib.tone_ok(ct.byref(s))
+    s.b[18 + 6 + 1], s.b[18 + 12 + 1] = 11 << 3 | 6, 11 << 3                # another Pickup, and an acoustic body
+    assert lib.tone_ok(ct.byref(s))
+    s.b[18 + 30 + 1] = 11 << 3 | 1                       # but one body is all the pedal has memory for
+    assert not lib.tone_ok(ct.byref(s))

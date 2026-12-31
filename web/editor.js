@@ -134,6 +134,7 @@ function meaningOf(cat, sub, i, v) {
   if (cat === 4) return i < 3 ? curveDb(v) : gainDb(0.5 + 1.5 * t);
   if (cat === 14 && i < 3) return i === 0 ? (160 * t * t).toFixed(0) + '%' : i === 1 ? time(100 * 2 ** (5 * t)) : (-12 - 48 * t).toFixed(0) + ' dB';
   if (cat === 12 && sub < 2 && i < 3) return i === 0 ? (150 * t).toFixed(0) + '%' : fineMs(i === 1 ? 5 * 2 ** (8.2288 * t) : 20 * 2 ** (7.2288 * t));
+  if (cat === 11 && sub === 6 && (i === 1 || i === 2)) return i === 1 ? dbs((v - 64) * 6 / 64) : twelve(v);
   if (cat === 11 && i === 1) return v === 64 ? 'Centre' : v < 64 ? 'Dark ' + Math.round((64 - v) / 0.64) + '%' : 'Bright ' + Math.round((v - 64) / 0.63) + '%';
   if (cat === 11 && i === 3) return twelve(v);
   const own = NEW_MEANING[[cat, sub, i].join('/')];

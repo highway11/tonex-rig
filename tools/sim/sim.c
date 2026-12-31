@@ -2278,7 +2278,7 @@ static void jam_touch(void)              // boards, favourites and amps changed 
     }
     jam_tap(2); run(300);
     static const struct { uint8_t cat, type; const char *shot; } LOOK[] = { { FX_DELAY, 8, "17s_twin" }, { FX_DELAY, 6, "17t_taps" }, { FX_EQ, 5, "17u_graphic" },
-        { FX_EQ, 6, "17v_param" }, { FX_PITCH, 6, "17w_harmony" }, { FX_REVERB, 7, "17x_shimmer" }, { FX_FREEZE, 3, "17y_grab" },
+        { FX_EQ, 6, "17v_param" }, { FX_PITCH, 6, "17w_harmony" }, { FX_REVERB, 7, "17x_shimmer" }, { FX_ACOUSTIC, 6, "17zd_pickup" }, { FX_FREEZE, 3, "17y_grab" },
         { FX_MOD1, 5, "17z_modern" }, { FX_MOD1, 6, "17za_haas" }, { FX_MOD1, 7, "17zb_expander" }, { FX_EXT, 7, "17zc_doubler" } };
     for (size_t i = 0; i < sizeof(LOOK) / sizeof(LOOK[0]); i++) {     // the ones with the most
         CHECK(fav_start(&f, LOOK[i].cat, LOOK[i].type) && stage_fav_add(&f) == ESP_OK, "%s", LOOK[i].shot);

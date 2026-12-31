@@ -87,6 +87,9 @@ brings its own back.
 - **Sitar** (from 3.53; needs a pedal test build): the String Resonator with its chord at **Sitar** makes an electric sitar from the
   guitar's own string. Its knobs are then Buzz, Strings (others that ring along, tuned to **Key**), Tone and Mix. Put it before the amp;
   it is for single notes.
+- **Pickup** (from 3.60; needs a pedal test build): **Acoustic Sim > Pickup** makes the pickup you play sound like another. Choose yours and
+  what it becomes, out of 16; Amount goes from one to the other, Peak is how much the new one's treble peak stands out, and Body lifts the
+  low mids, which no pickup does by itself. A hotter pickup is louder too, so the amp breaks up more. Put it first, or right after the gate.
 - **Latency** (from 3.50; **Menu > Latency**, or **More** on the web page): how much sound the pedal works on at a time. **Low
   Latency** (12 samples) answers quickest; **High Headroom** (48) takes less CPU, so more effects fit, and is about 3 ms later. It
   needs pedal firmware with both, a test build for now (OpenRig's pull request 176); the page says so when the pedal can't. The

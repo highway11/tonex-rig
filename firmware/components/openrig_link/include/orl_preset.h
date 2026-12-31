@@ -85,6 +85,7 @@ uint8_t orl_category(int block, uint8_t model);          // the effect's, number
 // The type within its category: 0..7, and 8 for the Twin Echo, the Delay's ninth. Its number is one the Gate doesn't use.
 #define ORL_MODEL_TWIN 11
 #define ORL_SUB_TWIN    8
+#define ORL_SUB_PICKUP  6                       // of the Acoustic Sim: one pickup made to sound like another (a test build of the pedal has it)
 static inline uint8_t orl_sub(uint8_t model) { return model == ORL_MODEL_TWIN ? ORL_SUB_TWIN : model & 7; }
 int orl_ext_used(int block, uint8_t model);              // how many of its four further settings an effect has
 

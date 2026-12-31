@@ -63,7 +63,12 @@ const NEWER = [1, 4, 4];                      // settings with this at the end c
 const BODY = [['Body chamber', 64, v => percent(v), 'How big the guitar\'s body sounds'],
   ['Pick attack', 64, v => Math.round((v - 1) * 200 / 126) + '%', 'How much the pick\'s snap is brought out', NEWER]];
 const REV_MOD = [['Modulation', 0, v => v ? Math.round((v - 1) * 100 / 126) + '%' : 'Usual', 'How much the reverb\'s tail moves', NEWER]];
+// The Pickup: the pedal counts what it becomes on from the Soapbar (MORE in rig_ctl.c)
+const PICKUPS = ['S-Type SC', 'Hot S-Type', 'T-Type SC', 'JM-Type SC', 'Stacked SC', 'Soapbar', 'Hot Soapbar', 'Vintage HB', 'Modern HB', 'Hot HB', 'Ceramic HB', 'Active HB',
+  'FT-Type HB', 'Mini HB', 'FB-Type HB', 'WR-Type HB'];
 const FURTHER = {
+  '11/6': [['Your pickup', 0, PICKUPS, 'The pickup you play. SC is a single coil, HB a humbucker'],
+    ['Becomes', 0, [...PICKUPS.slice(5), ...PICKUPS.slice(0, 5)], 'The pickup it is made to sound like. Soapbar is a P-90']],
   '1/2': [['Max reduction', 0, v => v ? Math.round((v - 1) * 54 / 126 - 60) + ' dB' : 'No limit', 'The most it turns down: less makes for a smoother decay', NEWER]],
   '9/8': [null, ['Mod rate', 45, v => (0.1 * 100 ** ((v - 1) / 126)).toFixed(v < 65 ? 2 : 1) + ' Hz', 'How fast Mod Depth sways the two echoes'],
     ['Saturation', 39, v => Math.round((v - 1) * 100 / 126) + '%', 'Presses loud notes together and darkens the echoes, as tape does'],
@@ -93,11 +98,11 @@ const FURTHER = {
 // The String Resonator with its chord at Sitar has other knobs (SITAR in rig_ctl.c)
 const RESONATOR = 15 << 3 | 5, SITAR = ['Electric Sitar', 'Sitar', [['Buzz', 64], ['Strings', 0], ['Tone', 64], ['Mix', 127]]];
 const isSitar = (model, ext) => model === RESONATOR && ext === 6, sitarAt = b => isSitar(fx(b)[1], ed.st[AT.ext + b * 4]);
-const HARMONIZER = 8 << 3 | 6, EXPANDER = 6 << 3 | 7;
+const PICKUP = 11 << 3 | 6, HARMONIZER = 8 << 3 | 6, EXPANDER = 6 << 3 | 7;
 function further(b, model) {
   if (isAmp(b) || isCab(b)) return [];
   const cat = catOf(b, model);
-  return cat === 11 ? BODY : FURTHER[cat + '/' + subOf(model)] || [];
+  return cat === 11 && subOf(model) !== 6 ? BODY : FURTHER[cat + '/' + subOf(model)] || [];
 }
 function from1(slide) { slide.querySelector('input').min = 1; return slide; }
 function furtherRows(b) {
@@ -123,6 +128,7 @@ function furtherRows(b) {
   });
   if (model === HARMONIZER && !oneVoice) rows.push(h('p', {}, 'Voice 2 needs pedal firmware that has it (a test build for now). Any other plays voice 1 alone.'));
   if (sitarAt(b)) rows.push(h('p', {}, 'Sitar needs pedal firmware that has it (a test build for now). Any other plays the strings in fifths.'));
+  if (model === PICKUP) rows.push(h('p', {}, 'Put it first, or right after the gate. It needs pedal firmware that has it (a test build for now): any other plays an acoustic guitar body instead.'));
   const flag = (bit, name, hover) => {
     if (!ok && !(ed.st[AT.fxx] & bit)) return;
     if (!ok) lost.push(name);

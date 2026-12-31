@@ -550,3 +550,15 @@ cost is not known.
 - A distorted pulse per cycle has the same harmonics and sounds like a fuzz. A delay that the string's own swing moves (a sitar's flat bridge) doesn't,
   up to about 13 samples of it; at three times that it starts to.
 - The pedal's tuner takes about 100 ms for a new note. The sitar searches by itself every 5 ms and has it in about 20.
+
+## One pickup made to sound like another (2026-12-30)
+
+Branch `pickup-revoice` (local, on `sitar-mode`): Acoustic Sim type 6, `fw/pickup.h`. The model is `tools/match/pickup.py`; `pickup_clips.py` plays
+recordings through it and OpenRig's own amp models. `firmware/updates/pedal-1.4.20-pickup.orb`, reports 1.4.20, has the Sitar too; controller 3.60 shows
+both choices. Not on the pedal yet.
+
+- Three biquads and a gain: the coil's resonance and the window of string it senses, both target over source, and Body. Its state fits in the acoustic
+  slot, so it takes no OCRAM, ITCM or DTCM (the first is full). As many of them as there are blocks.
+- A Strat as a P-90: the peak goes from 4.3 to 2.7 kHz, 12 dB less at 5 kHz and up, 4 dB louder. The low mids stay as they were.
+- The pedal's code is within -56 dB of the model for all 256 pairs. Only the Strat, P-90 and PAF inductances are from published ranges.
+- A hot humbucker as a Strat needs up to 20 dB more treble, and its hiss comes up with it.
