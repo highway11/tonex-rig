@@ -3641,6 +3641,11 @@ int main(int argc, char **argv)
     tap_on("Turn on"); run(200); shot("24_wifi_hotspot");
     s_wifi.state = NET_HOME; strcpy(s_wifi.name, "Home"); strcpy(s_wifi.home, "Home"); strcpy(s_wifi.ip, "192.168.1.57");
     shot("25_wifi_home");
+    CHECK(find_text(lv_scr_act(), "tonex.local") && find_text(lv_scr_act(), "192.168.1.57") && find_text(lv_scr_act(), "482913"), "address and code");
+    s_wifi.state = NET_HOTSPOT; s_wifi.home_failed = true; strcpy(s_wifi.name, "ToneX-Rig-5460"); strcpy(s_wifi.ip, "192.168.4.1");
+    shot("25b_wifi_failed");
+    CHECK(find_text(lv_scr_act(), "Could not join Home") && find_text(lv_scr_act(), "kd7mwp3xqa"), "the hotspot when home failed");
+    s_wifi.home_failed = false;
     tap_on("Turn off"); run(200); tap_on("Close");
     stage_goto(0, 4); run(2500);
     press(4); run(1500);

@@ -163,7 +163,9 @@ you dial it in; **Both** brings the mixer back, and the sound is saved with the 
 shows each amp's path as it leaves the mixer: its highest level over the last few seconds (**Memory**) and its
 loudness, which amp is louder, and a button that turns the louder amp's Output (or Level) down by that much.
 **Loudness** is the whole sound's, in LUFS, measured before the pedal's volume: set a **Target** (or **Use this
-sound's**), then play the same thing on each sound and press the button to match it.
+sound's**), then play the same thing on each sound and press **Raise both amps** (or Lower) to match it. The list
+beside the button follows what is measured, half a dB at a time. It stays when you stop playing and while the mouse is
+on it. Pick another amount there to use that instead; **Auto** follows again, and so does the next sound.
 
 A song part can have **No sound yet**: on stage, the sound that played before it plays on. The song list and the
 setlists show which songs have such parts. Deleting a sound (**Delete** beside its name on a wide screen, or the

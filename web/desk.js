@@ -508,7 +508,32 @@ let holdS = HOLD_S.includes(+localStorage.getItem('memory')) ? +localStorage.get
 let target = parseFloat(localStorage.getItem('target'));                // the loudness all sounds should have; NaN = none
 let polls = [], frames = [];                                            // {t, v}: the levels; {t, b, i, o}: loudness, dB
 const rot = {b: -1, since: 0, until: 0, got: 0, heard: 0};              // the block being analysed; how much of it came; when the pedal last sent any
-function forget() { polls = []; frames = []; drawLevels(); }
+function forget() { polls = []; frames = []; noAdvice(); drawLevels(); }
+
+// How much to turn the amps up or down to reach the target. It is worked out while you play and stays when you
+// stop, so there is time to reach for the button: `steady` is the loudness it comes from, `advice` the dB shown
+// (half a dB at a time), `handDb` the dB the player picked instead (null = follow the advice).
+const ADVICE_MAX = 20, FADED = 2 * 6;                                   // FADED: 6 dB below the loudest, in the meters' steps
+let steady = null, advice = null, handDb = null, adviceOf = '', adviceFrom = 0;   // the sound it is for, and since when
+function noAdvice() { steady = null; advice = null; }
+function playing() {                          // not fading out: that would ask for more and more
+  const P = points(), bs = (P.two ? [P.aPeak, P.bPeak] : [P.end.b]).filter(b => b >= 0), t = performance.now();
+  const top = since => polls.reduce((m, x) => x.t >= since ? Math.max(m, ...bs.map(b => x.v[AFTER + b] || 0)) : m, 0), all = top(adviceFrom);
+  return all > 0 && top(Math.max(adviceFrom, t - 700)) >= all - FADED;
+}
+function advise(whole, held) {
+  const st = ed.id + ' ' + hex(ed.st);
+  if (st !== adviceOf) {                      // another sound, or this one was changed: measured again
+    adviceOf = st;
+    adviceFrom = performance.now();
+    noAdvice();
+  }
+  if (whole != null && playing()) steady = whole;
+  if (steady == null || isNaN(target)) { advice = null; return; }
+  if (held && advice) return;                 // the mouse is on it: what it says is what it does
+  const want = clamp(target - steady, -ADVICE_MAX, ADVICE_MAX);
+  if (advice == null || Math.abs(want - advice) > 0.35) advice = Math.abs(want) < EVEN ? 0 : Math.round(want * 2) / 2;
+}
 
 const auditionable = () => !!ed && !!split()[0] && !split()[1];         // two paths with the full sound each
 const soloNow = () => auditionable() && ed.solo || 0;                   // sent with the sound (editor.js)
@@ -620,22 +645,36 @@ function measure() {
 function turn(l, dB) {
   const lane = b => ed.st[AT.lane + b], on = b => !!fx(b)[0] && !empty(b);
   const amp = order().find(b => isAmp(b) && on(b) && (l === 0 || lane(b) === l));
-  let put, name, to, got, from;
+  let put, name, to, got, from, low = 1;                               // low: as far down as it goes
   if (amp >= 0) {
     const nam = fx(amp)[1] === 0, i = nam ? 1 : 3;
     from = fx(amp)[2 + i];
-    to = clamp(Math.round(nam ? from * 10 ** (dB / 20) : from + dB / LEVEL_DB), nam ? 1 : 0, 127);
+    low = nam ? 1 : 0;
+    to = clamp(Math.round(nam ? from * 10 ** (dB / 20) : from + dB / LEVEL_DB), low, 127);
     got = nam ? dbOf(to / from) : (to - from) * LEVEL_DB;
     name = `${blockTitle(amp)[0]}'s ${nam ? 'Output' : 'Level'}`;
     put = () => { fx(amp)[2 + i] = to; };
   } else if (l) {
     from = split()[2 + l];
-    to = clamp(Math.round(from * 10 ** (dB / 20)), 1, 127);
+    to = clamp(Math.round(from * 10 ** (dB / 20)), low, 127);
     got = from ? dbOf(to / from) : 0;
     name = `${l === 1 ? 'A' : 'B'} level`;
     put = () => { split()[2 + l] = to; };
   } else return null;
-  return to !== from && from > 0 ? {name, from, to, got, set: put} : null;
+  return from > 0 ? {name, from, to, got, set: put, end: to === (dB > 0 ? 127 : low)} : null;
+}
+// The whole sound by dB: {what, moves, short}. Both amps move alike, so when one reaches its end first, both
+// stop there: `short` is how far they go then.
+function turnAll(dB) {
+  const all = d => (split()[0] ? [1, 2] : [0]).map(l => turn(l, d)).filter(Boolean);
+  let moves = all(dB), short = null;
+  const ends = moves.filter(m => m.end && Math.abs(m.got) < Math.abs(dB) - 0.1);
+  if (ends.length) {
+    short = Math.min(...ends.map(m => Math.abs(m.got)));
+    moves = all(Math.sign(dB) * short);
+  }
+  const what = moves.length > 1 ? 'both amps' : moves[0]?.name || 'the amp';
+  return {what, moves: moves.filter(m => m.to !== m.from), short};
 }
 const signedDb1 = x => (x > 0 ? '+' : x < 0 ? '−' : '') + Math.abs(x).toFixed(1) + ' dB';
 function apply(moves) {
@@ -688,15 +727,27 @@ function levelsBox() {
   }
   lv.whole = h('div', {className: 'big'});
   lv.vs = h('p', {className: 'diff'});
-  lv.fix2 = h('div', {className: 'fix'});
+  lv.wake = btn('Measure the loudness', measureLoud, '', 'Turn the live spectrum off and measure the loudness');
+  lv.by = select([...Array(4 * ADVICE_MAX + 1).keys()].map(i => opt(ADVICE_MAX - i / 2, '')), 0, v => {
+    handDb = +v === 0 || +v === advice ? null : +v;                     // the measured one, or Auto: it follows again
+    drawLevels();
+  }, 'How much to raise or lower');
+  lv.by.title = 'Follows what is measured. Pick another to use that instead; Auto follows again.';
+  lv.go = btn('', () => {
+    const {moves} = turnAll(handDb ?? advice ?? 0);
+    handDb = null;
+    fixPressed = true;
+    apply(moves);
+  }, 'grow');
+  lv.turn = h('div', {className: 'row turn'}, lv.by, lv.go);
   const field = h('input', {type: 'number', step: 0.5, min: -60, max: 0, value: isNaN(target) ? '' : target, 'aria-label': 'Target loudness (LUFS)',
-    onchange: () => { target = field.value === '' ? NaN : clamp(+field.value, -60, 0); localStorage.setItem('target', target); drawLevels(); }});
+    onchange: () => { target = field.value === '' ? NaN : clamp(+field.value, -60, 0); localStorage.setItem('target', target); advice = null; drawLevels(); }});
   lv.field = field;
   parts.push(h('div', {className: 'lvsec', title: 'The whole sound, as LUFS measures it (K-weighted, over the memory, the quiet moments left out), before the pedal\'s volume. Play the same thing on each sound and match them.'},
-    h('h3', {}, 'Loudness'), lv.whole,
+    h('h3', {}, 'Loudness'), h('div', {className: 'row whole'}, lv.whole, lv.wake),
     h('div', {className: 'row target'}, h('span', {}, 'Target'), field, h('span', {className: 'small'}, 'LUFS'),
-      btn('Use this sound\'s', () => { const w = measure().whole; if (w != null) { target = Math.round(w * 2) / 2; localStorage.setItem('target', target); field.value = target; drawLevels(); } }, '', 'Make this sound\'s loudness the target')),
-    lv.vs, lv.fix2));
+      btn('Use this sound\'s', () => { const w = measure().whole; if (w != null) { target = Math.round(w * 2) / 2; localStorage.setItem('target', target); field.value = target; advice = null; drawLevels(); } }, '', 'Make this sound\'s loudness the target')),
+    lv.vs, lv.turn));
   return h('div', {className: 'levels', role: 'complementary', 'aria-label': 'Levels'}, parts);
 }
 
@@ -708,11 +759,16 @@ function measureLoud() {                      // gives the analyser back, by tur
   eqSpectrumBox()?.setShow('off');
   render();
 }
-function fixButton(box, moves, text) {        // the same button stays while it says the same
+// The mouse is on its way to press this, so it keeps still. Not after a press, until the mouse comes back
+let fixPressed = false;
+addEventListener('pointermove', e => { if (fixPressed && !e.target.closest?.('.fix, .turn')) fixPressed = false; });
+const aimed = box => !fixPressed && box.matches(':hover');
+function fixButton(box, moves, text) {        // the same button stays while it says the same, or the mouse is on it
+  if (box.dataset.k && aimed(box)) return;
   const k = moves ? text + moves.map(m => m.to).join() : '';
   if (box.dataset.k === k) return;
   box.dataset.k = k;
-  box.replaceChildren(...moves ? [btn(text, () => apply(moves), 'grow', text)] : []);
+  box.replaceChildren(...moves ? [btn(text, () => { fixPressed = true; apply(moves); }, 'grow', text)] : []);
 }
 function drawLevels() {
   if (!lv?.whole?.isConnected || !editing()) return;
@@ -732,28 +788,29 @@ function drawLevels() {
     lv.diff.textContent = m.a.off || m.b.off ? `${names(m.a.off ? 1 : 2)} is off in the mixer.` : !d ? 'Play to compare them.' : by < EVEN ? `Even, within ${EVEN} dB (${d.by}).`
       : `${names(louder)} is ${by.toFixed(1)} dB louder (${d.by}).`;
     lv.diff.title = lv.diff.textContent;         // the box keeps two lines: a long amp name is cut, in full here
-    const mv = d && by >= EVEN && turn(louder, -by);
+    const t = d && by >= EVEN && turn(louder, -by), mv = t && t.to !== t.from && t;
     fixButton(lv.fix, mv && [mv], mv && `Lower ${mv.name}: ${mv.from} → ${mv.to} (${signedDb1(mv.got)})`);
   }
   const waits = loudWaits();
   lv.whole.textContent = waits ? 'Paused' : soloNow() ? 'Shows with Both' : m.whole == null ? '– LUFS' : `${m.whole.toFixed(1)} LUFS`;
   lv.whole.classList.toggle('dim', m.whole == null || !!soloNow());
   const off = m.whole != null && !isNaN(target) ? m.whole - target : null;
-  lv.vs.textContent = waits ? 'The EQ\'s live spectrum is on. The pedal can measure only one of them.' : soloNow() ? 'You hear one amp alone.' : m.whole == null && deaf() ? 'The pedal sends no measurements. It may be too busy.' : isNaN(target) ? 'Set a target to match your sounds to.'
+  if (waits) noAdvice();
+  advise(waits ? null : m.whole, aimed(lv.turn) || CSS.supports('selector(:open)') && lv.by.matches(':open'));
+  const dB = handDb ?? advice ?? 0, {what, moves, short} = turnAll(dB || 1), up = dB >= 0;
+  lv.vs.textContent = dB && short != null ? short < 0.1 ? `No room left: an amp is as ${up ? 'high' : 'low'} as it goes.` : `Only ${short.toFixed(1)} dB of room left: the button does that much.`
+    : waits ? 'The EQ\'s live spectrum is on. The pedal can measure only one of them.' : soloNow() ? 'You hear one amp alone.' : m.whole == null && deaf() ? 'The pedal sends no measurements. It may be too busy.' : isNaN(target) ? 'Set a target to match your sounds to.'
     : off == null ? 'Play to measure.' : Math.abs(off) < EVEN ? 'On the target.' : `${Math.abs(off).toFixed(1)} dB ${off > 0 ? 'above' : 'below'} the target.`;
   lv.vs.title = lv.vs.textContent;
-  let moves = null;
-  if (off != null && Math.abs(off) >= EVEN && !soloNow()) {
-    moves = (m.P.two ? [1, 2] : [0]).map(l => turn(l, -off)).filter(Boolean);
-    if (!moves.length) moves = null;
+  lv.wake.hidden = !waits;
+  for (const o of lv.by.options) {            // only what changes: the list may be open
+    const v = +o.value, num = v ? signedDb1(v) : '0 dB', say = v === advice ? 'Auto: ' + num : v ? num : 'Auto';
+    if (o.text !== say) o.text = say;
   }
-  if (waits) {
-    if (lv.fix2.dataset.k !== 'waits') lv.fix2.replaceChildren(btn('Measure the loudness', measureLoud, 'grow', 'Turn the live spectrum off and measure the loudness'));
-    lv.fix2.dataset.k = 'waits';
-    return;
-  }
-  const what = moves && (moves.length > 1 ? 'both amps' : moves[0].name);
-  fixButton(lv.fix2, moves, moves && `${off > 0 ? 'Lower' : 'Raise'} ${what} ${Math.abs(off).toFixed(1)} dB`);
+  if (+lv.by.value !== dB) lv.by.value = dB;
+  const say = `${up ? 'Raise' : 'Lower'} ${what}`;
+  if (lv.go.textContent !== say) { lv.go.textContent = lv.go.title = say; lv.go.setAttribute('aria-label', say); }
+  lv.go.disabled = !dB || !moves.length;
 }
 function ampName(l) {
   const amp = order().find(b => isAmp(b) && !empty(b) && ed.st[AT.lane + b] === l);
@@ -919,7 +976,7 @@ function soundTitle(t) {                     // with a pencil to rename it, and 
 
 function viewDesk() {
   const t = tone(ed.id), from = ed.from, s = from && song(from.song);
-  if (meterOf !== ed.id) { meterOf = ed.id; noLevels(); polls = []; frames = []; }
+  if (meterOf !== ed.id) { meterOf = ed.id; noLevels(); polls = []; frames = []; noAdvice(); handDb = null; }
   barBox = h('div', {className: 'tools'});
   bar();
   return [

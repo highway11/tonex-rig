@@ -222,7 +222,7 @@ def test_sounds(page):
 
 def test_backup_restore(page, tmp_path):
     page.get_by_role("button", name="More").click()
-    expect(page.get_by_text("build aaaaaaaa")).to_be_visible()
+    expect(page.get_by_text("Version 3.0")).to_be_visible()
     page.screenshot(path=OUT / "more.png", full_page=True)
     with page.expect_download(timeout=15000) as d:
         page.get_by_role("button", name="Save a backup").click()
@@ -256,8 +256,9 @@ def test_update(page, tmp_path, bad):
             page.get_by_role("button", name="Choose an update").click()
         c.value.set_files(f)
     page.get_by_role("button", name="More").click()
-    expect(page.get_by_text("Last unexpected restart: A crash (LoadProhibited) in stage after 2 h 14 min, version 3.8, "
-                            "build 1a2b3c4d. 1 so far. Code: 0x4201a2b3 0x4201c0de")).to_be_visible()
+    page.get_by_role("button", name="About 1 unexpected restart").click()
+    expect(page.get_by_text("The last one: A crash (LoadProhibited) in stage after 2 h 14 min, version 3.8, "
+                            "build 1a2b3c4d. Code: 0x4201a2b3 0x4201c0de")).to_be_visible()
     choose(other)
     expect(page.get_by_text("isn't an update for this controller")).to_be_visible()
     choose(good)
@@ -266,13 +267,39 @@ def test_update(page, tmp_path, bad):
 
 def test_clear_last_restart(page):
     page.get_by_role("button", name="More").click()
-    expect(page.get_by_text("Last unexpected restart:")).to_be_visible()
-    page.get_by_role("button", name="Clear the last unexpected restart").click()
-    expect(page.get_by_text("Last unexpected restart:")).to_have_count(0)
+    expect(page.get_by_text("1 unexpected restart")).to_be_visible()
+    page.get_by_role("button", name="Clear the unexpected restarts").click()
+    expect(page.get_by_text("1 unexpected restart")).to_have_count(0)
     page.get_by_role("button", name="Songs").click()
     page.get_by_role("button", name="More").click()
     expect(page.get_by_text("Version 3.0")).to_be_visible()
-    expect(page.get_by_text("Last unexpected restart:")).to_have_count(0)
+    expect(page.get_by_text("1 unexpected restart")).to_have_count(0)
+
+
+@pytest.mark.parametrize("kind", ["page", "wide"])
+def test_more_explains_on_demand(request, kind):
+    page = request.getfixturevalue(kind)
+    page.get_by_role("button", name="More", exact=True).click()
+    page.screenshot(path=OUT / f"more_{kind}.png", full_page=True)
+    width = page.viewport_size["width"]
+    for name, text in {"Backup": "One file with all songs", "Controller": "Build aaaaaaaa", "Latency": "Low Latency answers your playing quickest",
+                       "Pedal test firmware": "installs nothing", "Other devices": "has to enter a new code"}.items():
+        ask, tip = page.get_by_role("button", name="About " + name, exact=True), page.get_by_role("tooltip").filter(has_text=text)
+        expect(page.get_by_text(text)).to_be_hidden()
+        ask.hover() if kind == "wide" else ask.tap()
+        expect(tip).to_be_visible()
+        box = tip.bounding_box()
+        assert box["x"] >= 0 and box["x"] + box["width"] <= width
+        if name == "Latency":
+            page.screenshot(path=OUT / f"more_help_{kind}.png", full_page=True)
+        if kind == "page":
+            tip.tap()                                                # anywhere else closes it, on itself too
+            expect(page.get_by_role("tooltip")).to_have_count(0)
+    page.get_by_role("heading", name="Backup").click()
+    expect(page.get_by_role("tooltip")).to_have_count(0)             # hidden ones don't count
+    if kind == "wide":
+        page.get_by_role("button", name="About Latency").focus()     # with the keyboard
+        expect(page.get_by_role("tooltip")).to_contain_text("3 ms later")
 
 
 def test_wifi(page):
@@ -2280,10 +2307,85 @@ def test_wide_levels(wide):
     expect(col).to_contain_text("1.3 dB above the target.")
     page.evaluate("document.querySelector('.levels .diff').textContent = 'A much longer amp name than any real one is 3.0 dB louder (loudness).'")
     assert page.evaluate("document.querySelector('.levels .diff').offsetHeight") == page.evaluate("document.querySelectorAll('.levels .diff')[1].offsetHeight")
-    col.get_by_role("button", name="Lower both amps 1.3 dB").click()
+    by = col.get_by_label("How much to raise or lower")
+    expect(by).to_have_value("-1.5")                                                 # half a dB at a time
+    col.get_by_role("button", name="Lower both amps", exact=True).click()
     st = heard(page)
-    assert (st[18 + 3 * 6 + 3], st[18 + 4 * 6 + 3]) == (39, 68)                       # 45 and 79, 1.26 dB down
+    assert (st[18 + 3 * 6 + 3], st[18 + 4 * 6 + 3]) == (38, 66)                       # 45 and 79, 1.5 dB down
     assert page.evaluate("localStorage.getItem('target')") == "-17"
+
+
+def test_wide_levels_button_stays(wide):
+    page = wide
+    expect.set_options(timeout=10000)
+    page.evaluate("localStorage.setItem('memory', 3); holdS = 3")
+    pick(page, "LP Vox/Match")
+    col = page.locator(".levels")
+    by, vs = col.get_by_label("How much to raise or lower"), col.locator(".diff").nth(1)
+    go = col.locator(".turn button")
+    shown = lambda: by.evaluate("e => e.selectedOptions[0].text")
+    outs = lambda: (lambda st: (st[18 + 3 * 6 + 3], st[18 + 4 * 6 + 3]))(heard(page))
+    w = where(page)
+    def play(end, peak=100):
+        dev.S["loud"] = {w["a"]: [-300, -230], w["b"]: [-300, -230], w["mix"]: [-250, -260], w["end"]: [-300, end]}
+        v = [0] * 47
+        v[2 + w["ap"]] = v[2 + w["bp"]] = peak
+        dev.S["levels"] = v
+    def quiet():
+        dev.S["loud"] = {b: [-1000, -1000] for b in w.values()}
+        dev.S["levels"] = [0] * 47
+    # Nothing measured: the row is there, the amount is free to pick
+    quiet()
+    col.get_by_role("button", name="Forget what was measured and start again").click()
+    expect(go).to_be_disabled()
+    assert shown() == "Auto" and go.inner_text() == "Raise both amps"
+    assert outs() == (64, 79)
+    by.select_option("-3")
+    expect(go).to_have_text("Lower both amps")
+    go.click()
+    assert outs() == (45, 56)
+    expect(go).to_be_disabled()                                                      # back to Auto
+    assert shown() == "Auto"
+    # It follows what is measured
+    play(-240)
+    expect(col.locator(".big")).to_contain_text(re.compile(r"^-\d"))
+    page.wait_for_timeout(2500)
+    whole = float(col.locator(".big").inner_text().split()[0])
+    col.get_by_label("Target loudness (LUFS)").fill(str(round(whole + 3)))
+    col.get_by_label("Target loudness (LUFS)").press("Enter")
+    expect(go).to_be_enabled()
+    first = by.input_value()
+    assert 2.5 <= float(first) <= 3.5 and shown() == f"Auto: +{float(first):.1f} dB"
+    page.screenshot(path=OUT / "desk_levels_turn.png")
+    # Playing stops: the number goes, the advice stays
+    quiet()
+    expect(vs).to_have_text("Play to measure.", timeout=20000)
+    assert by.input_value() == first and go.is_enabled()
+    # The mouse on it: another measurement doesn't change it, and it follows again when the mouse has gone
+    page.mouse.move(5, 5)                                                            # it was still there from the last press
+    go.hover()
+    play(-280)
+    expect(vs).to_contain_text(re.compile(r"^[67]\.\d dB below"))
+    assert by.input_value() == first
+    page.mouse.move(5, 5)
+    expect(by).not_to_have_value(first)
+    # Another amount is kept while measuring goes on, until it is used; the measured one or Auto follows again
+    by.select_option("1")
+    page.wait_for_timeout(600)
+    assert by.input_value() == "1" and shown() == "+1.0 dB"
+    by.select_option("0")
+    expect(by).not_to_have_value("0")
+    # Both amps stop where the first reaches its end, so they stay as even as they were
+    by.select_option("20")
+    expect(vs).to_have_text("Only 7.1 dB of room left: the button does that much.")
+    assert vs.evaluate("e => e.scrollHeight <= e.clientHeight")
+    go.click()
+    assert outs() == (102, 127)
+    by.select_option("2")
+    expect(vs).to_have_text("No room left: an amp is as high as it goes.")
+    expect(go).to_be_disabled()
+    pick(page, "Crunch Rhythm")                                                      # another sound: its own advice
+    assert by.input_value() != "2"
 
 
 def test_wide_levels_busy_pedal(wide):

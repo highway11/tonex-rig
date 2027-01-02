@@ -132,10 +132,23 @@ header{display:flex;align-items:center}nav{margin:0}nav button{padding:13px 22px
 .levels .fix{height:42px}.levels .fix button{display:block;width:100%;height:36px;min-height:0;padding:6px 10px;margin:2px 0 4px;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .levels .big{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums;margin:2px 0;height:40px;line-height:40px}.levels .big.dim{color:var(--soft);font-size:20px}
 .lvrow .row>.grow{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.levels .whole{margin:0}.levels .whole .big{flex:1;white-space:nowrap}.levels .whole button{min-height:34px;padding:4px 10px;font-size:14px}
+.levels .turn{margin:2px 0 4px;height:36px}.levels .turn select{width:132px;flex:none;min-height:0;height:36px;padding:4px 8px;font-size:14px;background:var(--bg)}
+.levels .turn button{min-width:0;min-height:0;height:36px;padding:4px 10px;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .levels .target{flex-wrap:wrap;font-size:14px;color:var(--soft)}.levels .target input{width:84px;flex:none;min-height:34px;padding:4px 8px;background:var(--bg)}
 .levels .target button{min-height:34px;padding:4px 10px;font-size:14px}
 @media (max-width:1499px){.work{grid-template-columns:minmax(0,1fr);grid-template-rows:none;grid-template-areas:"flow" "lv" "detail"}
 .levels{position:static;max-height:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));column-gap:24px}.levels>.lvtop,.levels>.seg,.levels>.aud{grid-column:1/-1}}
+/* More: cards, with what they are about behind a "?" */
+.more{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start}.more>div{flex:1 1 340px;min-width:0;display:grid;gap:14px}
+.more .card{margin:0;padding:12px 16px 14px;min-width:0}.more h2{margin:0;color:var(--text)}.more p{overflow-wrap:anywhere}.more .row{margin:10px 0 0}
+.more :where(.card) button:where(:not(.go)){background:var(--bg)}
+.head{position:relative;display:flex;align-items:center;gap:8px}.head p{margin:0}
+.head .what{position:relative;width:22px;height:22px;min-height:0;padding:0;border-radius:50%;font-size:13px;line-height:1;color:var(--soft);flex:none}
+.what::after{content:'';position:absolute;inset:-11px}.what:hover{color:var(--text);border-color:var(--soft)}
+.about{display:none;position:absolute;z-index:3;top:calc(100% + 8px);left:0;right:0;background:#232a33;border:1px solid var(--line);border-radius:8px;padding:10px 14px;font-size:14px;color:var(--text);box-shadow:0 6px 24px #000a;overflow-wrap:anywhere}
+.what:hover+.about,.what:focus+.about{display:block}
+.more summary{cursor:pointer;color:var(--soft);padding:8px 0;width:max-content}
 .seg{gap:6px}.seg button{min-height:36px;padding:6px 14px}.seg button[aria-pressed=true]{background:#20344a;border-color:var(--fx)}
 .check{display:flex;align-items:center;gap:10px;color:var(--text);font-size:16px;margin:10px 0}.check input{width:22px;height:22px;min-height:0;flex:none;accent-color:var(--play)}
 .taps{margin:8px 0}.taps svg{display:block;width:100%;height:140px;background:var(--bg);border:1px solid var(--line);border-radius:8px;touch-action:none;user-select:none;cursor:grab}
@@ -868,12 +881,10 @@ async function setMode(v) {
 }
 function modeRows() {
   const [ours, is] = now.mode || [-1, -1];
-  if (is < 0) return [h('p', {}, now.pedal ? `The pedal's firmware, ${now.pedal}, works one way only. For now it takes a test firmware that has both: see below.` : 'Connect the pedal to choose.')];
+  if (is < 0) return [h('p', {}, now.pedal ? `The pedal's firmware, ${now.pedal}, works one way only. It takes a test firmware that has both.` : 'Connect the pedal to choose.')];
   const mode = (v, name, hover) => h('button', {type: 'button', 'aria-pressed': String(v === (ours < 0 ? is : ours)), title: hover, onclick: () => setMode(v)}, name);
   return [h('div', {className: 'row wrap seg', role: 'group', 'aria-label': 'Latency'}, mode(0, 'Low Latency', '12 samples at a time'), mode(1, 'High Headroom', '48 samples at a time')),
-    h('p', {}, 'For every sound. Low Latency answers your playing quickest and suits sounds with few effects. High Headroom takes less of the pedal\'s CPU, so there is room for more effects, '
-      + 'and the sound comes about 3 ms later. The pedal is silent for a moment while it changes. The controller keeps your choice and sets it each time the pedal connects.'),
-    now.cpu > 0 && h('p', {}, `The sound playing now takes ${now.cpu}% CPU.`)].filter(Boolean);
+    now.cpu > 0 && h('p', {}, `This sound: ${now.cpu}% CPU`)].filter(Boolean);
 }
 function showMode() {
   const box = $('#mode'), seen = JSON.stringify([now.mode, now.cpu, now.pedal]);
@@ -926,8 +937,6 @@ function pedalBox() {
       onchange: () => act({auto: auto.checked})});
     const sure = what => `${what}\nThe pedal is silent for a few seconds. Not during a gig!`;
     box.replaceChildren(...[
-      h('p', {}, 'An OpenRig build to try on the pedal. It runs from the pedal\'s memory and installs nothing: '
-        + 'switching the pedal off brings back its installed firmware.'),
       h('p', {}, now),
       h('p', {}, file ? `On the controller: "${file.label}", ${Math.round(file.bytes / 1024)} KB.`
         : 'No test firmware on the controller yet. tools/pedal_bundle.py makes one from an OpenRig build.'),
@@ -953,6 +962,15 @@ function pedalBox() {
   return box;
 }
 
+// A heading, or a line, with a "?" that explains it: hover, tap or Tab to it.
+let abouts = 0;
+function about(title, text, tag = 'h2') {
+  const id = 'about' + ++abouts;
+  return h('div', {className: 'head'}, h(tag, {}, title),
+    h('button', {type: 'button', className: 'what', 'aria-label': 'About ' + title, 'aria-describedby': id}, '?'), h('span', {id, role: 'tooltip', className: 'about'}, text));
+}
+const card = (...kids) => h('section', {className: 'card'}, kids.filter(Boolean));
+
 function moreContent(i) {
   const name = h('input', {value: i.home, maxLength: 32, autocomplete: 'off'}), pass = h('input', {type: 'password', maxLength: 63, autocomplete: 'off'});
   const found = h('div', {className: 'row wrap'});
@@ -962,33 +980,36 @@ function moreContent(i) {
     look.disabled = false;
     found.replaceChildren(...l.length ? l.map(n => btn(n, () => { name.value = n; pass.focus(); })) : ['None found']);
   });
-  return [
-    h('h1', {}, 'Backup'), h('p', {}, 'One file with all songs, setlists and sounds.'),
-    h('div', {className: 'row wrap'}, btn('Save a backup', backup, 'go'), btn('Restore one', () => ask('.backup,.json', restore))),
-    h('h2', {}, 'Update the controller'),
-    h('p', {}, `Version ${i.version}, build ${i.build}. Storage: ${Math.round(i.used / i.total * 100)}% used.`),
-    i.lastRestart && h('p', {style: 'color:var(--soft);font-size:14px'}, `Last unexpected restart: ${i.lastRestart.text}`
-      + `${i.lastRestart.build ? `, build ${i.lastRestart.build}` : ''}. ${i.lastRestart.count} so far.`
-      + `${i.lastRestart.code ? ` Code: ${i.lastRestart.code}` : ''} `,
-    btn('Clear', async e => {
-      if (await attempt(() => api('DELETE', 'restart'))) e.target.parentNode.remove();
-    }, '', 'Clear the last unexpected restart')),
-    btn('Choose an update (tonex_rig.bin)', () => ask('.bin', f => update(f, i))),
-    h('h2', {}, 'Latency'), modeBox(),
-    h('h2', {}, 'Pedal test firmware'), pedalBox(),
-    h('h2', {}, 'Home WiFi'),
-    h('p', {}, i.hotspot ? 'This is the controller\'s own WiFi. Give it your home WiFi to reach it from there.' : `On "${i.network}", address ${i.ip}.`),
-    i.homeFailed && h('p', {className: 'warn'}, `It could not join "${i.home}". Out of reach, or a wrong password?`),
-    h('div', {className: 'row'}, look), found,
-    h('label', {}, 'Name', name), h('label', {style: 'margin-top:8px'}, 'Password', pass),
-    h('div', {className: 'row'}, btn('Save and join', () => joinHome(name.value, pass.value), 'go')),
-    h('h2', {}, 'Other devices'), h('p', {}, 'Everyone has to enter a new code from the screen, on this device too.'),
-    btn('Sign out all devices', async () => {
-      if (!confirm('Sign out all devices, this one too?') || !await attempt(() => api('POST', 'forget'))) return;
-      key = '';
-      localStorage.removeItem('key');
-      showPair();
-    })].filter(Boolean);
+  const last = i.lastRestart;
+  return [h('div', {className: 'more'},
+    h('div', {},
+      card(about('Backup', 'One file with all songs, setlists and sounds.'),
+        h('div', {className: 'row wrap'}, btn('Save a backup', backup, 'go'), btn('Restore one', () => ask('.backup,.json', restore)))),
+      card(about('Controller', `Build ${i.build}. An update is a file called tonex_rig.bin. The controller restarts to install it, and goes back to this version if the new one doesn't run.`),
+        h('p', {}, `Version ${i.version}, ${Math.round(i.used / i.total * 100)}% of the storage used`),
+        h('div', {className: 'row wrap'}, btn('Choose an update', () => ask('.bin', f => update(f, i)))),
+        last && h('div', {className: 'row'},
+          h('div', {className: 'grow'}, about(`${last.count} unexpected ${last.count === 1 ? 'restart' : 'restarts'}`, `The last one: ${last.text}${last.build ? `, build ${last.build}` : ''}.${last.code ? ` Code: ${last.code}` : ''}`, 'p')),
+          btn('Clear', async e => {
+            if (await attempt(() => api('DELETE', 'restart'))) e.target.parentNode.remove();
+          }, '', 'Clear the unexpected restarts'))),
+      card(about('Latency', 'For every sound. Low Latency answers your playing quickest and suits sounds with few effects. High Headroom takes less of the pedal\'s CPU, so there is room for more effects, '
+        + 'and the sound comes about 3 ms later. The pedal is silent for a moment while it changes. The controller keeps your choice and sets it each time the pedal connects.'), modeBox())),
+    h('div', {},
+      card(about('Pedal test firmware', 'An OpenRig build to try on the pedal. It runs from the pedal\'s memory and installs nothing: switching the pedal off brings back its installed firmware.'), pedalBox()),
+      card(h('h2', {}, 'Home WiFi'),
+        h('p', {}, i.hotspot ? 'This is the controller\'s own WiFi. Give it your home WiFi to reach it from there.' : `On "${i.network}", address ${i.ip}`),
+        i.homeFailed && h('p', {className: 'warn'}, `It could not join "${i.home}". Out of reach, or a wrong password?`),
+        h('details', {open: i.hotspot || i.homeFailed}, h('summary', {}, 'Change the network'),
+          look, found, h('label', {}, 'Name', name), h('label', {}, 'Password', pass),
+          h('div', {className: 'row'}, btn('Save and join', () => joinHome(name.value, pass.value), 'go')))),
+      card(about('Other devices', 'Everyone has to enter a new code from the controller\'s screen, on this device too.'),
+        h('div', {className: 'row'}, btn('Sign out all devices', async () => {
+          if (!confirm('Sign out all devices, this one too?') || !await attempt(() => api('POST', 'forget'))) return;
+          key = '';
+          localStorage.removeItem('key');
+          showPair();
+        })))))];
 }
 function viewMore() {
   const box = h('div', {}, h('p', {}, 'Loading...'));

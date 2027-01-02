@@ -78,6 +78,7 @@ How it works:
   (-15 to +15 dB) or `null` when not known, changed at once by `POST /api/trim?v=`. Kept like the limiter. The input meter is
   measured after it, so `inputSays` takes it off again to tell a high setting from a guitar that is too loud by itself, as
   `orl_input` does on the controller.
+- **More** is cards (`card`) in two columns. What needs explaining is behind a "?" (`about`): hover, tap or Tab to it.
 - The pedal's audio mode (`modeBox` in `index.html`, on **More**, since 3.50): `mode` in `/api/now`, `[ours, the pedal's]`, each 0 = Low
   Latency, 1 = High Headroom. -1: not chosen here, or no pedal that can choose. Changed by `POST /api/mode?v=`; the
   pedal follows within a second.
@@ -114,6 +115,9 @@ How it works:
   volume (`now.volume`, `volume_before_time_fx`), so sounds compare whatever the volume knob does. While an EQ shows
   its live spectrum, the analyser is the graph's: the loudness says
   "Paused", forgets what it had, and has a button that turns the spectrum off (`loudWaits`).
+  The amount beside **Raise both amps** (`advise`) is taken from the loudness only while the peaks are within 6 dB of the
+  highest, so a chord that rings out doesn't ask for more, and stays until the sound changes. `turnAll` stops both amps
+  where the first reaches its end.
 - An amp preset is a sound with `amp: 1` in `tones` (`amp` in `tone_t`, since 3.39): amps, cabs, gate, EQs and the mixer
   only (`tone_amps_only`; the controller refuses anything else). It opens in the sound editor, which hides its unused blocks
   (`hidden`), and is never offered for a song part. A sound and an amp preset may have the same name.

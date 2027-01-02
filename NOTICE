@@ -21,4 +21,5 @@ OpenRig, MIT License
   web/import.js is a port of its file conversion (pod-midi/src/tonex.rs, tonex_bundle.rs, resample.rs).
 
 Montserrat, Copyright The Montserrat Project Authors, SIL Open Font License 1.1
-  firmware/main/note_glyphs.c: the tuner's note names, drawn from the copy that ships with LVGL.
+  firmware/main/note_glyphs.c: the tuner's note names, and firmware/main/big_font.c: the WiFi page's big letters,
+  both drawn from the copy that ships with LVGL.

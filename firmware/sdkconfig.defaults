@@ -20,7 +20,8 @@ CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 
 # Must stay off. In ESP-IDF 6.0.2 that path never resets bb_eof_count, so one missed interrupt leaves
 # the driver refilling the bounce buffer on display: a streak of old pixels every 10 lines, for good.
-# With it off, the count resets every frame and the driver restarts by itself when it falls behind.
+# With it off, the count resets every frame and the driver restarts by itself when it falls behind
+# by a whole refill. board.c (on_vsync) asks for a restart every frame, which also catches less than that.
 CONFIG_LCD_RGB_RESTART_IN_VSYNC=n
 
 # The pedal's USB description is longer than the default 256 bytes

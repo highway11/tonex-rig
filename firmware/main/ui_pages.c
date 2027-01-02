@@ -463,63 +463,86 @@ static void on_wifi(lv_event_t *e)
     }
 }
 
-static void qr(lv_obj_t *p, int x, const char *title, const char *data)
+LV_FONT_DECLARE(big_font);                // 112 px: digits and "tonex.local" only (tools/gen_big_font.py)
+
+static void qr(lv_obj_t *p, int y, int size, const char *title, const char *data)       // in the right-hand column
 {
-    lv_label_set_text(ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_TOP_LEFT, x, 84, 0), title);
-    lv_obj_t *q = lv_qrcode_create(p, 190, lv_color_black(), lv_color_white());
+    lv_label_set_text(ui_label(p, &lv_font_montserrat_20, C_SOFT, LV_ALIGN_TOP_RIGHT, -12, y, 0), title);
+    lv_obj_t *q = lv_qrcode_create(p, size, lv_color_black(), lv_color_white());
     lv_qrcode_update(q, data, strlen(data));
     lv_obj_set_style_border_color(q, lv_color_white(), 0);
     lv_obj_set_style_border_width(q, 8, 0);
-    lv_obj_align(q, LV_ALIGN_TOP_LEFT, x, 114);
+    lv_obj_align(q, LV_ALIGN_TOP_RIGHT, -12, y + 26);
 }
 
+static void wifi_text(lv_obj_t *p, const lv_font_t *font, uint32_t color, int x, int y, int w, const char *text)
+{
+    lv_label_set_text(ui_label(p, font, color, LV_ALIGN_TOP_LEFT, x, y, w), text);
+}
+
+static void wifi_button(lv_obj_t *p, const char *text, int x, int w, int what)
+{
+    lv_obj_t *l;
+    lv_obj_set_width(ui_button(p, text, LV_ALIGN_BOTTOM_LEFT, x, -10, on_wifi, what, &l), w);
+    lv_obj_set_style_text_font(l, &lv_font_montserrat_28, 0);
+}
+
+// Everything to type elsewhere is as big as it fits, to read it from where the computer is.
 void page_wifi(void)
 {
     char t[300];
     net_get(&s_net);
     const net_info_t *n = &s_net;
-    lv_obj_t *p = ui_panel("WiFi and web page");
+    if (n->state == NET_HOME) snprintf(t, sizeof(t), "On the WiFi \"%s\"", n->name);
+    lv_obj_t *p = ui_panel(n->state == NET_HOME ? t : "WiFi and web page");
     opened(WIFI);
     if (n->state == NET_OFF) {
-        lv_obj_t *l = ui_label(p, &lv_font_montserrat_28, C_SOFT, LV_ALIGN_TOP_LEFT, 20, 110, 760);
+        wifi_text(p, &lv_font_montserrat_48, C_TEXT, 20, 84, 760, "WiFi is off");
+        lv_obj_t *l = ui_label(p, &lv_font_montserrat_28, C_SOFT, LV_ALIGN_TOP_LEFT, 20, 160, 760);
         lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
-        lv_label_set_text(l, crash_wifi_off() ? "WiFi is off: the controller crashed twice in a row,\nand WiFi could have been the reason.\n\n"
+        lv_label_set_text(l, crash_wifi_off() ? "The controller crashed twice in a row,\nand WiFi could have been the reason.\n\n"
                                                 "Turn it on to edit songs and setlists,\nmake a backup or update this controller."
-                                              : "WiFi is off.\n\nTurn it on to edit songs and setlists,\nmake a backup or update this controller\n"
+                                              : "Turn it on to edit songs and setlists,\nmake a backup or update this controller\n"
                                                 "from a phone or a computer.");
-        ui_button(p, "Turn on", LV_ALIGN_BOTTOM_LEFT, 12, -10, on_wifi, 1, NULL);
+        wifi_button(p, "Turn on", 12, 160, 1);
         return;
     }
-    ui_button(p, "Turn off", LV_ALIGN_BOTTOM_LEFT, 12, -10, on_wifi, 0, NULL);
+    wifi_button(p, "Turn off", 12, 160, 0);
     if (n->state == NET_STARTING) {
         snprintf(t, sizeof(t), "Joining %s...", n->name);
-        lv_label_set_text(ui_label(p, &lv_font_montserrat_28, C_SOFT, LV_ALIGN_TOP_LEFT, 20, 110, 760), n->name[0] ? t : "Starting...");
+        lv_obj_t *l = ui_label(p, &lv_font_montserrat_48, C_TEXT, LV_ALIGN_TOP_LEFT, 20, 110, 760);
+        lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+        lv_label_set_text(l, n->name[0] ? t : "Starting...");
         return;
     }
-    const bool hot = n->state == NET_HOTSPOT;
-    int x = 20;
-    if (hot) {
-        snprintf(t, sizeof(t), "WIFI:T:WPA;S:%s;P:%s;;", n->name, n->pass);
-        qr(p, x, "1. Join this WiFi", t);
-        x += 240;
+    char page[80];
+    snprintf(page, sizeof(page), "http://%s/#%s", n->ip, n->code);
+    if (n->state == NET_HOME) {
+        wifi_text(p, &lv_font_montserrat_28, C_SOFT, 20, 140, 0, "http://");
+        wifi_text(p, &big_font, C_TEXT, 128, 76, 0, "tonex.local");
+        snprintf(t, sizeof(t), "or %s", n->ip);
+        wifi_text(p, &lv_font_montserrat_48, C_SOFT, 20, 200, 0, t);
+        wifi_text(p, &lv_font_montserrat_28, C_SOFT, 20, 340, 0, "Code");
+        wifi_text(p, &big_font, C_TEXT, 112, 276, 0, n->code);
+        qr(p, 212, 200, "Or scan this", page);
+        wifi_button(p, "Use own hotspot", 184, 270, 2);
+        return;
     }
-    snprintf(t, sizeof(t), "http://%s/#%s", n->ip, n->code);
-    qr(p, x, hot ? "2. Open the page" : "Open the page", t);
-    x += 240;
-    if (hot) snprintf(t, sizeof(t), "WiFi: %s\nPassword: %s\n\nPage: http://%s\nCode: %s", n->name, n->pass, n->ip, n->code);
-    else snprintf(t, sizeof(t), "On the WiFi \"%s\"\n\nPage: http://tonex.local\nor http://%s\nCode: %s", n->name, n->ip, n->code);
-    lv_obj_t *l = ui_label(p, &lv_font_montserrat_20, C_TEXT, LV_ALIGN_TOP_LEFT, x, 114, LCD_W - x - 10);
-    lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
-    lv_label_set_text(l, t);
-    if (hot && n->home[0]) {
-        lv_obj_set_width(ui_button(p, "Use home WiFi", LV_ALIGN_BOTTOM_LEFT, 146, -10, on_wifi, 3, NULL), 180);
-        if (n->home_failed) {
-            snprintf(t, sizeof(t), "Could not join %s. Out of reach, or a wrong password?", n->home);
-            lv_label_set_text(ui_label(p, &lv_font_montserrat_20, C_WAIT, LV_ALIGN_TOP_LEFT, 20, 354, 760), t);
-        }
-    } else if (!hot) {
-        lv_obj_set_width(ui_button(p, "Use own hotspot", LV_ALIGN_BOTTOM_LEFT, 146, -10, on_wifi, 2, NULL), 180);
+    if (n->home_failed) {
+        snprintf(t, sizeof(t), "Could not join %s. Out of reach, or a wrong password?", n->home);
+        wifi_text(p, &lv_font_montserrat_20, C_WAIT, 16, 50, 640, t);
     }
+    const char *const what[][2] = { { "1. Join this WiFi", n->name }, { "Password", n->pass }, { "2. Open this page", t }, { "Code", n->code } };
+    snprintf(t, sizeof(t), "http://%s", n->ip);
+    for (int i = 0; i < 4; i++) {
+        wifi_text(p, &lv_font_montserrat_20, C_SOFT, 20, 78 + i * 82, 0, what[i][0]);
+        wifi_text(p, &lv_font_montserrat_48, C_TEXT, 20, 100 + i * 82, 570, what[i][1]);
+    }
+    char join[200];
+    snprintf(join, sizeof(join), "WIFI:T:WPA;S:%s;P:%s;;", n->name, n->pass);
+    qr(p, 78, 150, "1. Join", join);
+    qr(p, 276, 150, "2. Open", page);
+    if (n->home[0]) wifi_button(p, "Use home WiFi", 184, 250, 3);
 }
 
 // ---- expression pedals: a test of the wiring and the throw

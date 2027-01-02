@@ -10,6 +10,7 @@
 #include "esp_lcd_touch_gt911.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -66,6 +67,24 @@ static esp_err_t i2c_start(void)
     return exio_write(EXIO_ALL);
 }
 
+#define PCLK_HZ  14000000        // some of these panels flicker above 14.5 MHz
+#define SYNC      4              // pulse and porches, in pixels across and in lines down
+#define PORCH     8
+#define FRAME_US (1000000LL * (LCD_W + SYNC + 2 * PORCH) * (LCD_H + SYNC + 2 * PORCH) / PCLK_HZ)
+
+// Starts every frame's data afresh. The driver does so by itself only when a frame came out a whole refill short.
+// Data that is late by less than the DMA's own buffer (160 bytes = 80 pixels) still counts as complete, so the
+// picture stayed shifted to the right, its edge wrapped to the left, until the next restart.
+static bool on_vsync(esp_lcd_panel_handle_t panel, const esp_lcd_rgb_panel_event_data_t *e, void *ctx)
+{
+    static int64_t last;
+    const int64_t now = esp_timer_get_time();
+    // Not when this interrupt itself is late: the next frame may have begun, and would be shifted by it.
+    if (now - last < FRAME_US + 300) esp_lcd_rgb_panel_restart(panel);      // done right after this callback
+    last = now;
+    return false;
+}
+
 static esp_err_t lcd_start(void)
 {
     const esp_lcd_rgb_panel_config_t cfg = {
@@ -82,20 +101,22 @@ static esp_err_t lcd_start(void)
         .de_gpio_num = 5,
         .data_gpio_nums = { 14, 38, 18, 17, 10, 39, 0, 45, 48, 47, 21, 1, 2, 42, 41, 40 },
         .timings = {
-            .pclk_hz = 14000000,                    // some of these panels flicker above 14.5 MHz
+            .pclk_hz = PCLK_HZ,
             .h_res = LCD_W,
             .v_res = LCD_H,
-            .hsync_pulse_width = 4,
-            .hsync_back_porch = 8,
-            .hsync_front_porch = 8,
-            .vsync_pulse_width = 4,
-            .vsync_back_porch = 8,
-            .vsync_front_porch = 8,
+            .hsync_pulse_width = SYNC,
+            .hsync_back_porch = PORCH,
+            .hsync_front_porch = PORCH,
+            .vsync_pulse_width = SYNC,
+            .vsync_back_porch = PORCH,
+            .vsync_front_porch = PORCH,
             .flags.pclk_active_neg = 1,
         },
         .flags.fb_in_psram = true,
     };
     ESP_RETURN_ON_ERROR(esp_lcd_new_rgb_panel(&cfg, &s_panel), TAG, "panel");
+    const esp_lcd_rgb_panel_event_callbacks_t cbs = { .on_vsync = on_vsync };
+    ESP_RETURN_ON_ERROR(esp_lcd_rgb_panel_register_event_callbacks(s_panel, &cbs, NULL), TAG, "panel vsync");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_reset(s_panel), TAG, "panel reset");
     return esp_lcd_panel_init(s_panel);
 }
